@@ -1,0 +1,17 @@
+build/
+**/build/
+.gradle/
+**/.gradle/
+.kotlin/
+**/.kotlin/
+local.properties
+**/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+*.pkg.tar.zst
+packaging/pkg/
+packaging/src/
+desktop/packaging/pkg/
+desktop/packaging/src/

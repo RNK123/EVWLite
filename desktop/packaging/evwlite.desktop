@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=EVWLite
+Comment=Client léger et rapide pour EVW Sports (CachyOS)
+Exec=%h/.local/bin/evwlite
+Icon=evwlite
+Terminal=false
+Categories=AudioVideo;Video;Sports;
+StartupNotify=true

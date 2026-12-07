@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.EVWLite" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">#06080C</item>
+    </style>
+</resources>

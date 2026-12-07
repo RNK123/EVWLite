@@ -1,0 +1,294 @@
+#include "ui/AccountView.h"
+#include "ui/UiUtils.h"
+#include "ui/Widgets.h"
+
+#include <QApplication>
+#include <QFrame>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSettings>
+#include <QTimer>
+#include <QVBoxLayout>
+
+namespace evw {
+
+namespace {
+constexpr int kMaxContentWidth = 780;
+const char* kAntiSpoilerKey = "results/antiSpoiler";
+
+QPixmap profileAvatar(bool connected) {
+    constexpr int d = 72;
+    constexpr qreal dpr = 2.0;
+    QPixmap pm(static_cast<int>(d * dpr), static_cast<int>(d * dpr));
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const QRectF r(3, 3, d - 6, d - 6);
+    p.setPen(Qt::NoPen);
+    p.setBrush(pal::surfaceAlt());
+    p.drawEllipse(r);
+    QConicalGradient ring(r.center(), 90);
+    ring.setColorAt(0.0, pal::east());
+    ring.setColorAt(0.5, pal::west());
+    ring.setColorAt(1.0, pal::east());
+    p.setPen(QPen(connected ? QBrush(ring) : QBrush(pal::borderStrong()), 3.0));
+    p.setBrush(Qt::NoBrush);
+    p.drawEllipse(r);
+    const QPixmap icon = renderVectorIconPixmap(UiIcon::User, connected ? pal::text() : pal::muted(), 34);
+    p.drawPixmap(QPointF((d - 34) / 2.0, (d - 34) / 2.0), icon);
+    return pm;
+}
+
+QFrame* makeSettingsCard(QWidget* parent, const QString& title, UiIcon icon, QVBoxLayout** bodyOut) {
+    auto* card = new QFrame(parent);
+    card->setObjectName(QStringLiteral("SettingsCard"));
+    auto* v = new QVBoxLayout(card);
+    v->setContentsMargins(20, 18, 20, 18);
+    v->setSpacing(14);
+    auto* head = new QHBoxLayout();
+    head->setSpacing(10);
+    auto* ic = new QLabel(card);
+    ic->setFixedSize(18, 18);
+    ic->setPixmap(renderVectorIconPixmap(icon, pal::eastBright(), 18));
+    auto* t = new QLabel(title.toUpper(), card);
+    t->setObjectName(QStringLiteral("SectionTitle"));
+    head->addWidget(ic, 0, Qt::AlignVCenter);
+    head->addWidget(t, 0, Qt::AlignVCenter);
+    head->addStretch(1);
+    v->addLayout(head);
+    *bodyOut = v;
+    return card;
+}
+
+QWidget* makeSettingRow(QWidget* parent, const QString& title, const QString& desc, QWidget* trailing) {
+    auto* row = new QWidget(parent);
+    auto* h = new QHBoxLayout(row);
+    h->setContentsMargins(0, 0, 0, 0);
+    h->setSpacing(16);
+    auto* col = new QVBoxLayout();
+    col->setSpacing(2);
+    auto* t = new QLabel(title, row);
+    t->setObjectName(QStringLiteral("SettingTitle"));
+    col->addWidget(t);
+    if (!desc.isEmpty()) {
+        auto* d = new QLabel(desc, row);
+        d->setObjectName(QStringLiteral("SettingDesc"));
+        d->setWordWrap(true);
+        col->addWidget(d);
+    }
+    h->addLayout(col, 1);
+    if (trailing) {
+        trailing->setParent(row);
+        h->addWidget(trailing, 0, Qt::AlignVCenter);
+    }
+    return row;
+}
+
+QFrame* makeDivider(QWidget* parent) {
+    auto* d = new QFrame(parent);
+    d->setObjectName(QStringLiteral("Divider"));
+    return d;
+}
+} // namespace
+
+bool AccountView::antiSpoilerDefault() {
+    return QSettings().value(QLatin1String(kAntiSpoilerKey), true).toBool();
+}
+
+AccountView::AccountView(QWidget* parent) : QWidget(parent) {
+    setObjectName(QStringLiteral("AccountRoot"));
+    setAttribute(Qt::WA_StyledBackground, true);
+
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+
+    auto* scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    installSmoothScroll(scroll);
+    auto* content = new QWidget(scroll);
+    content->setObjectName(QStringLiteral("ScrollContent"));
+    auto* outer = new QHBoxLayout(content);
+    outer->setContentsMargins(28, 26, 28, 32);
+    auto* colWrap = new QWidget(content);
+    colWrap->setMaximumWidth(kMaxContentWidth);
+    auto* col = new QVBoxLayout(colWrap);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(18);
+    outer->addStretch(1);
+    outer->addWidget(colWrap, 100);
+    outer->addStretch(1);
+    scroll->setWidget(content);
+    root->addWidget(scroll);
+
+    col->addWidget(makePageHeader(QStringLiteral("COMPTE"),
+                                  QStringLiteral("Ta connexion EVW Sports, tes préférences et l'aide."),
+                                  colWrap));
+
+    // ── Profile card ──
+    auto* profile = new QFrame(colWrap);
+    profile->setObjectName(QStringLiteral("ProfileCard"));
+    auto* ph = new QHBoxLayout(profile);
+    ph->setContentsMargins(22, 22, 22, 22);
+    ph->setSpacing(18);
+    m_avatar = new QLabel(profile);
+    m_avatar->setFixedSize(72, 72);
+    ph->addWidget(m_avatar, 0, Qt::AlignVCenter);
+
+    auto* info = new QVBoxLayout();
+    info->setSpacing(5);
+    m_statusBadge = makeCompactPill(QString(), QStringLiteral("CountPill"), profile, 22);
+    m_statusTitle = new QLabel(profile);
+    m_statusTitle->setObjectName(QStringLiteral("HeroTitle"));
+    m_statusDesc = new QLabel(profile);
+    m_statusDesc->setObjectName(QStringLiteral("MutedLabel"));
+    m_statusDesc->setWordWrap(true);
+    info->addWidget(m_statusBadge, 0, Qt::AlignLeft);
+    info->addWidget(m_statusTitle);
+    info->addWidget(m_statusDesc);
+    ph->addLayout(info, 1);
+
+    auto* btnCol = new QVBoxLayout();
+    btnCol->setSpacing(8);
+    m_signInBtn = new QPushButton(QStringLiteral("Se connecter"), profile);
+    m_signInBtn->setObjectName(QStringLiteral("PrimaryBtn"));
+    m_signInBtn->setCursor(Qt::PointingHandCursor);
+    m_signInBtn->setIcon(makeVectorIcon(UiIcon::User, Qt::white, 15));
+    m_signInBtn->setIconSize(QSize(15, 15));
+    m_signOutBtn = new QPushButton(QStringLiteral("Se déconnecter"), profile);
+    m_signOutBtn->setObjectName(QStringLiteral("DangerBtn"));
+    m_signOutBtn->setCursor(Qt::PointingHandCursor);
+    m_signOutBtn->setIcon(makeVectorIcon(UiIcon::LogOut, pal::westBright(), 15));
+    m_signOutBtn->setIconSize(QSize(15, 15));
+    btnCol->addWidget(m_signInBtn);
+    btnCol->addWidget(m_signOutBtn);
+    ph->addLayout(btnCol);
+    col->addWidget(profile);
+
+    connect(m_signInBtn, &QPushButton::clicked, this, &AccountView::signInRequested);
+    connect(m_signOutBtn, &QPushButton::clicked, this, &AccountView::signOutRequested);
+
+    // ── Preferences ──
+    QVBoxLayout* prefBody = nullptr;
+    auto* prefs = makeSettingsCard(colWrap, QStringLiteral("Préférences"), UiIcon::Settings, &prefBody);
+    m_spoilerToggle = new ToggleSwitch();
+    m_spoilerToggle->setCheckedImmediate(antiSpoilerDefault());
+    prefBody->addWidget(makeSettingRow(prefs, QStringLiteral("Anti-spoiler"),
+        QStringLiteral("Masque vainqueurs et scores dans Résultats jusqu'à ce que tu cliques sur « Révéler »."),
+        m_spoilerToggle));
+    connect(m_spoilerToggle, &QAbstractButton::toggled, this, [this](bool on) {
+        QSettings().setValue(QLatin1String(kAntiSpoilerKey), on);
+        emit antiSpoilerDefaultChanged(on);
+    });
+    col->addWidget(prefs);
+
+    // ── Data ──
+    QVBoxLayout* dataBody = nullptr;
+    auto* data = makeSettingsCard(colWrap, QStringLiteral("Données"), UiIcon::Refresh, &dataBody);
+    auto* refreshBtn = new QPushButton(QStringLiteral("Actualiser"));
+    refreshBtn->setObjectName(QStringLiteral("SecondaryBtn"));
+    refreshBtn->setCursor(Qt::PointingHandCursor);
+    refreshBtn->setIcon(makeVectorIcon(UiIcon::Refresh, pal::text(), 14));
+    dataBody->addWidget(makeSettingRow(data, QStringLiteral("Actualiser les données"),
+        QStringLiteral("Recharge cartes, classements et résultats depuis evwsports.com."), refreshBtn));
+    dataBody->addWidget(makeDivider(data));
+
+    auto* cacheWrap = new QWidget();
+    auto* cw = new QHBoxLayout(cacheWrap);
+    cw->setContentsMargins(0, 0, 0, 0);
+    cw->setSpacing(10);
+    m_cacheFeedback = new QLabel(QStringLiteral("Cache vidé ✓"), cacheWrap);
+    m_cacheFeedback->setStyleSheet(QStringLiteral("color: #4ADE80; font-size: 12px; font-weight: 800;"));
+    m_cacheFeedback->setVisible(false);
+    auto* cacheBtn = new QPushButton(QStringLiteral("Vider le cache"), cacheWrap);
+    cacheBtn->setObjectName(QStringLiteral("SecondaryBtn"));
+    cacheBtn->setCursor(Qt::PointingHandCursor);
+    cacheBtn->setIcon(makeVectorIcon(UiIcon::Trash, pal::text(), 14));
+    cw->addWidget(m_cacheFeedback);
+    cw->addWidget(cacheBtn);
+    dataBody->addWidget(makeSettingRow(data, QStringLiteral("Vider le cache du lecteur"),
+        QStringLiteral("Libère de l'espace et corrige les flux bloqués. Ta connexion est conservée."), cacheWrap));
+    connect(refreshBtn, &QPushButton::clicked, this, &AccountView::refreshAllRequested);
+    connect(cacheBtn, &QPushButton::clicked, this, [this]() {
+        emit clearCacheRequested();
+        m_cacheFeedback->setVisible(true);
+        QTimer::singleShot(2600, m_cacheFeedback, [lbl = m_cacheFeedback]() { lbl->setVisible(false); });
+    });
+    col->addWidget(data);
+
+    // ── Keyboard shortcuts ──
+    QVBoxLayout* keysBody = nullptr;
+    auto* keys = makeSettingsCard(colWrap, QStringLiteral("Raccourcis du lecteur"), UiIcon::Keyboard, &keysBody);
+    auto* grid = new QGridLayout();
+    grid->setHorizontalSpacing(14);
+    grid->setVerticalSpacing(10);
+    const QVector<QPair<QString, QString>> shortcuts = {
+        {QStringLiteral("Espace / K"), QStringLiteral("Lecture / pause")},
+        {QStringLiteral("F / F11"), QStringLiteral("Plein écran")},
+        {QStringLiteral("M"), QStringLiteral("Couper le son")},
+        {QStringLiteral("← / →"), QStringLiteral("Reculer / avancer 5 s")},
+        {QStringLiteral("J / L"), QStringLiteral("Reculer / avancer 10 s")},
+        {QStringLiteral("↑ / ↓"), QStringLiteral("Volume")},
+        {QStringLiteral("< / >"), QStringLiteral("Vitesse de lecture")},
+        {QStringLiteral("Ctrl+1…4"), QStringLiteral("Changer d'onglet")},
+        {QStringLiteral("Ctrl+F"), QStringLiteral("Rechercher")},
+        {QStringLiteral("Échap"), QStringLiteral("Quitter plein écran / Retour")},
+    };
+    for (int i = 0; i < shortcuts.size(); ++i) {
+        const int r = i / 2;
+        const int c = (i % 2) * 2;
+        auto* cap = makeCompactPill(shortcuts[i].first, QStringLiteral("KeyCap"), keys, 24);
+        auto* lbl = new QLabel(shortcuts[i].second, keys);
+        lbl->setObjectName(QStringLiteral("SettingDesc"));
+        grid->addWidget(cap, r, c, Qt::AlignLeft | Qt::AlignVCenter);
+        grid->addWidget(lbl, r, c + 1, Qt::AlignLeft | Qt::AlignVCenter);
+    }
+    grid->setColumnStretch(1, 1);
+    grid->setColumnStretch(3, 1);
+    keysBody->addLayout(grid);
+    col->addWidget(keys);
+
+    // ── About ──
+    QVBoxLayout* aboutBody = nullptr;
+    auto* about = makeSettingsCard(colWrap, QStringLiteral("À propos"), UiIcon::Info, &aboutBody);
+    auto* aboutLbl = new QLabel(QStringLiteral(
+        "<b>EVWLite %1</b> — client natif rapide et léger pour East vs West &amp; King of the Table.<br>"
+        "<span style='color:#8A94A6;'>Application non officielle. Les vidéos et données proviennent de "
+        "live.evwsports.com et evwsports.com.</span>").arg(QApplication::applicationVersion()), about);
+    aboutLbl->setWordWrap(true);
+    aboutLbl->setTextFormat(Qt::RichText);
+    aboutLbl->setStyleSheet(QStringLiteral("font-size: 13px; color: #C3CAD6;"));
+    aboutBody->addWidget(aboutLbl);
+    col->addWidget(about);
+    col->addStretch(1);
+
+    setAuthState(false, false);
+}
+
+void AccountView::setAuthState(bool known, bool loggedIn) {
+    const bool connected = known && loggedIn;
+    m_avatar->setPixmap(profileAvatar(connected));
+    if (connected) {
+        m_statusBadge->setText(QStringLiteral("● CONNECTÉ"));
+        m_statusBadge->setStyleSheet(QStringLiteral(
+            "color: #4ADE80; background-color: rgba(34,197,94,0.14); border: 1px solid rgba(34,197,94,0.42);"
+            "border-radius: 4px; padding: 1px 8px; font-size: 10px; font-weight: 900; font-style: italic;"));
+        m_statusTitle->setText(QStringLiteral("Compte EVW Sports"));
+        m_statusDesc->setText(QStringLiteral("Tes PPV et replays achetés sont accessibles depuis l'Accueil."));
+    } else {
+        m_statusBadge->setText(known ? QStringLiteral("NON CONNECTÉ") : QStringLiteral("VÉRIFICATION…"));
+        m_statusBadge->setStyleSheet(QStringLiteral(
+            "color: #FF7A88; background-color: rgba(232,17,45,0.14); border: 1px solid rgba(232,17,45,0.42);"
+            "border-radius: 4px; padding: 1px 8px; font-size: 10px; font-weight: 900; font-style: italic;"));
+        m_statusTitle->setText(QStringLiteral("Connecte-toi"));
+        m_statusDesc->setText(QStringLiteral("Utilise ton compte live.evwsports.com pour regarder les directs PPV et replays."));
+    }
+    m_signInBtn->setVisible(!connected);
+    m_signOutBtn->setVisible(connected);
+}
+
+} // namespace evw

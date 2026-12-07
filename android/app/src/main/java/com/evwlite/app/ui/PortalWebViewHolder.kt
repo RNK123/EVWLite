@@ -1,0 +1,495 @@
+package com.evwlite.app.ui
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.os.Bundle
+import android.os.Message
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.core.graphics.createBitmap
+import androidx.core.net.toUri
+import com.evwlite.app.data.DiskCache
+import com.evwlite.app.model.PlayerState
+import com.evwlite.app.model.PortalCatalog
+import com.evwlite.app.model.PortalDialogAction
+import com.evwlite.app.model.PortalDialogState
+import com.evwlite.app.model.PortalTile
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.Json
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+
+enum class PortalMode {
+    CATALOG,
+    EVENT_NATIVE,
+    PLAYER,
+    PORTAL_WEB,
+    LOGIN
+}
+
+private const val LIVE_PORTAL_URL = "https://live.evwsports.com/"
+
+private fun openInCustomTab(context: Context, url: String) {
+    val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
+        val extras = Bundle().apply {
+            putBinder("android.support.customtabs.extra.SESSION", null)
+        }
+        putExtras(extras)
+        putExtra("android.support.customtabs.extra.TOOLBAR_COLOR", 0xFF06080C.toInt())
+        putExtra("android.support.customtabs.extra.TITLE_VISIBILITY", 1)
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+private val BLOCKED_HOSTS = listOf(
+    "tidio.co",
+    "google-analytics.com",
+    "googletagmanager.com",
+    "doubleclick.net",
+    "connect.facebook.net",
+    "hotjar.com",
+    "clarity.ms",
+    "zendesk.com",
+    "zdassets.com",
+    "zopim.com",
+    "cookie-script.com",
+    "sentry.io",
+    "intercom.io",
+    "segment.io",
+    "mixpanel.com",
+    "amplitude.com",
+    "hubspot.com",
+    "onesignal.com",
+    "fullstory.com",
+    "newrelic.com"
+)
+
+class PersistentLiveWebViewHolder(
+    private val context: Context,
+    private val onEnterFullscreen: (View, WebChromeClient.CustomViewCallback) -> Unit,
+    private val onExitFullscreen: () -> Unit
+) {
+    private val json = Json { ignoreUnknownKeys = true }
+    private val diskCache = DiskCache(context.applicationContext)
+
+    private val _catalog = MutableStateFlow(loadCachedCatalog())
+    val catalog: StateFlow<PortalCatalog> = _catalog.asStateFlow()
+
+    private val _playerState = MutableStateFlow(PlayerState())
+    val playerState: StateFlow<PlayerState> = _playerState.asStateFlow()
+
+    private val _mode = MutableStateFlow(PortalMode.CATALOG)
+    val mode: StateFlow<PortalMode> = _mode.asStateFlow()
+
+    private val _activeTitle = MutableStateFlow("")
+    val activeTitle: StateFlow<String> = _activeTitle.asStateFlow()
+
+    private val _selectedTile = MutableStateFlow<PortalTile?>(null)
+    val selectedTile: StateFlow<PortalTile?> = _selectedTile.asStateFlow()
+
+    private val _dialogState = MutableStateFlow(PortalDialogState())
+    val dialogState: StateFlow<PortalDialogState> = _dialogState.asStateFlow()
+
+    private val _popupWebView = MutableStateFlow<WebView?>(null)
+    val popupWebView: StateFlow<WebView?> = _popupWebView.asStateFlow()
+
+    @Volatile private var seenLoggedOutInLogin = false
+    @Volatile private var autoPlaySent = false
+    @Volatile private var playerOnlyApplied = false
+    @Volatile private var bridgeInjected = false
+    @Volatile private var pendingTile: PortalTile? = null
+    @Volatile private var lastCatalogRaw: String? = null
+    private val initTimestampMs = System.currentTimeMillis()
+    @Volatile private var logoutConfirmCount = 0
+
+    var webView: WebView? = null
+        private set
+
+    private fun loadCachedCatalog(): PortalCatalog {
+        val (cached, _) = diskCache.loadText("portal_catalog", 86400)
+        if (cached != null) {
+            runCatching { return json.decodeFromString<PortalCatalog>(cached) }
+        }
+        return PortalCatalog()
+    }
+
+    private inner class EvwNativeBridge {
+        @JavascriptInterface
+        fun onCatalogJson(raw: String) {
+            runCatching {
+                val parsed = json.decodeFromString<PortalCatalog>(raw)
+                val prev = _catalog.value
+                val stableAuth = if (!parsed.authKnown) {
+                    logoutConfirmCount = 0
+                    parsed.copy(loggedIn = prev.loggedIn, authKnown = prev.authKnown)
+                } else if (prev.loggedIn && !parsed.loggedIn) {
+                    logoutConfirmCount++
+                    if (logoutConfirmCount < 3) parsed.copy(loggedIn = true) else parsed
+                } else {
+                    logoutConfirmCount = 0
+                    parsed
+                }
+                val sinceInit = System.currentTimeMillis() - initTimestampMs
+                val partialHydration = (stableAuth.sections.size < prev.sections.size) && (sinceInit < 7000L)
+                val merged = if ((stableAuth.sections.isEmpty() || partialHydration) && prev.sections.isNotEmpty()) {
+                    stableAuth.copy(sections = prev.sections, loading = false)
+                } else {
+                    if (stableAuth.sections.isNotEmpty() && !partialHydration && raw != lastCatalogRaw) {
+                        lastCatalogRaw = raw
+                        diskCache.saveText("portal_catalog", raw)
+                    }
+                    stableAuth
+                }
+                _catalog.value = merged
+                if (merged.loggedIn && !prev.loggedIn) {
+                    CookieManager.getInstance().flush()
+                }
+                if (_mode.value == PortalMode.LOGIN && merged.authKnown && !merged.loggedIn) {
+                    seenLoggedOutInLogin = true
+                }
+                if (_mode.value == PortalMode.LOGIN && seenLoggedOutInLogin && merged.authKnown && merged.loggedIn && !merged.hasSignInModal) {
+                    seenLoggedOutInLogin = false
+                    _mode.value = PortalMode.CATALOG
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun onPlayerJson(raw: String) {
+            runCatching {
+                val parsed = json.decodeFromString<PlayerState>(raw)
+                _playerState.value = parsed
+                if ((_mode.value == PortalMode.EVENT_NATIVE || _mode.value == PortalMode.PLAYER) && parsed.hasVideo) {
+                    webView?.post {
+                        if (!playerOnlyApplied) {
+                            playerOnlyApplied = true
+                            eval("window.__evwBridge && window.__evwBridge.setPlayerOnly(true);")
+                        }
+                        if (!autoPlaySent) {
+                            autoPlaySent = true
+                            eval("window.__evwBridge && window.__evwBridge.ensurePlaying();")
+                        }
+                    }
+                    _mode.value = PortalMode.PLAYER
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun onDialogJson(raw: String) {
+            runCatching {
+                _dialogState.value = json.decodeFromString<PortalDialogState>(raw)
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun getOrCreate(): WebView {
+        webView?.let { wv ->
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            return wv
+        }
+        val hostContext = context
+        val wv = WebView(hostContext).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            isFocusable = true
+            isFocusableInTouchMode = true
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                cacheMode = WebSettings.LOAD_DEFAULT
+                mediaPlaybackRequiresUserGesture = false
+                setSupportMultipleWindows(true)
+                javaScriptCanOpenWindowsAutomatically = true
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            }
+
+            addJavascriptInterface(EvwNativeBridge(), "EvwNative")
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                    val host = request?.url?.host?.lowercase().orEmpty()
+                    if (host.endsWith("evwsports.com") || host.endsWith("kiswe.com") || host.endsWith("stripe.com")) {
+                        return null
+                    }
+                    if (BLOCKED_HOSTS.any { host == it || host.endsWith(".$it") }) {
+                        return WebResourceResponse(
+                            "text/plain",
+                            "utf-8",
+                            204,
+                            "No Content",
+                            emptyMap(),
+                            ByteArrayInputStream(ByteArray(0))
+                        )
+                    }
+                    return null
+                }
+
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    bridgeInjected = false
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    CookieManager.getInstance().flush()
+                    view?.evaluateJavascript(PORTAL_BRIDGE_JS) {
+                        bridgeInjected = true
+                        pendingTile?.let { tile ->
+                            pendingTile = null
+                            evalOpenTile(tile)
+                        }
+                    }
+                }
+            }
+
+            webChromeClient = object : WebChromeClient() {
+                private val blackPoster: Bitmap by lazy {
+                    createBitmap(1, 1).apply { eraseColor(AndroidColor.BLACK) }
+                }
+
+                override fun getDefaultVideoPoster(): Bitmap = blackPoster
+
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    val req = request ?: return
+                    val host = req.origin?.host?.lowercase().orEmpty()
+                    if ((host.endsWith("evwsports.com") || host.endsWith("kiswe.com")) &&
+                        req.resources.contains(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)
+                    ) {
+                        req.grant(arrayOf(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID))
+                    } else {
+                        req.deny()
+                    }
+                }
+
+                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                    if (view != null && callback != null) {
+                        onEnterFullscreen(view, callback)
+                    }
+                }
+
+                override fun onHideCustomView() {
+                    onExitFullscreen()
+                }
+
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: Message?
+                ): Boolean {
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                    closePopup()
+                    val popup = WebView(hostContext).apply {
+                        isFocusable = true
+                        isFocusableInTouchMode = true
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        settings.apply {
+                            javaScriptEnabled = true
+                            domStorageEnabled = true
+                            javaScriptCanOpenWindowsAutomatically = true
+                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        }
+                        var handledGoogle = false
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
+                                val host = runCatching { url?.toUri()?.host?.lowercase().orEmpty() }.getOrDefault("")
+                                if (!handledGoogle && (host == "accounts.google.com" || host.endsWith(".accounts.google.com"))) {
+                                    handledGoogle = true
+                                    val target = webView?.url ?: LIVE_PORTAL_URL
+                                    closePopup()
+                                    openInCustomTab(hostContext, target)
+                                }
+                            }
+                        }
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onCloseWindow(window: WebView?) {
+                                closePopup()
+                            }
+                        }
+                    }
+                    _popupWebView.value = popup
+                    transport.webView = popup
+                    resultMsg.sendToTarget()
+                    return true
+                }
+
+                override fun onCloseWindow(window: WebView?) {
+                    closePopup()
+                }
+            }
+
+            loadUrl(LIVE_PORTAL_URL)
+        }
+        webView = wv
+        return wv
+    }
+
+    private fun eval(js: String) {
+        webView?.evaluateJavascript(js, null)
+    }
+
+    private fun evalOpenTile(tile: PortalTile) {
+        val quoted = JSONObject.quote(tile.title)
+        eval("window.__evwBridge && window.__evwBridge.openTile(${tile.sectionIdx}, ${tile.tileIdx}, $quoted);")
+    }
+
+    fun playTile(tile: PortalTile) {
+        _playerState.value = PlayerState()
+        _dialogState.value = PortalDialogState()
+        autoPlaySent = false
+        playerOnlyApplied = false
+        _selectedTile.value = tile
+        _activeTitle.value = tile.title
+        _mode.value = PortalMode.EVENT_NATIVE
+        if (!bridgeInjected) {
+            pendingTile = tile
+            return
+        }
+        pendingTile = null
+        evalOpenTile(tile)
+    }
+
+    fun retryCurrentTile() {
+        val tile = _selectedTile.value
+        if (tile != null) {
+            playTile(tile)
+        } else {
+            returnToCatalog()
+        }
+    }
+
+    fun triggerDialogAction(action: PortalDialogAction) {
+        when (action.kind) {
+            "signin" -> openSignIn()
+            "buy" -> {
+                eval("window.__evwBridge && window.__evwBridge.clickDialogAction(${action.index});")
+                openPortalWeb()
+            }
+            else -> eval("window.__evwBridge && window.__evwBridge.clickDialogAction(${action.index});")
+        }
+    }
+
+    fun openSignIn() {
+        seenLoggedOutInLogin = _catalog.value.authKnown && !_catalog.value.loggedIn
+        _mode.value = PortalMode.LOGIN
+        eval("window.__evwBridge && window.__evwBridge.openSignIn();")
+    }
+
+    fun closePopup() {
+        val p = _popupWebView.value ?: return
+        _popupWebView.value = null
+        CookieManager.getInstance().flush()
+        (p.parent as? ViewGroup)?.removeView(p)
+        p.destroy()
+    }
+
+    private fun openPortalWeb() {
+        playerOnlyApplied = false
+        eval("window.__evwBridge && window.__evwBridge.setPlayerOnly(false);")
+        _mode.value = PortalMode.PORTAL_WEB
+    }
+
+    fun returnToCatalog() {
+        pendingTile = null
+        _playerState.value = PlayerState()
+        _dialogState.value = PortalDialogState()
+        _selectedTile.value = null
+        autoPlaySent = false
+        playerOnlyApplied = false
+        eval("window.__evwBridge && window.__evwBridge.goHome();")
+        _mode.value = PortalMode.CATALOG
+    }
+
+    fun refreshCatalog() {
+        webView?.loadUrl(LIVE_PORTAL_URL)
+    }
+
+    fun playPause() {
+        _playerState.value = _playerState.value.copy(paused = !_playerState.value.paused)
+        eval("window.__evwBridge && window.__evwBridge.playPause();")
+    }
+
+    fun seekTo(sec: Double) {
+        _playerState.value = _playerState.value.copy(currentTime = sec)
+        eval("window.__evwBridge && window.__evwBridge.seekTo($sec);")
+    }
+
+    fun seekBy(delta: Double) {
+        val cur = _playerState.value
+        val next = if (cur.duration > 0.0) {
+            (cur.currentTime + delta).coerceIn(0.0, cur.duration)
+        } else {
+            (cur.currentTime + delta).coerceAtLeast(0.0)
+        }
+        _playerState.value = cur.copy(currentTime = next)
+        eval("window.__evwBridge && window.__evwBridge.seekBy($delta);")
+    }
+
+    fun setMuted(muted: Boolean) {
+        _playerState.value = _playerState.value.copy(muted = muted)
+        eval("window.__evwBridge && window.__evwBridge.setMuted($muted);")
+    }
+
+    fun setRate(rate: Double) {
+        _playerState.value = _playerState.value.copy(playbackRate = rate)
+        eval("window.__evwBridge && window.__evwBridge.setRate($rate);")
+    }
+
+    fun setFitCover(cover: Boolean) = eval("window.__evwBridge && window.__evwBridge.setFitCover($cover);")
+
+    fun jumpToLive() = eval("window.__evwBridge && window.__evwBridge.jumpToLive();")
+
+    fun clearCacheKeepSession() {
+        webView?.clearCache(true)
+    }
+
+    fun fullSignOut() {
+        pendingTile = null
+        logoutConfirmCount = 0
+        seenLoggedOutInLogin = false
+        autoPlaySent = false
+        playerOnlyApplied = false
+        _playerState.value = PlayerState()
+        _dialogState.value = PortalDialogState()
+        _selectedTile.value = null
+        _catalog.value = _catalog.value.copy(loggedIn = false, authKnown = true)
+        CookieManager.getInstance().removeAllCookies(null)
+        CookieManager.getInstance().flush()
+        webView?.clearCache(true)
+        webView?.loadUrl(LIVE_PORTAL_URL)
+        _mode.value = PortalMode.CATALOG
+    }
+
+    fun destroy() {
+        pendingTile = null
+        closePopup()
+        webView?.let { wv ->
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.destroy()
+        }
+        webView = null
+    }
+}

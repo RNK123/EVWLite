@@ -1,0 +1,59 @@
+cmake_minimum_required(VERSION 3.22)
+project(EVWLite VERSION 1.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Concurrent WebEngineCore WebEngineWidgets)
+
+set(EVWLITE_MARCH "native" CACHE STRING "Target CPU architecture for -march")
+set(EVWLITE_TUNE "native" CACHE STRING "Target CPU tuning for -mtune")
+
+add_compile_options(-Wall -Wextra -Wpedantic -Wno-unused-parameter)
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    add_compile_options(-O3 -march=${EVWLITE_MARCH} -mtune=${EVWLITE_TUNE} -flto=auto -fno-plt -fomit-frame-pointer -ffunction-sections -fdata-sections)
+    add_link_options(-flto=auto -Wl,--as-needed,-O1,--gc-sections,--strip-all)
+endif()
+
+add_library(evwlite_core STATIC
+    src/data/EvwParsers.cpp
+    src/data/CacheStore.cpp
+    src/data/EvwRepository.cpp
+)
+target_include_directories(evwlite_core PUBLIC src)
+target_link_libraries(evwlite_core PUBLIC
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Network
+    Qt6::Concurrent
+)
+
+add_executable(evwlite
+    src/main.cpp
+    src/web/EvwWebProfile.cpp
+    src/ui/LivePortalView.cpp
+    src/ui/PlayerControlBar.cpp
+    src/ui/PortalCatalogWidget.cpp
+    src/ui/EventNativeWidget.cpp
+    src/ui/EventsView.cpp
+    src/ui/RankingsView.cpp
+    src/ui/ResultsView.cpp
+    src/ui/AccountView.cpp
+    src/ui/MainWindow.cpp
+)
+target_include_directories(evwlite PRIVATE src)
+target_link_libraries(evwlite PRIVATE
+    evwlite_core
+    Qt6::Widgets
+    Qt6::WebEngineCore
+    Qt6::WebEngineWidgets
+)
+
+enable_testing()
+add_executable(evwlite_tests
+    tests/test_parsers.cpp
+)
+target_include_directories(evwlite_tests PRIVATE src)
+target_link_libraries(evwlite_tests PRIVATE evwlite_core)
+add_test(NAME EvwLiteParsersAndCacheTest COMMAND evwlite_tests)

@@ -1,0 +1,242 @@
+#include "web/EvwWebProfile.h"
+
+#include <QApplication>
+#include <QDesktopServices>
+#include <QDialog>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPointer>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <QWebEnginePermission>
+#include <QWebEngineSettings>
+#include <QWebEngineView>
+#include <memory>
+
+namespace evw {
+
+namespace {
+
+QString findWidevineLibrary() {
+    const QByteArray envPath = qgetenv("EVWLITE_WIDEVINE_PATH");
+    if (!envPath.isEmpty() && QFileInfo::exists(QString::fromLocal8Bit(envPath))) {
+        return QString::fromLocal8Bit(envPath);
+    }
+
+    const QString home = QDir::homePath();
+    const QStringList baseDirs = {
+        home + QStringLiteral("/.config/BraveSoftware/Brave-Browser/WidevineCdm"),
+        home + QStringLiteral("/.config/Codex/WidevineCdm"),
+        home + QStringLiteral("/.config/chromium/WidevineCdm"),
+        home + QStringLiteral("/.config/google-chrome/WidevineCdm"),
+    };
+
+    for (const QString& base : baseDirs) {
+        QFile ptr(base + QStringLiteral("/latest-component-updated-widevine-cdm"));
+        if (ptr.open(QIODevice::ReadOnly)) {
+            const auto doc = QJsonDocument::fromJson(ptr.readAll());
+            const QString p = doc.object().value(QStringLiteral("Path")).toString();
+            if (!p.isEmpty()) {
+                const QString lib = p + QStringLiteral("/_platform_specific/linux_x64/libwidevinecdm.so");
+                if (QFileInfo::exists(lib)) return lib;
+            }
+        }
+        QDir dir(base);
+        if (dir.exists()) {
+            const QStringList subs = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::Reversed);
+            for (const QString& sub : subs) {
+                const QString lib = base + QLatin1Char('/') + sub + QStringLiteral("/_platform_specific/linux_x64/libwidevinecdm.so");
+                if (QFileInfo::exists(lib)) return lib;
+            }
+        }
+    }
+
+    const QStringList systemCandidates = {
+        QStringLiteral("/usr/lib/chromium/WidevineCdm/_platform_specific/linux_x64/libwidevinecdm.so"),
+        QStringLiteral("/usr/lib/chromium-dev/WidevineCdm/_platform_specific/linux_x64/libwidevinecdm.so"),
+        QStringLiteral("/opt/google/chrome/WidevineCdm/_platform_specific/linux_x64/libwidevinecdm.so"),
+        QStringLiteral("/usr/lib/qt6/plugins/ppapi/libwidevinecdm.so"),
+    };
+    for (const QString& p : systemCandidates) {
+        if (QFileInfo::exists(p)) return p;
+    }
+    return {};
+}
+} // namespace
+
+TrackerBlocker::TrackerBlocker(QObject* parent)
+    : QWebEngineUrlRequestInterceptor(parent) {}
+
+void TrackerBlocker::interceptRequest(QWebEngineUrlRequestInfo& info) {
+    const QString host = info.requestUrl().host().toLower();
+    if (host.isEmpty()) return;
+
+    // Never block EVW, Kiswe, Stripe, or core auth/media domains
+    if (host.endsWith(QLatin1String("evwsports.com")) ||
+        host.endsWith(QLatin1String("kiswe.com")) ||
+        host.endsWith(QLatin1String("stripe.com"))) {
+        return;
+    }
+
+    static const QStringList kBlockedHosts = {
+        QStringLiteral("tidio.co"),
+        QStringLiteral("google-analytics.com"),
+        QStringLiteral("googletagmanager.com"),
+        QStringLiteral("doubleclick.net"),
+        QStringLiteral("connect.facebook.net"),
+        QStringLiteral("hotjar.com"),
+        QStringLiteral("clarity.ms"),
+        QStringLiteral("zendesk.com"),
+        QStringLiteral("zdassets.com"),
+        QStringLiteral("zopim.com"),
+        QStringLiteral("cookie-script.com"),
+        QStringLiteral("sentry.io"),
+        QStringLiteral("intercom.io"),
+        QStringLiteral("segment.io"),
+        QStringLiteral("mixpanel.com"),
+        QStringLiteral("amplitude.com"),
+        QStringLiteral("hubspot.com"),
+        QStringLiteral("onesignal.com"),
+        QStringLiteral("fullstory.com"),
+        QStringLiteral("newrelic.com"),
+    };
+
+    for (const QString& blocked : kBlockedHosts) {
+        if (host == blocked || host.endsWith(QLatin1Char('.') + blocked)) {
+            info.block(true);
+            return;
+        }
+    }
+}
+
+void configureChromiumFlags() {
+    QStringList flags;
+    const QByteArray existing = qgetenv("QTWEBENGINE_CHROMIUM_FLAGS");
+    if (!existing.isEmpty()) {
+        flags.append(QString::fromLocal8Bit(existing));
+    }
+    flags << QStringLiteral("--enable-gpu-rasterization")
+          << QStringLiteral("--ignore-gpu-blocklist")
+          << QStringLiteral("--disable-background-timer-throttling")
+          << QStringLiteral("--enable-features=VaapiVideoDecoder,VaapiVideoDecodeLinuxGL,CanvasOopRasterization")
+          << QStringLiteral("--enable-zero-copy")
+          << QStringLiteral("--enable-accelerated-video-decode")
+          << QStringLiteral("--enable-native-gpu-memory-buffers")
+          << QStringLiteral("--enable-smooth-scrolling");
+
+    const QString widevinePath = findWidevineLibrary();
+    if (!widevinePath.isEmpty()) {
+        flags << QStringLiteral("--widevine-path=%1").arg(widevinePath);
+    }
+
+    qputenv("QTWEBENGINE_CHROMIUM_FLAGS", flags.join(QLatin1Char(' ')).toLocal8Bit());
+}
+
+QWebEngineProfile* createEvwWebProfile(QObject* parent) {
+    auto* profile = new QWebEngineProfile(QStringLiteral("evw-lite-session"), parent);
+    const QString dataRoot = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/webprofile");
+    const QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/webcache");
+    QDir().mkpath(dataRoot);
+    QDir().mkpath(cacheRoot);
+
+    profile->setPersistentStoragePath(dataRoot);
+    profile->setCachePath(cacheRoot);
+    profile->setPersistentCookiesPolicy(QWebEngineProfile::ForcePersistentCookies);
+    profile->setPersistentPermissionsPolicy(QWebEngineProfile::PersistentPermissionsPolicy::StoreOnDisk);
+    profile->setHttpCacheType(QWebEngineProfile::DiskHttpCache);
+    profile->setHttpCacheMaximumSize(256 * 1024 * 1024);
+
+    auto* settings = profile->settings();
+    settings->setAttribute(QWebEngineSettings::FullScreenSupportEnabled, true);
+    settings->setAttribute(QWebEngineSettings::PlaybackRequiresUserGesture, false);
+    settings->setAttribute(QWebEngineSettings::LocalStorageEnabled, true);
+    settings->setAttribute(QWebEngineSettings::JavascriptCanAccessClipboard, true);
+    settings->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, true);
+    settings->setAttribute(QWebEngineSettings::AllowWindowActivationFromJavaScript, true);
+    settings->setAttribute(QWebEngineSettings::DnsPrefetchEnabled, true);
+    settings->setAttribute(QWebEngineSettings::Accelerated2dCanvasEnabled, true);
+    settings->setAttribute(QWebEngineSettings::PluginsEnabled, false);
+    settings->setAttribute(QWebEngineSettings::PdfViewerEnabled, false);
+
+    profile->setUrlRequestInterceptor(new TrackerBlocker(profile));
+    return profile;
+}
+
+EvwWebPage::EvwWebPage(QWebEngineProfile* profile, QObject* parent)
+    : QWebEnginePage(profile, parent) {
+    settings()->setAttribute(QWebEngineSettings::FullScreenSupportEnabled, true);
+    settings()->setAttribute(QWebEngineSettings::PlaybackRequiresUserGesture, false);
+    settings()->setAttribute(QWebEngineSettings::LocalStorageEnabled, true);
+    settings()->setAttribute(QWebEngineSettings::JavascriptCanAccessClipboard, true);
+    settings()->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, true);
+    settings()->setAttribute(QWebEngineSettings::AllowWindowActivationFromJavaScript, true);
+
+    connect(this, &QWebEnginePage::permissionRequested, this, [](const QWebEnginePermission& perm) {
+        const QString host = perm.origin().host().toLower();
+        if (host.endsWith(QLatin1String("evwsports.com")) ||
+            host.endsWith(QLatin1String("kiswe.com"))) {
+            perm.grant();
+        } else {
+            perm.deny();
+        }
+    });
+}
+
+QWebEnginePage* EvwWebPage::createWindow(WebWindowType) {
+    QPointer<QWidget> parentWin(QApplication::activeWindow());
+    auto* dlg = new QDialog(parentWin, Qt::Window);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->setWindowTitle(QStringLiteral("Connexion sécurisée"));
+    dlg->resize(520, 680);
+    auto* lay = new QVBoxLayout(dlg);
+    lay->setContentsMargins(0, 0, 0, 0);
+
+    auto* view = new QWebEngineView(dlg);
+    auto* page = new EvwWebPage(profile(), view);
+    view->setPage(page);
+    lay->addWidget(view);
+
+    connect(page, &QWebEnginePage::windowCloseRequested, dlg, &QDialog::close);
+    auto handledGoogle = std::make_shared<bool>(false);
+    connect(page, &QWebEnginePage::urlChanged, dlg, [this, dlg, handledGoogle](const QUrl& u) {
+        if (*handledGoogle) return;
+        const QString host = u.host().toLower();
+        if (host == QLatin1String("accounts.google.com") || host.endsWith(QLatin1String(".accounts.google.com"))) {
+            *handledGoogle = true;
+            const QString targetUrl = url().isValid() ? url().toString() : QStringLiteral("https://live.evwsports.com/");
+            dlg->close();
+            emit googleOAuthBlocked(targetUrl);
+        }
+    });
+    connect(dlg, &QObject::destroyed, this, [parentWin]() {
+        if (parentWin) {
+            parentWin->raise();
+            parentWin->activateWindow();
+        }
+    });
+    dlg->show();
+    dlg->raise();
+    dlg->activateWindow();
+    view->setFocus();
+    return page;
+}
+
+void openInDedicatedBrowser(const QString& url) {
+    const QString target = url.isEmpty() ? QStringLiteral("https://live.evwsports.com/") : url;
+    for (const char* bin : {"brave", "brave-browser", "chromium", "google-chrome-stable"}) {
+        const QString exe = QStandardPaths::findExecutable(QLatin1String(bin));
+        if (!exe.isEmpty()) {
+            if (QProcess::startDetached(exe, {QStringLiteral("--app=%1").arg(target)})) {
+                return;
+            }
+        }
+    }
+    QDesktopServices::openUrl(QUrl(target));
+}
+
+} // namespace evw
