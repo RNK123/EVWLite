@@ -9,8 +9,13 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Concurrent WebEngi
 
 set(EVWLITE_MARCH "native" CACHE STRING "Target CPU architecture for -march")
 set(EVWLITE_TUNE "native" CACHE STRING "Target CPU tuning for -mtune")
+option(EVWLITE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 add_compile_options(-Wall -Wextra -Wpedantic -Wno-unused-parameter)
+if(EVWLITE_SANITIZERS)
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -g1)
+    add_link_options(-fsanitize=address,undefined)
+endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
     add_compile_options(-O3 -march=${EVWLITE_MARCH} -mtune=${EVWLITE_TUNE} -flto=auto -fno-plt -fomit-frame-pointer -ffunction-sections -fdata-sections)
     add_link_options(-flto=auto -Wl,--as-needed,-O1,--gc-sections,--strip-all)
