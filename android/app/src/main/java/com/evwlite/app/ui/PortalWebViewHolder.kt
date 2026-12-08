@@ -78,6 +78,36 @@ private val BLOCKED_HOSTS = listOf(
     "newrelic.com"
 )
 
+internal fun matchesHostOrSubdomain(lowerHost: String, domain: String): Boolean =
+    lowerHost == domain || (lowerHost.length > domain.length && lowerHost.endsWith(".$domain"))
+
+/** Never block EVW, Kiswe, Stripe, or core auth/payment/video domains. */
+internal fun isProtectedPortalHost(rawHost: String): Boolean {
+    val host = rawHost.trim().lowercase()
+    if (host.isEmpty()) return false
+    return matchesHostOrSubdomain(host, "evwsports.com") ||
+        matchesHostOrSubdomain(host, "kiswe.com") ||
+        matchesHostOrSubdomain(host, "stripe.com")
+}
+
+internal fun isTrustedMediaPermissionHost(rawHost: String): Boolean {
+    val host = rawHost.trim().lowercase()
+    if (host.isEmpty()) return false
+    return matchesHostOrSubdomain(host, "evwsports.com") ||
+        matchesHostOrSubdomain(host, "kiswe.com")
+}
+
+internal fun isGoogleOAuthHost(rawHost: String): Boolean {
+    val host = rawHost.trim().lowercase()
+    return matchesHostOrSubdomain(host, "accounts.google.com")
+}
+
+internal fun shouldBlockTrackerHost(rawHost: String): Boolean {
+    val host = rawHost.trim().lowercase()
+    if (host.isEmpty() || isProtectedPortalHost(host)) return false
+    return BLOCKED_HOSTS.any { matchesHostOrSubdomain(host, it) }
+}
+
 class PersistentLiveWebViewHolder(
     private val context: Context,
     private val onEnterFullscreen: (View, WebChromeClient.CustomViewCallback) -> Unit,
@@ -231,11 +261,8 @@ class PersistentLiveWebViewHolder(
 
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                    val host = request?.url?.host?.lowercase().orEmpty()
-                    if (host.endsWith("evwsports.com") || host.endsWith("kiswe.com") || host.endsWith("stripe.com")) {
-                        return null
-                    }
-                    if (BLOCKED_HOSTS.any { host == it || host.endsWith(".$it") }) {
+                    val host = request?.url?.host.orEmpty()
+                    if (shouldBlockTrackerHost(host)) {
                         return WebResourceResponse(
                             "text/plain",
                             "utf-8",
@@ -273,8 +300,8 @@ class PersistentLiveWebViewHolder(
 
                 override fun onPermissionRequest(request: PermissionRequest?) {
                     val req = request ?: return
-                    val host = req.origin?.host?.lowercase().orEmpty()
-                    if ((host.endsWith("evwsports.com") || host.endsWith("kiswe.com")) &&
+                    val host = req.origin?.host.orEmpty()
+                    if (isTrustedMediaPermissionHost(host) &&
                         req.resources.contains(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)
                     ) {
                         req.grant(arrayOf(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID))
@@ -315,8 +342,8 @@ class PersistentLiveWebViewHolder(
                         var handledGoogle = false
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
-                                val host = runCatching { url?.toUri()?.host?.lowercase().orEmpty() }.getOrDefault("")
-                                if (!handledGoogle && (host == "accounts.google.com" || host.endsWith(".accounts.google.com"))) {
+                                val host = runCatching { url?.toUri()?.host.orEmpty() }.getOrDefault("")
+                                if (!handledGoogle && isGoogleOAuthHost(host)) {
                                     handledGoogle = true
                                     val target = webView?.url ?: LIVE_PORTAL_URL
                                     closePopup()

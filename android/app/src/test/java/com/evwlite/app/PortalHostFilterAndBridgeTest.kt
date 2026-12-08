@@ -1,0 +1,160 @@
+package com.evwlite.app
+
+import com.evwlite.app.ui.PLAYBACK_RATES
+import com.evwlite.app.ui.PORTAL_BRIDGE_ACTIONS_JS
+import com.evwlite.app.ui.PORTAL_BRIDGE_JS
+import com.evwlite.app.ui.PORTAL_BRIDGE_SCRAPERS_JS
+import com.evwlite.app.ui.formatSpeedRate
+import com.evwlite.app.ui.isGoogleOAuthHost
+import com.evwlite.app.ui.isProtectedPortalHost
+import com.evwlite.app.ui.isTrustedMediaPermissionHost
+import com.evwlite.app.ui.matchupCountLabel
+import com.evwlite.app.ui.matchesHostOrSubdomain
+import com.evwlite.app.ui.seekFraction
+import com.evwlite.app.ui.shouldBlockTrackerHost
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PortalHostFilterAndBridgeTest {
+
+    @Test
+    fun matchesHostOrSubdomainRejectsSuffixSpoofing() {
+        assertTrue(matchesHostOrSubdomain("evwsports.com", "evwsports.com"))
+        assertTrue(matchesHostOrSubdomain("live.evwsports.com", "evwsports.com"))
+        assertTrue(matchesHostOrSubdomain("a.b.evwsports.com", "evwsports.com"))
+        assertFalse(matchesHostOrSubdomain("evil-evwsports.com", "evwsports.com"))
+        assertFalse(matchesHostOrSubdomain("notevwsports.com", "evwsports.com"))
+        assertFalse(matchesHostOrSubdomain("", "evwsports.com"))
+    }
+
+    @Test
+    fun protectedPortalAndMediaHostsCoverEvwKisweStripe() {
+        assertTrue(isProtectedPortalHost("live.evwsports.com"))
+        assertTrue(isProtectedPortalHost("  LIVE.EVWSPORTS.COM "))
+        assertTrue(isProtectedPortalHost("evwsports.com"))
+        assertTrue(isProtectedPortalHost("stream.kiswe.com"))
+        assertTrue(isProtectedPortalHost("js.stripe.com"))
+        assertFalse(isProtectedPortalHost("evil-evwsports.com"))
+        assertFalse(isProtectedPortalHost("fakekiswe.com"))
+        assertFalse(isProtectedPortalHost(""))
+
+        assertTrue(isTrustedMediaPermissionHost("live.evwsports.com"))
+        assertTrue(isTrustedMediaPermissionHost("player.kiswe.com"))
+        assertFalse(isTrustedMediaPermissionHost("stripe.com"))
+        assertFalse(isTrustedMediaPermissionHost("evil-evwsports.com"))
+
+        assertTrue(isGoogleOAuthHost("accounts.google.com"))
+        assertTrue(isGoogleOAuthHost("sub.accounts.google.com"))
+        assertFalse(isGoogleOAuthHost("google.com"))
+        assertFalse(isGoogleOAuthHost("evilaccounts.google.com"))
+    }
+
+    @Test
+    fun trackerFilterBlocksTrackersAndNeverBlocksPortalAuthPaymentOrVideo() {
+        val blocked = listOf(
+            "tidio.co",
+            "code.tidio.co",
+            "google-analytics.com",
+            "www.google-analytics.com",
+            "GOOGLETAGMANAGER.COM",
+            "ad.doubleclick.net",
+            "connect.facebook.net",
+            "static.hotjar.com",
+            "www.clarity.ms",
+            "zendesk.com",
+            "static.zdassets.com",
+            "v2.zopim.com",
+            "cdn.cookie-script.com",
+            "o123.ingest.sentry.io",
+            "widget.intercom.io",
+            "api.segment.io",
+            "api.mixpanel.com",
+            "api2.amplitude.com",
+            "js.hubspot.com",
+            "cdn.onesignal.com",
+            "edge.fullstory.com",
+            "bam.nr-data.newrelic.com"
+        )
+        for (host in blocked) {
+            assertTrue("Expected tracker host to be blocked: $host", shouldBlockTrackerHost(host))
+        }
+
+        val allowed = listOf(
+            "",
+            "   ",
+            "live.evwsports.com",
+            "evwsports.com",
+            "api.evwsports.com",
+            "kiswe.com",
+            "cdn.kiswe.com",
+            "auth.kiswe.com",
+            "stripe.com",
+            "js.stripe.com",
+            "checkout.stripe.com",
+            "accounts.google.com",
+            "d12345.cloudfront.net",
+            "live-hls.akamaized.net",
+            "cdn.bitmovin.com",
+            "sentry.io.evwsports.com",
+            "not-sentry.io",
+            "mytidio.co"
+        )
+        for (host in allowed) {
+            assertFalse("Expected host to remain allowed: $host", shouldBlockTrackerHost(host))
+        }
+    }
+
+    @Test
+    fun portalBridgeScriptAssemblesValidIifeAndApi() {
+        assertTrue(PORTAL_BRIDGE_SCRAPERS_JS.isNotBlank())
+        assertTrue(PORTAL_BRIDGE_ACTIONS_JS.isNotBlank())
+        val trimmed = PORTAL_BRIDGE_JS.trim()
+        assertTrue(trimmed.startsWith("(function() {"))
+        assertTrue(trimmed.endsWith("})();"))
+
+        val expectedSymbols = listOf(
+            "window.__evwBridgeInstalled",
+            "window.__evwBridge",
+            "scrapeCatalog()",
+            "scrapePlayerState()",
+            "scrapeDialogState()",
+            "openTile(",
+            "openSignIn()",
+            "goHome()",
+            "playPause()",
+            "seekTo(",
+            "seekBy(",
+            "setMuted(",
+            "setRate(",
+            "jumpToLive()",
+            "evwlite-player-only",
+            "evwlite-fit-cover"
+        )
+        for (sym in expectedSymbols) {
+            assertTrue("Missing expected bridge symbol: $sym", PORTAL_BRIDGE_JS.contains(sym))
+        }
+    }
+
+    @Test
+    fun hudSpeedFormatterSeekFractionAndMatchupLabels() {
+        assertEquals(listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0), PLAYBACK_RATES)
+        assertEquals("0.5x", formatSpeedRate(0.5))
+        assertEquals("0.75x", formatSpeedRate(0.75))
+        assertEquals("1x", formatSpeedRate(1.0))
+        assertEquals("1.25x", formatSpeedRate(1.25))
+        assertEquals("2x", formatSpeedRate(2.0))
+
+        assertEquals(0f, seekFraction(0f, 200, 10f), 1e-4f)
+        assertEquals(0f, seekFraction(10f, 200, 10f), 1e-4f)
+        assertEquals(0.5f, seekFraction(100f, 200, 10f), 1e-4f)
+        assertEquals(1f, seekFraction(190f, 200, 10f), 1e-4f)
+        assertEquals(1f, seekFraction(250f, 200, 10f), 1e-4f)
+        assertEquals(0f, seekFraction(5f, 0, 10f), 1e-4f)
+
+        assertEquals("0 combats", matchupCountLabel(0))
+        assertEquals("1 combat", matchupCountLabel(1))
+        assertEquals("8 combats", matchupCountLabel(8))
+    }
+}

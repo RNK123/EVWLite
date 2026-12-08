@@ -58,3 +58,17 @@ add_executable(evwlite_tests
 target_include_directories(evwlite_tests PRIVATE src)
 target_link_libraries(evwlite_tests PRIVATE evwlite_core)
 add_test(NAME EvwLiteParsersAndCacheTest COMMAND evwlite_tests)
+
+add_executable(evwlite_tracker_tests
+    tests/test_tracker_filter.cpp
+)
+target_include_directories(evwlite_tracker_tests PRIVATE src)
+target_link_libraries(evwlite_tracker_tests PRIVATE evwlite_core)
+add_test(NAME EvwLiteTrackerFilterTest COMMAND evwlite_tracker_tests)
+
+add_executable(evwlite_portal_bridge_tests
+    tests/test_portal_bridge.cpp
+)
+target_include_directories(evwlite_portal_bridge_tests PRIVATE src)
+target_link_libraries(evwlite_portal_bridge_tests PRIVATE evwlite_core)
+add_test(NAME EvwLitePortalBridgeAndFormattersTest COMMAND evwlite_portal_bridge_tests)

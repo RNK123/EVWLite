@@ -1,0 +1,162 @@
+#include "ui/PortalBridgeHelpers.h"
+#include "ui/UiFormatters.h"
+
+#include <QJsonDocument>
+#include <iostream>
+
+#define ASSERT_TRUE(cond)                                                          \
+    do {                                                                           \
+        if (!(cond)) {                                                             \
+            std::cerr << "FAIL at line " << __LINE__ << ": " #cond << "\n";        \
+            return 1;                                                              \
+        }                                                                          \
+    } while (0)
+
+namespace {
+
+QJsonObject parseObj(const char* raw) {
+    return QJsonDocument::fromJson(QByteArray(raw)).object();
+}
+
+} // namespace
+
+int main() {
+    // 1. parsePortalCatalogJson: full payload + defaultLoading fallback
+    const auto catObj = parseObj(R"JSON({
+        "loggedIn": true,
+        "authKnown": true,
+        "hasSignInModal": false,
+        "loading": false,
+        "sections": [
+            {
+                "title": "Replays",
+                "tiles": [
+                    {
+                        "sectionIdx": 0,
+                        "tileIdx": 1,
+                        "title": "East vs West 28 - Main Card",
+                        "subtitle": "Dec 19, 2026",
+                        "duration": "4:12:00",
+                        "thumbnailUrl": "https://cdn.example/evw28.jpg",
+                        "progress": 0.42
+                    }
+                ]
+            }
+        ]
+    })JSON");
+    const evw::PortalCatalog cat = evw::parsePortalCatalogJson(catObj, true);
+    ASSERT_TRUE(cat.loggedIn);
+    ASSERT_TRUE(cat.authKnown);
+    ASSERT_TRUE(!cat.hasSignInModal);
+    ASSERT_TRUE(!cat.loading);
+    ASSERT_TRUE(cat.sections.size() == 1);
+    ASSERT_TRUE(cat.sections[0].title == QLatin1String("Replays"));
+    ASSERT_TRUE(cat.sections[0].tiles.size() == 1);
+    ASSERT_TRUE(cat.sections[0].tiles[0].sectionIdx == 0);
+    ASSERT_TRUE(cat.sections[0].tiles[0].tileIdx == 1);
+    ASSERT_TRUE(cat.sections[0].tiles[0].title == QLatin1String("East vs West 28 - Main Card"));
+    ASSERT_TRUE(cat.sections[0].tiles[0].duration == QLatin1String("4:12:00"));
+    ASSERT_TRUE(cat.sections[0].tiles[0].progress > 0.41 && cat.sections[0].tiles[0].progress < 0.43);
+
+    // Omitted "loading" falls back to defaultLoading
+    const evw::PortalCatalog emptyLoadingTrue = evw::parsePortalCatalogJson(QJsonObject{}, true);
+    const evw::PortalCatalog emptyLoadingFalse = evw::parsePortalCatalogJson(QJsonObject{}, false);
+    ASSERT_TRUE(emptyLoadingTrue.loading);
+    ASSERT_TRUE(!emptyLoadingFalse.loading);
+    ASSERT_TRUE(emptyLoadingTrue.sections.isEmpty());
+
+    // 2. effectiveCatalogSignature: deterministic, rounds progress to integer %, ignores hasSignInModal
+    evw::PortalCatalog catCopy = cat;
+    catCopy.hasSignInModal = true;
+    catCopy.sections[0].tiles[0].progress = 0.424; // rounds to 42 just like 0.42
+    ASSERT_TRUE(evw::effectiveCatalogSignature(cat) == evw::effectiveCatalogSignature(catCopy));
+
+    catCopy.sections[0].tiles[0].progress = 0.43; // integer % changed -> signature changes
+    ASSERT_TRUE(evw::effectiveCatalogSignature(cat) != evw::effectiveCatalogSignature(catCopy));
+
+    evw::PortalCatalog catAuthDiff = cat;
+    catAuthDiff.loggedIn = false;
+    ASSERT_TRUE(evw::effectiveCatalogSignature(cat) != evw::effectiveCatalogSignature(catAuthDiff));
+
+    // 3. parsePortalDialogJson
+    const auto dlgObj = parseObj(R"JSON({
+        "open": true,
+        "title": "EVW 28",
+        "description": "Supermatch card",
+        "imageUrl": "https://cdn.example/poster.jpg",
+        "actions": [
+            {"index": 0, "label": "Watch Now", "kind": "watch"},
+            {"index": 1, "label": "Buy Ticket", "kind": "buy"}
+        ]
+    })JSON");
+    const evw::PortalDialogState dlg = evw::parsePortalDialogJson(dlgObj);
+    ASSERT_TRUE(dlg.open);
+    ASSERT_TRUE(dlg.title == QLatin1String("EVW 28"));
+    ASSERT_TRUE(dlg.description == QLatin1String("Supermatch card"));
+    ASSERT_TRUE(dlg.imageUrl == QLatin1String("https://cdn.example/poster.jpg"));
+    ASSERT_TRUE(dlg.actions.size() == 2);
+    ASSERT_TRUE(dlg.actions[0].index == 0 && dlg.actions[0].kind == QLatin1String("watch"));
+    ASSERT_TRUE(dlg.actions[1].index == 1 && dlg.actions[1].label == QLatin1String("Buy Ticket"));
+
+    const evw::PortalDialogState closedDlg = evw::parsePortalDialogJson(QJsonObject{});
+    ASSERT_TRUE(!closedDlg.open);
+    ASSERT_TRUE(closedDlg.actions.isEmpty());
+
+    // 4. parsePlayerStateJson: defaults & volume clamping
+    const evw::PlayerState defState = evw::parsePlayerStateJson(QJsonObject{});
+    ASSERT_TRUE(!defState.hasVideo);
+    ASSERT_TRUE(defState.paused);
+    ASSERT_TRUE(defState.volume == 1.0);
+    ASSERT_TRUE(defState.playbackRate == 1.0);
+
+    const evw::PlayerState highVol = evw::parsePlayerStateJson(parseObj(R"JSON({
+        "hasVideo": true, "paused": false, "buffering": true,
+        "currentTime": 125.5, "duration": 3600.0, "isLive": false,
+        "muted": false, "volume": 2.5, "playbackRate": 1.25,
+        "videoHeight": 1080, "errorMessage": ""
+    })JSON"));
+    ASSERT_TRUE(highVol.hasVideo);
+    ASSERT_TRUE(!highVol.paused);
+    ASSERT_TRUE(highVol.buffering);
+    ASSERT_TRUE(highVol.volume == 1.0);
+    ASSERT_TRUE(highVol.playbackRate == 1.25);
+    ASSERT_TRUE(highVol.videoHeight == 1080);
+
+    const evw::PlayerState negVol = evw::parsePlayerStateJson(parseObj(R"JSON({"volume": -0.75})JSON"));
+    ASSERT_TRUE(negVol.volume == 0.0);
+
+    // 5. hasPlayerStateChanged: detects real changes, suppresses sub-threshold jitter
+    evw::PlayerState jitter = highVol;
+    jitter.currentTime = 125.60; // same 0.25s bucket as 125.5 (int(125.5*4)==502, int(125.6*4)==502)
+    jitter.duration = 3600.9;    // same whole second
+    jitter.volume = 0.999;       // wait: int(1.0*100)==100 vs int(0.999*100)==99 -> keep volume identical here
+    jitter.volume = 1.0;
+    ASSERT_TRUE(!evw::hasPlayerStateChanged(highVol, jitter));
+
+    jitter.currentTime = 125.80; // next 0.25s bucket (503 != 502)
+    ASSERT_TRUE(evw::hasPlayerStateChanged(highVol, jitter));
+
+    evw::PlayerState rateDiff = highVol;
+    rateDiff.playbackRate = 1.5;
+    ASSERT_TRUE(evw::hasPlayerStateChanged(highVol, rateDiff));
+
+    evw::PlayerState errDiff = highVol;
+    errDiff.errorMessage = QStringLiteral("Stream offline");
+    ASSERT_TRUE(evw::hasPlayerStateChanged(highVol, errDiff));
+
+    // 6. Standalone UiFormatters.h edge cases
+    ASSERT_TRUE(evw::localizePortalActionLabel(QString(), QStringLiteral("watch")) == QStringLiteral("Regarder"));
+    ASSERT_TRUE(evw::localizePortalActionLabel(QStringLiteral("Subscribe"), QStringLiteral("other")) == QStringLiteral("S'abonner"));
+    ASSERT_TRUE(evw::localizePortalActionLabel(QStringLiteral("Share"), QStringLiteral("other")) == QStringLiteral("Partager"));
+    ASSERT_TRUE(evw::localizePortalActionLabel(QStringLiteral("Create Account"), QStringLiteral("other")) == QStringLiteral("Créer un compte"));
+    ASSERT_TRUE(evw::localizePortalActionLabel(QStringLiteral("Continue Watching"), QStringLiteral("watch")) == QStringLiteral("Reprendre"));
+    ASSERT_TRUE(evw::localizePortalActionLabel(QStringLiteral("Watch Replay"), QStringLiteral("watch")) == QStringLiteral("Regarder le replay"));
+    ASSERT_TRUE(evw::localizePortalActionLabel(QStringLiteral("  Custom CTA  "), QStringLiteral("other")) == QStringLiteral("Custom CTA"));
+
+    ASSERT_TRUE(evw::athleteInitials(QStringLiteral("« Devon » Larratt")) == QLatin1String("DL"));
+    ASSERT_TRUE(evw::athleteInitials(QStringLiteral("A")) == QLatin1String("A"));
+    ASSERT_TRUE(evw::formatDivisionWithWeight(QStringLiteral("Femme Middleweight")) == QStringLiteral("Femme Middleweight · 70 kg"));
+
+    std::cout << "All EVWLite desktop portal bridge & formatter tests passed!\n";
+    return 0;
+}
