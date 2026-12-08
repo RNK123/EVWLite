@@ -46,7 +46,7 @@ AvatarStyle avatarStyleFor(bool isWinner, bool isDimmed, int side) {
 }
 
 QString matchKey(const ResultEvent& ev, const MatchResult& m) {
-    return ev.title + QLatin1Char('|') + m.division + QLatin1Char('|') + m.winner + QLatin1Char('|') + m.loser + QLatin1Char('|') + m.score;
+    return formatMatchResultKey(ev, m);
 }
 } // namespace
 
@@ -398,9 +398,7 @@ void ResultsView::populateMatchRow(QFrame* rowFrame, const ResultEvent& ev, cons
     const QString key = matchKey(ev, m);
 
     if (!revealed) {
-        const bool winnerFirst = m.winner.compare(m.loser, Qt::CaseInsensitive) <= 0;
-        const QString leftName = winnerFirst ? m.winner : m.loser;
-        const QString rightName = winnerFirst ? m.loser : m.winner;
+        const auto [leftName, rightName] = spoilerSafeMatchOrder(m);
 
         auto* leftAv = new QLabel(rowFrame);
         leftAv->setFixedSize(kAvatarDiameter, kAvatarDiameter);

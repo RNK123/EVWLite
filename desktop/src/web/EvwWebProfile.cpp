@@ -1,4 +1,5 @@
 #include "web/EvwWebProfile.h"
+#include "web/TrackerFilter.h"
 
 #include <QApplication>
 #include <QDesktopServices>
@@ -73,44 +74,8 @@ TrackerBlocker::TrackerBlocker(QObject* parent)
     : QWebEngineUrlRequestInterceptor(parent) {}
 
 void TrackerBlocker::interceptRequest(QWebEngineUrlRequestInfo& info) {
-    const QString host = info.requestUrl().host().toLower();
-    if (host.isEmpty()) return;
-
-    // Never block EVW, Kiswe, Stripe, or core auth/media domains
-    if (host.endsWith(QLatin1String("evwsports.com")) ||
-        host.endsWith(QLatin1String("kiswe.com")) ||
-        host.endsWith(QLatin1String("stripe.com"))) {
-        return;
-    }
-
-    static const QStringList kBlockedHosts = {
-        QStringLiteral("tidio.co"),
-        QStringLiteral("google-analytics.com"),
-        QStringLiteral("googletagmanager.com"),
-        QStringLiteral("doubleclick.net"),
-        QStringLiteral("connect.facebook.net"),
-        QStringLiteral("hotjar.com"),
-        QStringLiteral("clarity.ms"),
-        QStringLiteral("zendesk.com"),
-        QStringLiteral("zdassets.com"),
-        QStringLiteral("zopim.com"),
-        QStringLiteral("cookie-script.com"),
-        QStringLiteral("sentry.io"),
-        QStringLiteral("intercom.io"),
-        QStringLiteral("segment.io"),
-        QStringLiteral("mixpanel.com"),
-        QStringLiteral("amplitude.com"),
-        QStringLiteral("hubspot.com"),
-        QStringLiteral("onesignal.com"),
-        QStringLiteral("fullstory.com"),
-        QStringLiteral("newrelic.com"),
-    };
-
-    for (const QString& blocked : kBlockedHosts) {
-        if (host == blocked || host.endsWith(QLatin1Char('.') + blocked)) {
-            info.block(true);
-            return;
-        }
+    if (shouldBlockTrackerHost(info.requestUrl().host())) {
+        info.block(true);
     }
 }
 
@@ -177,9 +142,7 @@ EvwWebPage::EvwWebPage(QWebEngineProfile* profile, QObject* parent)
     settings()->setAttribute(QWebEngineSettings::AllowWindowActivationFromJavaScript, true);
 
     connect(this, &QWebEnginePage::permissionRequested, this, [](const QWebEnginePermission& perm) {
-        const QString host = perm.origin().host().toLower();
-        if (host.endsWith(QLatin1String("evwsports.com")) ||
-            host.endsWith(QLatin1String("kiswe.com"))) {
+        if (isTrustedMediaPermissionHost(perm.origin().host())) {
             perm.grant();
         } else {
             perm.deny();
@@ -205,8 +168,7 @@ QWebEnginePage* EvwWebPage::createWindow(WebWindowType) {
     auto handledGoogle = std::make_shared<bool>(false);
     connect(page, &QWebEnginePage::urlChanged, dlg, [this, dlg, handledGoogle](const QUrl& u) {
         if (*handledGoogle) return;
-        const QString host = u.host().toLower();
-        if (host == QLatin1String("accounts.google.com") || host.endsWith(QLatin1String(".accounts.google.com"))) {
+        if (isGoogleOAuthHost(u.host())) {
             *handledGoogle = true;
             const QString targetUrl = url().isValid() ? url().toString() : QStringLiteral("https://live.evwsports.com/");
             dlg->close();

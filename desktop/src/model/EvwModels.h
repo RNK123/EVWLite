@@ -4,6 +4,7 @@
 #include <QStringList>
 #include <QVector>
 #include <cmath>
+#include <utility>
 
 namespace evw {
 
@@ -146,6 +147,16 @@ inline QString matchTierShortBadge(MatchTier t) {
     case MatchTier::Prelim: return QStringLiteral("GRATUIT");
     default: return QString();
     }
+}
+
+inline QString formatMatchResultKey(const ResultEvent& ev, const MatchResult& m) {
+    return ev.title + QLatin1Char('|') + m.division + QLatin1Char('|') + m.winner + QLatin1Char('|') + m.loser + QLatin1Char('|') + m.score;
+}
+
+// Alphabetical order so hidden anti-spoiler cards never leak the winner by position.
+inline std::pair<QString, QString> spoilerSafeMatchOrder(const MatchResult& m) {
+    const bool winnerFirst = m.winner.compare(m.loser, Qt::CaseInsensitive) <= 0;
+    return winnerFirst ? std::make_pair(m.winner, m.loser) : std::make_pair(m.loser, m.winner);
 }
 
 inline QString formatPlaybackTime(double seconds) {

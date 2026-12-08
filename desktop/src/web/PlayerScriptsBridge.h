@@ -1,0 +1,377 @@
+#pragma once
+
+#include <QString>
+
+namespace evw {
+
+// Second half of the player enhancer IIFE: window.__evwBridge API,
+// pointer activity tracking, and player keyboard shortcuts.
+inline QString playerEnhancerBridgeJs() {
+    return QStringLiteral(R"JS(
+  window.__evwBridge = {
+    snapshot() {
+      return JSON.stringify({ catalog: scrapeCatalog(), player: scrapePlayerState(), dialog: scrapeDialogState() });
+    },
+    playerSnapshot() {
+      return JSON.stringify(scrapePlayerState());
+    },
+    openTile(sIdx, tIdx, titleText) {
+      resetSeekState();
+      const closeBtn = document.querySelector('[role="dialog"] button.close-btn');
+      if (closeBtn) closeBtn.click();
+
+      let attempts = 0;
+      const tryOpen = () => {
+        const carousels = Array.from(document.querySelectorAll('div.schedule-carousel'));
+        if (!carousels.length) {
+          if (attempts === 0) {
+            const logo = document.querySelector('header#mainNav a.logo[href="/"]');
+            if (logo) logo.click();
+          }
+          attempts++;
+          if (attempts < 40) setTimeout(tryOpen, 80);
+          return false;
+        }
+        let btn = null;
+        const car = carousels[sIdx];
+        if (car) btn = Array.from(car.querySelectorAll('button.schedule-tile'))[tIdx] || null;
+        if (!btn && titleText) {
+          btn = Array.from(document.querySelectorAll('button.schedule-tile')).find(b => {
+            const h2 = b.querySelector('h2');
+            return h2 && h2.textContent.trim().toLowerCase() === titleText.trim().toLowerCase();
+          }) || null;
+        }
+        if (btn) {
+          btn.click();
+          autoClickWatch();
+          return true;
+        }
+        attempts++;
+        if (attempts < 40) setTimeout(tryOpen, 150);
+        return false;
+      };
+      return tryOpen();
+    },
+    openSignIn() {
+      let attempts = 0;
+      const tryClick = () => {
+        if (document.querySelector('[role="dialog"] input[type="email"], [role="dialog"] button.kiswe-button')) return true;
+        const btn = document.querySelector('header#mainNav button.nav-sign-in-button-bg');
+        if (btn) { btn.click(); return true; }
+        attempts++;
+        if (attempts < 20) setTimeout(tryClick, 300);
+        return false;
+      };
+      return tryClick();
+    },
+    goHome() {
+      resetSeekState();
+      const v = activeVideo();
+      if (v && !v.paused) v.pause();
+      document.body.classList.remove('evwlite-player-only');
+      const logo = document.querySelector('header#mainNav a.logo[href="/"]');
+      if (logo) logo.click();
+      else location.href = 'https://live.evwsports.com/';
+    },
+    clickDialogAction(actionIdx) {
+      const dlg = findEventDialog();
+      const btn = getDialogActionButtons(dlg)[actionIdx];
+      if (btn) { btn.click(); return true; }
+      return false;
+    },
+    setPlayerOnly(enabled) {
+      const clearPlayerClasses = () => {
+        document.querySelectorAll('.evwlite-active-video').forEach(el => el.classList.remove('evwlite-active-video'));
+        document.querySelectorAll('.evwlite-video-ancestor').forEach(el => el.classList.remove('evwlite-video-ancestor'));
+      };
+      if (enabled) {
+        const entry = activeVideoEntry();
+        if (entry && entry.v) {
+          const targetEl = entry.hostFrame || entry.v;
+          if (document.body.classList.contains('evwlite-player-only') && targetEl.classList.contains('evwlite-active-video')) {
+            return;
+          }
+          clearPlayerClasses();
+          targetEl.classList.add('evwlite-active-video');
+          let p = targetEl.parentElement;
+          while (p && p !== document.documentElement) {
+            p.classList.add('evwlite-video-ancestor');
+            p = p.parentElement;
+          }
+          document.body.classList.add('evwlite-player-only');
+          return;
+        }
+      }
+      clearPlayerClasses();
+      document.body.classList.remove('evwlite-player-only');
+    },
+    ensurePlaying() {
+      const applyPreferredAudio = () => {
+        if (window.__evwAudioConfigured) {
+          this.applyAudioState(window.__evwPreferredVol, window.__evwPreferredMuted, window.__evwLastNonZeroVol);
+        }
+      };
+      const tp = getTheoPlayer();
+      if (tp) {
+        applyPreferredAudio();
+        if (tp.paused) tp.play();
+        return;
+      }
+      applyPreferredAudio();
+      const playBtn = queryAllDocs('button.play-pause-btn[aria-label="Play"]');
+      if (playBtn) {
+        playBtn.el.click();
+        return;
+      }
+      const v = activeVideo();
+      if (!v || !v.paused) return;
+      const p = v.play();
+      if (p && p.catch) {
+        p.catch(() => {
+          v.muted = true;
+          v.play().catch(() => {});
+        });
+      }
+    },
+    setCursorHidden(hidden) {
+      document.body.classList.toggle('evwlite-hide-cursor', !!hidden);
+    },
+    playPause() {
+      const tp = getTheoPlayer();
+      if (tp) {
+        if (tp.paused) tp.play();
+        else tp.pause();
+        return;
+      }
+      const btn = queryAllDocs('button.play-pause-btn');
+      if (btn) {
+        btn.el.click();
+        return;
+      }
+      const v = activeVideo();
+      if (!v) return;
+      if (v.paused) v.play().catch(() => {});
+      else v.pause();
+    },
+    seekTo(relSec) {
+      const v = activeVideo();
+      if (!v || !isFinite(relSec)) return;
+      const tp = getTheoPlayer();
+      const info = getTimelineInfo(v);
+      const maxEnd = info.duration > 2.0 ? info.duration - 2.0 : info.duration;
+      const target = info.duration > 0 ? Math.max(0, Math.min(maxEnd, relSec)) : Math.max(0, relSec);
+      window.__evwPendingSeekSec = target;
+      window.__evwSeekOrigin = info.currentTime;
+      window.__evwSeekSentAt = Date.now();
+      window.__evwSeekTarget = target;
+      window.__evwSeekTargetUntil = Date.now() + 1800;
+      if (tp) {
+        try { tp.currentTime = info.rangeStart + target; } catch (e) {}
+        return;
+      }
+      if (info.duration > 0 && dispatchTimeSliderSeek(target / info.duration)) {
+        return;
+      }
+      if (!isBitmovinActive()) {
+        const range = getSeekRange(v);
+        try { v.currentTime = range.start + target; } catch (e) {}
+      }
+    },
+    seekBy(delta) {
+      const v = activeVideo();
+      if (!v || !isFinite(delta) || delta === 0) return;
+      const tp = getTheoPlayer();
+      const info = getTimelineInfo(v);
+      const usePending = window.__evwPendingSeekSec != null && (Date.now() - (window.__evwSeekSentAt || 0) < 1500);
+      const base = usePending ? window.__evwPendingSeekSec : info.currentTime;
+
+      if (tp && info.duration > 0) {
+        this.seekTo(base + delta);
+        return;
+      }
+
+      const findSkipBtn = () => delta > 0
+        ? (queryAllDocs('button[aria-label="Forward 10 Seconds"]') || queryAllDocs('button[aria-label*="Forward" i]'))
+        : (queryAllDocs('button[aria-label="Rewind 10 Seconds"]') || queryAllDocs('button[aria-label*="Rewind" i]'));
+      const skipBtn = findSkipBtn();
+      if (skipBtn) {
+        const steps = Math.max(1, Math.min(6, Math.round(Math.abs(delta) / 10)));
+        const actualDelta = (delta > 0 ? 1 : -1) * steps * 10;
+        const maxEnd = info.duration > 2.0 ? info.duration - 2.0 : info.duration;
+        const target = info.duration > 0 ? Math.max(0, Math.min(maxEnd, base + actualDelta)) : Math.max(0, base + actualDelta);
+        window.__evwPendingSeekSec = target;
+        window.__evwSeekOrigin = info.currentTime;
+        window.__evwSeekSentAt = Date.now();
+        window.__evwSeekTarget = target;
+        window.__evwSeekTargetUntil = Date.now() + 2000;
+        skipBtn.el.click();
+        for (let i = 1; i < steps; i++) {
+          setTimeout(() => {
+            const b = findSkipBtn();
+            if (b) b.el.click();
+          }, i * 160);
+        }
+        return;
+      }
+
+      if (!isBitmovinActive()) {
+        const range = getSeekRange(v);
+        const vBase = usePending ? window.__evwPendingSeekSec : (v.currentTime - range.start);
+        this.seekTo(vBase + delta);
+        return;
+      }
+
+      if (info.duration > 0 && findTimeSlider()) {
+        this.seekTo(base + delta);
+      }
+    },
+    applyAudioState(vol, muted, lastNonZero) {
+      const clampedVol = isFinite(vol) ? Math.max(0, Math.min(1, vol)) : 1;
+      const clampedLast = (isFinite(lastNonZero) && lastNonZero > 0.005)
+        ? Math.max(0.01, Math.min(1, lastNonZero))
+        : (clampedVol > 0.005 ? clampedVol : (isFinite(window.__evwLastNonZeroVol) && window.__evwLastNonZeroVol > 0.005 ? window.__evwLastNonZeroVol : 1));
+      const isMuted = !!muted;
+      window.__evwAudioConfigured = true;
+      window.__evwPreferredVol = clampedVol;
+      window.__evwPreferredMuted = isMuted;
+      window.__evwLastNonZeroVol = clampedLast;
+
+      const applyTo = (el) => {
+        if (!el) return;
+        try {
+          if (clampedVol > 0.005 || !isMuted) {
+            el.volume = clampedVol;
+          } else {
+            el.volume = clampedLast;
+          }
+          el.muted = isMuted;
+        } catch (e) {}
+      };
+      const tp = getTheoPlayer();
+      const v = activeVideo();
+      if (tp) applyTo(tp);
+      if (v) {
+        applyTo(v);
+        if (!v.__evwAudioHooked) {
+          v.__evwAudioHooked = true;
+          const reapply = () => {
+            if (!window.__evwAudioConfigured) return;
+            const prefVol = isFinite(window.__evwPreferredVol) ? window.__evwPreferredVol : 1;
+            const prefLast = (isFinite(window.__evwLastNonZeroVol) && window.__evwLastNonZeroVol > 0.005) ? window.__evwLastNonZeroVol : 1;
+            const prefMuted = !!window.__evwPreferredMuted;
+            try {
+              v.volume = (prefVol > 0.005 || !prefMuted) ? prefVol : prefLast;
+              v.muted = prefMuted;
+            } catch (e) {}
+          };
+          v.addEventListener('loadedmetadata', reapply);
+          v.addEventListener('play', reapply);
+        }
+      }
+    },
+    setVolume(vol, mutedOverride) {
+      if (!isFinite(vol)) return;
+      const clamped = Math.max(0, Math.min(1, vol));
+      const isMuted = (mutedOverride !== undefined) ? !!mutedOverride : (clamped <= 0.005);
+      const lastNonZero = clamped > 0.005
+        ? clamped
+        : ((isFinite(window.__evwLastNonZeroVol) && window.__evwLastNonZeroVol > 0.005) ? window.__evwLastNonZeroVol : 1);
+      this.applyAudioState(clamped, isMuted, lastNonZero);
+    },
+    toggleMute() {
+      const tp = getTheoPlayer();
+      const v = activeVideo();
+      const target = tp || v;
+      const isCurrentlyMuted = target
+        ? (!!target.muted || target.volume <= 0.005)
+        : !!window.__evwPreferredMuted;
+      if (!isCurrentlyMuted) {
+        const curVol = (target && isFinite(target.volume) && target.volume > 0.005)
+          ? target.volume
+          : ((isFinite(window.__evwLastNonZeroVol) && window.__evwLastNonZeroVol > 0.005) ? window.__evwLastNonZeroVol : 1);
+        this.applyAudioState(curVol, true, curVol);
+      } else {
+        const restore = (isFinite(window.__evwLastNonZeroVol) && window.__evwLastNonZeroVol > 0.005)
+          ? window.__evwLastNonZeroVol
+          : ((isFinite(window.__evwPreferredVol) && window.__evwPreferredVol > 0.005) ? window.__evwPreferredVol : 0.5);
+        this.applyAudioState(restore, false, restore);
+      }
+    },
+    setRate(r) {
+      if (!isFinite(r)) return;
+      const target = getTheoPlayer() || activeVideo();
+      if (!target) return;
+      target.playbackRate = r;
+      showOsd('Vitesse : ' + r.toFixed(2).replace(/\.00$/, '') + 'x');
+    },
+    jumpToLive() {
+      const tp = getTheoPlayer();
+      if (tp && tp.seekable && tp.seekable.length > 0) {
+        tp.currentTime = tp.seekable.end(tp.seekable.length - 1);
+        return;
+      }
+      const liveBtn = queryAllDocs('button[aria-label*="LIVE" i]');
+      if (liveBtn) { liveBtn.el.click(); return; }
+      if (dispatchTimeSliderSeek(1.0)) return;
+      if (!isBitmovinActive()) {
+        const v = activeVideo();
+        if (v && v.seekable && v.seekable.length > 0) {
+          v.currentTime = v.seekable.end(v.seekable.length - 1);
+        }
+      }
+    }
+  };
+
+  const markPointerActivity = () => {
+    const now = Date.now();
+    if (now - (window.__evwLastPointerMs || 0) > 100) {
+      window.__evwLastPointerMs = now;
+    }
+  };
+  document.addEventListener('mousemove', markPointerActivity, { passive: true });
+  document.addEventListener('mousedown', markPointerActivity, { passive: true });
+  document.addEventListener('pointermove', markPointerActivity, { passive: true });
+
+  document.addEventListener('keydown', (e) => {
+    if (isEditable(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+    const v = activeVideo();
+    const key = e.key;
+    if (!v) return;
+    if (key === ' ' || key === 'k' || key === 'K') {
+      e.preventDefault(); e.stopPropagation();
+      const wasPaused = v.paused;
+      window.__evwBridge.playPause();
+      showOsd(wasPaused ? 'Lecture' : 'Pause');
+    } else if (key === 'm' || key === 'M') {
+      e.preventDefault(); e.stopPropagation();
+      const wasMuted = !!v.muted || v.volume <= 0.005;
+      window.__evwBridge.toggleMute();
+      showOsd(!wasMuted ? 'Muet' : ('Son ' + Math.round((window.__evwPreferredVol || v.volume || 1) * 100) + '%'));
+    } else if (key === 'f' || key === 'F') {
+      e.preventDefault(); e.stopPropagation();
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else { const t = v.closest('[class*="player"], [id*="player"]') || v; (t.requestFullscreen || v.requestFullscreen).call(t).catch(() => {}); }
+    } else if (key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); window.__evwBridge.seekBy(-5); showOsd('-5s'); }
+    else if (key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); window.__evwBridge.seekBy(5); showOsd('+5s'); }
+    else if (key === 'j' || key === 'J') { e.preventDefault(); e.stopPropagation(); window.__evwBridge.seekBy(-10); showOsd('-10s'); }
+    else if (key === 'l' || key === 'L') { e.preventDefault(); e.stopPropagation(); window.__evwBridge.seekBy(10); showOsd('+10s'); }
+    else if (key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); const baseVol = v.muted ? 0 : v.volume; const nv = Math.min(1, baseVol + 0.05); window.__evwBridge.setVolume(nv); showOsd('Volume ' + Math.round(nv * 100) + '%'); }
+    else if (key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); const baseVol = v.muted ? 0 : v.volume; const nv = Math.max(0, baseVol - 0.05); window.__evwBridge.setVolume(nv); showOsd('Volume ' + Math.round(nv * 100) + '%'); }
+    else if (key === '>' || key === '<') {
+      e.preventDefault(); e.stopPropagation();
+      const next = Math.max(0.5, Math.min(2.0, v.playbackRate + (key === '>' ? 0.25 : -0.25)));
+      window.__evwBridge.setRate(next);
+    } else if (key >= '0' && key <= '9') {
+      const info = getTimelineInfo(v);
+      if (info.duration > 0) {
+        e.preventDefault(); e.stopPropagation();
+        window.__evwBridge.seekTo(info.duration * (Number(key) / 10));
+        showOsd((Number(key) * 10) + '%');
+      }
+    }
+  });
+})();
+)JS");
+}
+
+} // namespace evw

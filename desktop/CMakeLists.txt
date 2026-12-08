@@ -33,6 +33,7 @@ add_executable(evwlite
     src/main.cpp
     src/web/EvwWebProfile.cpp
     src/ui/LivePortalView.cpp
+    src/ui/LivePortalBridge.cpp
     src/ui/PlayerControlBar.cpp
     src/ui/PortalCatalogWidget.cpp
     src/ui/EventNativeWidget.cpp
