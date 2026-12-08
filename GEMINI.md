@@ -6,8 +6,9 @@ Hybrid native app for EVW Sports (East vs. West & King of the Table) targeting C
 - Desktop configure: `bg-build cmake -S desktop -B desktop/build -DCMAKE_BUILD_TYPE=Release`
 - Desktop build: `bg-build cmake --build desktop/build -j4`
 - Desktop tests: `ctest --test-dir desktop/build --output-on-failure` (3 CTest suites: parsers/cache, tracker filter & scripts, portal bridge & formatters)
-- Desktop ASan/UBSan tests: `bg-build cmake -S desktop -B desktop/build-asan -DCMAKE_BUILD_TYPE=Debug -DEVWLITE_SANITIZERS=ON && bg-build cmake --build desktop/build-asan --target evwlite_tests evwlite_tracker_tests evwlite_portal_bridge_tests -j4 && bg-build ctest --test-dir desktop/build-asan --output-on-failure`
-- Android tests: `JAVA_HOME=/home/eren/.gemini/antigravity/scratch/.toolchain/jdk-21 bg-build ./android/gradlew -p android testDebugUnitTest` (25 JUnit tests across 4 classes)
+- Desktop ASan/UBSan tests: `bg-build cmake -S desktop -B desktop/build-asan -DCMAKE_BUILD_TYPE=Debug -DEVWLITE_SANITIZERS=ON && bg-build cmake --build desktop/build-asan --target evwlite_tests evwlite_tracker_tests evwlite_portal_bridge_tests evwlite_diagnostics_tests -j4 && bg-build ctest --test-dir desktop/build-asan --output-on-failure`
+- Diagnostics: `evwlite --logs` / `./scripts/read-logs.sh` (Desktop Qt + WebEngine JS errors + Android uncaught crashes)
+- Android tests: `JAVA_HOME=/home/eren/.gemini/antigravity/scratch/.toolchain/jdk-21 bg-build ./android/gradlew -p android testDebugUnitTest` (26 JUnit tests across 5 classes)
 - Android APK: `JAVA_HOME=/home/eren/.gemini/antigravity/scratch/.toolchain/jdk-21 bg-build ./android/gradlew -p android assembleDebug`
 
 ## Architecture

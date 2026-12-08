@@ -1,4 +1,5 @@
 #include "web/EvwWebProfile.h"
+#include "util/DiagnosticLogger.h"
 #include "web/TrackerFilter.h"
 
 #include <QApplication>
@@ -148,6 +149,19 @@ EvwWebPage::EvwWebPage(QWebEngineProfile* profile, QObject* parent)
             perm.deny();
         }
     });
+}
+
+void EvwWebPage::javaScriptConsoleMessage(JavaScriptConsoleMessageLevel level,
+                                          const QString& message,
+                                          int lineNumber,
+                                          const QString& sourceID) {
+    if (level == QWebEnginePage::ErrorMessageLevel) {
+        evw::DiagnosticLogger::record(
+            QStringLiteral("ERROR"),
+            QStringLiteral("webengine-js"),
+            QStringLiteral("%1:%2 %3").arg(sourceID).arg(lineNumber).arg(message));
+    }
+    QWebEnginePage::javaScriptConsoleMessage(level, message, lineNumber, sourceID);
 }
 
 QWebEnginePage* EvwWebPage::createWindow(WebWindowType) {

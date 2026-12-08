@@ -1,16 +1,35 @@
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
+#include "util/DiagnosticLogger.h"
 #include "web/EvwWebProfile.h"
 
 #include <QApplication>
+#include <cstdio>
+#include <cstring>
 
 int main(int argc, char* argv[]) {
+    for (int i = 1; i < argc; ++i) {
+        if (argv[i] && std::strcmp(argv[i], "--logs") == 0) {
+            const QStringList lines = evw::DiagnosticLogger::readRecent(50);
+            if (lines.isEmpty()) {
+                std::printf("Aucun log de diagnostic (%s).\n",
+                            evw::DiagnosticLogger::defaultLogPath().toUtf8().constData());
+            } else {
+                for (const QString& line : lines) {
+                    std::printf("%s\n", line.toUtf8().constData());
+                }
+            }
+            return 0;
+        }
+    }
+
     evw::configureChromiumFlags();
 
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("EVWLite"));
     app.setOrganizationName(QStringLiteral("EVWLite"));
     app.setApplicationVersion(QStringLiteral("1.0.0"));
+    evw::DiagnosticLogger::install();
     app.setStyleSheet(evw::darkThemeQss());
 
     evw::MainWindow win;

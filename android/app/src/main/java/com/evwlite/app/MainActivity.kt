@@ -78,6 +78,7 @@ import com.evwlite.app.ui.PersistentLiveWebViewHolder
 import com.evwlite.app.ui.PortalMode
 import com.evwlite.app.ui.RankingsScreen
 import com.evwlite.app.ui.ResultsScreen
+import com.evwlite.app.util.DiagnosticLog
 
 private data class NavDestination(
     val label: String,
@@ -157,6 +158,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
+        DiagnosticLog.install(applicationContext)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
         }

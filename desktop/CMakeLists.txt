@@ -25,6 +25,7 @@ add_library(evwlite_core STATIC
     src/data/EvwParsers.cpp
     src/data/CacheStore.cpp
     src/data/EvwRepository.cpp
+    src/util/DiagnosticLogger.cpp
 )
 target_include_directories(evwlite_core PUBLIC src)
 target_link_libraries(evwlite_core PUBLIC
@@ -77,3 +78,10 @@ add_executable(evwlite_portal_bridge_tests
 target_include_directories(evwlite_portal_bridge_tests PRIVATE src)
 target_link_libraries(evwlite_portal_bridge_tests PRIVATE evwlite_core)
 add_test(NAME EvwLitePortalBridgeAndFormattersTest COMMAND evwlite_portal_bridge_tests)
+
+add_executable(evwlite_diagnostics_tests
+    tests/test_diagnostics.cpp
+)
+target_include_directories(evwlite_diagnostics_tests PRIVATE src)
+target_link_libraries(evwlite_diagnostics_tests PRIVATE evwlite_core)
+add_test(NAME EvwLiteDiagnosticLoggerTest COMMAND evwlite_diagnostics_tests)
