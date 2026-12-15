@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -67,6 +68,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.evwlite.app.data.UpdateState
 import com.evwlite.app.ui.AccountScreen
 import com.evwlite.app.ui.EventsScreen
 import com.evwlite.app.ui.EvwColors
@@ -78,6 +80,7 @@ import com.evwlite.app.ui.PersistentLiveWebViewHolder
 import com.evwlite.app.ui.PortalMode
 import com.evwlite.app.ui.RankingsScreen
 import com.evwlite.app.ui.ResultsScreen
+import com.evwlite.app.ui.UpdateBanner
 import com.evwlite.app.util.DiagnosticLog
 
 private data class NavDestination(
@@ -178,6 +181,8 @@ class MainActivity : ComponentActivity() {
                 val hasCustomView by hasCustomViewState
                 val portalMode by liveHolder.mode.collectAsState()
                 val popupWv by liveHolder.popupWebView.collectAsState()
+                val updateState by vm.updateState.collectAsState()
+                val updateBannerDismissed by vm.updateBannerDismissed.collectAsState()
                 val scope = rememberCoroutineScope()
                 val catalogListState = rememberLazyListState()
                 val fightCardGridState = rememberLazyGridState()
@@ -188,6 +193,21 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     delay(600)
                     vm.prefetchSecondaryTabs()
+                    if (vm.prefs.autoUpdateCheck.value) {
+                        delay(1900)
+                        vm.checkForUpdates(userInitiated = false)
+                    }
+                }
+
+                var autoLaunchedApkPath by rememberSaveable { mutableStateOf<String?>(null) }
+                LaunchedEffect(updateState) {
+                    val ready = updateState as? UpdateState.ReadyToInstall
+                    if (ready != null && !ready.awaitingUnknownSourcesPermission &&
+                        autoLaunchedApkPath != ready.apkFile.absolutePath
+                    ) {
+                        autoLaunchedApkPath = ready.apkFile.absolutePath
+                        vm.installDownloadedUpdate(this@MainActivity)
+                    }
                 }
 
                 LaunchedEffect(selectedTab) {
@@ -328,6 +348,11 @@ class MainActivity : ComponentActivity() {
                                             AccountScreen(
                                                 catalog = catalog,
                                                 prefs = vm.prefs,
+                                                updateState = updateState,
+                                                onCheckUpdates = { vm.checkForUpdates(userInitiated = true) },
+                                                onDownloadUpdate = { vm.startUpdateDownload() },
+                                                onInstallUpdate = { vm.installDownloadedUpdate(this@MainActivity) },
+                                                onCancelUpdate = { vm.cancelUpdateDownload() },
                                                 onSignIn = {
                                                     showFightCard = false
                                                     liveHolder.openSignIn()
@@ -343,6 +368,18 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
+                        }
+
+                        if (!isNativeFs && portalMode != PortalMode.PLAYER) {
+                            UpdateBanner(
+                                state = updateState,
+                                dismissed = updateBannerDismissed,
+                                onDownload = { vm.startUpdateDownload() },
+                                onInstall = { vm.installDownloadedUpdate(this@MainActivity) },
+                                onCancel = { vm.cancelUpdateDownload() },
+                                onDismiss = { vm.dismissUpdateBanner() },
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
                         }
                     }
                 }
@@ -386,6 +423,16 @@ class MainActivity : ComponentActivity() {
         customCallback?.onCustomViewHidden()
         customCallback = null
         setNativeFullscreen(false)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val ready = vm.updateState.value as? UpdateState.ReadyToInstall
+        if (ready != null && ready.awaitingUnknownSourcesPermission &&
+            packageManager.canRequestPackageInstalls()
+        ) {
+            vm.installDownloadedUpdate(this)
+        }
     }
 
     override fun onPause() {

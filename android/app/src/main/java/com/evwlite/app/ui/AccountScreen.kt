@@ -32,8 +32,10 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,7 +58,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.evwlite.app.data.UpdateState
 import com.evwlite.app.model.PortalCatalog
+import kotlin.math.roundToInt
 
 private val ProfileCardBrush = Brush.linearGradient(
     listOf(EvwColors.East.copy(alpha = 0.22f), EvwColors.Surface, EvwColors.West.copy(alpha = 0.22f))
@@ -77,6 +81,11 @@ private fun appVersionName(context: Context): String = runCatching {
 fun AccountScreen(
     catalog: PortalCatalog,
     prefs: EvwPrefs,
+    updateState: UpdateState,
+    onCheckUpdates: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
+    onCancelUpdate: () -> Unit,
     onSignIn: () -> Unit,
     onSignOut: () -> Unit,
     onClearCache: () -> Unit
@@ -84,6 +93,7 @@ fun AccountScreen(
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val antiSpoilerDefault by prefs.antiSpoilerDefault.collectAsState()
+    val autoUpdateCheck by prefs.autoUpdateCheck.collectAsState()
     val version = remember { appVersionName(context) }
     var confirmSignOut by remember { mutableStateOf(false) }
 
@@ -118,6 +128,105 @@ fun AccountScreen(
                     )
                 }
             )
+            EvwDivider(Modifier.padding(start = 56.dp))
+            SettingsRow(
+                icon = Icons.Rounded.SystemUpdate,
+                iconTint = EvwColors.EastBright,
+                title = "Mises à jour automatiques",
+                subtitle = "Vérifier automatiquement les nouvelles versions sur GitHub",
+                onClick = { prefs.setAutoUpdateCheck(!autoUpdateCheck) },
+                trailing = {
+                    Switch(
+                        checked = autoUpdateCheck,
+                        onCheckedChange = { prefs.setAutoUpdateCheck(it) },
+                        colors = evwSwitchColors()
+                    )
+                }
+            )
+        }
+
+        SettingsGroup(title = "Mises à jour") {
+            val (updTitle, updSub, updClick) = when (updateState) {
+                is UpdateState.Idle -> Triple(
+                    "Vérifier les mises à jour",
+                    if (version.isNotEmpty()) "Version actuelle : v$version" else "GitHub Releases (SHA-256)",
+                    onCheckUpdates
+                )
+                is UpdateState.Checking -> Triple(
+                    "Vérification en cours…",
+                    "Recherche d'une nouvelle release sur GitHub",
+                    null
+                )
+                is UpdateState.UpToDate -> Triple(
+                    "EVWLite est à jour",
+                    "Version v${updateState.currentVersion} · Appuyer pour revérifier",
+                    onCheckUpdates
+                )
+                is UpdateState.Available -> Triple(
+                    "Mettre à jour vers v${updateState.release.version}",
+                    "Téléchargement direct et vérification SHA-256",
+                    onDownloadUpdate
+                )
+                is UpdateState.Downloading -> Triple(
+                    "Téléchargement v${updateState.release.version} (${(updateState.progress * 100f).roundToInt()} %)",
+                    "Appuyer pour annuler",
+                    onCancelUpdate
+                )
+                is UpdateState.Verifying -> Triple(
+                    "Vérification SHA-256…",
+                    "Contrôle d'intégrité de l'APK",
+                    null
+                )
+                is UpdateState.ReadyToInstall -> Triple(
+                    "Installer EVWLite v${updateState.release.version}",
+                    if (updateState.awaitingUnknownSourcesPermission) {
+                        "Autorise les sources inconnues puis appuie ici"
+                    } else {
+                        "APK vérifié — prêt à installer"
+                    },
+                    onInstallUpdate
+                )
+                is UpdateState.Error -> Triple(
+                    "Réessayer la mise à jour",
+                    updateState.message,
+                    if (updateState.release != null) onDownloadUpdate else onCheckUpdates
+                )
+            }
+            SettingsRow(
+                icon = Icons.Rounded.SystemUpdate,
+                iconTint = if (updateState is UpdateState.Available || updateState is UpdateState.ReadyToInstall) {
+                    EvwColors.SuccessBright
+                } else {
+                    EvwColors.EastBright
+                },
+                title = updTitle,
+                subtitle = updSub,
+                onClick = updClick
+            )
+            if (updateState is UpdateState.Downloading || updateState is UpdateState.Verifying) {
+                if (updateState is UpdateState.Downloading) {
+                    LinearProgressIndicator(
+                        progress = { updateState.progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 56.dp, end = 14.dp, bottom = 12.dp)
+                            .height(4.dp)
+                            .clip(EvwPillShape),
+                        color = EvwColors.EastBright,
+                        trackColor = Color.White.copy(alpha = 0.12f)
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 56.dp, end = 14.dp, bottom = 12.dp)
+                            .height(4.dp)
+                            .clip(EvwPillShape),
+                        color = EvwColors.EastBright,
+                        trackColor = Color.White.copy(alpha = 0.12f)
+                    )
+                }
+            }
         }
 
         SettingsGroup(title = "Maintenance") {

@@ -1,10 +1,17 @@
 package com.evwlite.app.ui
 
 import android.app.Application
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.evwlite.app.data.AppUpdater
 import com.evwlite.app.data.EvwRepository
+import com.evwlite.app.data.InstallLaunchResult
+import com.evwlite.app.data.UpdateState
+import com.evwlite.app.data.UpdateVersionUtils
 import com.evwlite.app.model.EventDetail
 import com.evwlite.app.model.EventSummary
 import com.evwlite.app.model.RankingDivision
@@ -26,6 +33,75 @@ data class AthletePhotoIndex(
 class EvwViewModel(app: Application) : AndroidViewModel(app) {
     val repo = EvwRepository(app)
     val prefs = EvwPrefs(app)
+    val updater = AppUpdater(app)
+    val updateState: StateFlow<UpdateState> = updater.state
+
+    private val _updateBannerDismissed = MutableStateFlow(false)
+    val updateBannerDismissed: StateFlow<Boolean> = _updateBannerDismissed.asStateFlow()
+
+    private var updateCheckJob: Job? = null
+    private var updateDownloadJob: Job? = null
+
+    private fun installedVersionName(): String = runCatching {
+        val ctx = getApplication<Application>()
+        val pm = ctx.packageManager
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(ctx.packageName, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(ctx.packageName, 0)
+        }
+        info.versionName.orEmpty().ifEmpty { "1.0.0" }
+    }.getOrDefault("1.0.0")
+
+    fun checkForUpdates(userInitiated: Boolean) {
+        if (updateCheckJob?.isActive == true) return
+        if (userInitiated) _updateBannerDismissed.value = false
+        updateCheckJob = viewModelScope.launch {
+            updater.checkForUpdates(installedVersionName(), userInitiated)
+            if (updater.state.value is UpdateState.Available) {
+                _updateBannerDismissed.value = false
+            }
+        }
+    }
+
+    fun startUpdateDownload() {
+        val st = updater.state.value
+        val (rel, apk, sha) = when (st) {
+            is UpdateState.Available -> Triple(st.release, st.apkAsset, st.shaAsset)
+            is UpdateState.Error -> {
+                val r = st.release ?: return
+                val a = UpdateVersionUtils.selectAndroidApkAsset(r) ?: return
+                Triple(r, a, UpdateVersionUtils.findSha256SumsAsset(r))
+            }
+            else -> return
+        }
+        if (updateDownloadJob?.isActive == true) return
+        _updateBannerDismissed.value = false
+        updateDownloadJob = viewModelScope.launch {
+            updater.downloadUpdate(installedVersionName(), rel, apk, sha)
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+    }
+
+    fun dismissUpdateBanner() {
+        _updateBannerDismissed.value = true
+    }
+
+    fun installDownloadedUpdate(activityContext: Context): InstallLaunchResult {
+        val ready = updater.state.value as? UpdateState.ReadyToInstall ?: return InstallLaunchResult.FAILED
+        val res = updater.launchApkInstaller(activityContext, ready.apkFile)
+        if (res == InstallLaunchResult.NEEDS_PERMISSION) {
+            updater.markAwaitingPermission(ready.release, ready.apkFile, awaiting = true)
+        } else if (res == InstallLaunchResult.LAUNCHED && ready.awaitingUnknownSourcesPermission) {
+            updater.markAwaitingPermission(ready.release, ready.apkFile, awaiting = false)
+        }
+        return res
+    }
 
     private val _events = MutableStateFlow<List<EventSummary>>(emptyList())
     val events: StateFlow<List<EventSummary>> = _events.asStateFlow()
