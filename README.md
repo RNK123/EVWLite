@@ -1,4 +1,8 @@
-# EVWLite
+<p align="center">
+  <img src="assets/logo.svg" alt="EVWLite logo" width="112" height="112">
+</p>
+
+<h1 align="center">EVWLite</h1>
 
 Application hybride **ultra-rapide et légère** pour **EVW Sports** (East vs. West & King of the Table), conçue pour **CachyOS (Desktop)** et **Android**.
 
