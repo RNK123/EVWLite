@@ -4,7 +4,7 @@
 
 <h1 align="center">EVWLite</h1>
 
-Client hybride léger pour **EVW Sports** (East vs. West & King of the Table), conçu pour **CachyOS / Linux** (C++20 / Qt6) et **Android** (Kotlin / Jetpack Compose).
+Client hybride léger pour **EVW Sports** (East vs. West & King of the Table), conçu pour **CachyOS / Linux** et **Android**.
 
 ## Fonctionnalités
 
