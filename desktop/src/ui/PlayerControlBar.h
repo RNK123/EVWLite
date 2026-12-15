@@ -89,6 +89,10 @@ private:
     QWidget* m_previewStrip = nullptr;
     QLabel* m_hoverTimePill = nullptr;
     QPushButton* m_rew30Btn = nullptr;
+    QPushButton* m_rew10Btn = nullptr;
+    QPushButton* m_rew5Btn = nullptr;
+    QPushButton* m_fwd5Btn = nullptr;
+    QPushButton* m_fwd10Btn = nullptr;
     QPushButton* m_fwd30Btn = nullptr;
     QPushButton* m_playPauseBtn = nullptr;
     SeekSlider* m_seekSlider = nullptr;

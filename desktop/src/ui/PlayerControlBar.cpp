@@ -5,6 +5,7 @@
 #include <QComboBox>
 #include <QEnterEvent>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLinearGradient>
@@ -315,10 +316,11 @@ PlayerControlBar::PlayerControlBar(QWidget* parent) : QWidget(parent) {
     seekRow->addWidget(m_seekSlider, 1);
     root->addLayout(seekRow);
 
-    // ── Row 2: Sleek Broadcast Transport Bar ──
-    auto* row = new QHBoxLayout();
+    // ── Row 2: Sleek Broadcast Transport Bar (3-column symmetric layout) ──
+    auto* row = new QGridLayout();
     row->setContentsMargins(22, 4, 22, 16);
-    row->setSpacing(6);
+    row->setHorizontalSpacing(12);
+    row->setVerticalSpacing(0);
 
     m_playPauseBtn = new QPushButton(this);
     m_playPauseBtn->setObjectName(QStringLiteral("PlayCircleBtn"));
@@ -327,25 +329,24 @@ PlayerControlBar::PlayerControlBar(QWidget* parent) : QWidget(parent) {
     m_playPauseBtn->setToolTip(QStringLiteral("Lecture / Pause (Espace)"));
 
     m_rew30Btn = new QPushButton(QStringLiteral("−30s"), this);
-    auto* rew10Btn = new QPushButton(QStringLiteral("−10s"), this);
-    auto* fwd10Btn = new QPushButton(QStringLiteral("+10s"), this);
+    m_rew10Btn = new QPushButton(QStringLiteral("−10s"), this);
+    m_rew5Btn = new QPushButton(QStringLiteral("−5s"), this);
+    m_fwd5Btn = new QPushButton(QStringLiteral("+5s"), this);
+    m_fwd10Btn = new QPushButton(QStringLiteral("+10s"), this);
     m_fwd30Btn = new QPushButton(QStringLiteral("+30s"), this);
     m_rew30Btn->setToolTip(QStringLiteral("Reculer de 30 s"));
-    rew10Btn->setToolTip(QStringLiteral("Reculer de 10 s (J)"));
-    fwd10Btn->setToolTip(QStringLiteral("Avancer de 10 s (L)"));
+    m_rew10Btn->setToolTip(QStringLiteral("Reculer de 10 s (J)"));
+    m_rew5Btn->setToolTip(QStringLiteral("Reculer de 5 s (←)"));
+    m_fwd5Btn->setToolTip(QStringLiteral("Avancer de 5 s (→)"));
+    m_fwd10Btn->setToolTip(QStringLiteral("Avancer de 10 s (L)"));
     m_fwd30Btn->setToolTip(QStringLiteral("Avancer de 30 s"));
 
-    for (auto* b : {m_rew30Btn, rew10Btn, fwd10Btn, m_fwd30Btn}) {
+    for (auto* b : {m_rew30Btn, m_rew10Btn, m_rew5Btn, m_fwd5Btn, m_fwd10Btn, m_fwd30Btn}) {
         b->setObjectName(QStringLiteral("PlayerSkipBtn"));
         b->setFixedHeight(32);
     }
     m_rew30Btn->setVisible(false);
     m_fwd30Btn->setVisible(false);
-
-    // Subtle hairline divider between transport & volume
-    auto* sep = new QFrame(this);
-    sep->setObjectName(QStringLiteral("PlayerDivider"));
-    sep->setFixedSize(1, 18);
 
     // Translucent volume capsule
     auto* volCluster = new QFrame(this);
@@ -410,7 +411,8 @@ PlayerControlBar::PlayerControlBar(QWidget* parent) : QWidget(parent) {
     m_fsBtn->setFixedSize(34, 34);
     m_fsBtn->setToolTip(QStringLiteral("Plein écran (F11)"));
 
-    for (auto* b : {m_playPauseBtn, m_rew30Btn, rew10Btn, fwd10Btn, m_fwd30Btn, m_jumpLiveBtn, m_muteBtn, m_fsBtn}) {
+    for (auto* b : {m_playPauseBtn, m_rew30Btn, m_rew10Btn, m_rew5Btn,
+                    m_fwd5Btn, m_fwd10Btn, m_fwd30Btn, m_jumpLiveBtn, m_muteBtn, m_fsBtn}) {
         b->setCursor(Qt::PointingHandCursor);
         b->setFocusPolicy(Qt::NoFocus);
     }
@@ -418,31 +420,52 @@ PlayerControlBar::PlayerControlBar(QWidget* parent) : QWidget(parent) {
     m_volSlider->setFocusPolicy(Qt::NoFocus);
     m_speedCombo->setFocusPolicy(Qt::NoFocus);
 
-    row->addWidget(m_playPauseBtn, 0, Qt::AlignVCenter);
-    row->addSpacing(2);
-    row->addWidget(m_rew30Btn, 0, Qt::AlignVCenter);
-    row->addWidget(rew10Btn, 0, Qt::AlignVCenter);
-    row->addWidget(fwd10Btn, 0, Qt::AlignVCenter);
-    row->addWidget(m_fwd30Btn, 0, Qt::AlignVCenter);
-    row->addSpacing(4);
-    row->addWidget(sep, 0, Qt::AlignVCenter);
-    row->addSpacing(4);
-    row->addWidget(volCluster, 0, Qt::AlignVCenter);
-    row->addSpacing(8);
-    row->addLayout(timeRow);
-    row->addWidget(m_bufferingBadge, 0, Qt::AlignVCenter);
-    row->addWidget(m_jumpLiveBtn, 0, Qt::AlignVCenter);
-    row->addStretch(1);
-    row->addWidget(m_resBadge, 0, Qt::AlignVCenter);
-    row->addWidget(m_speedCombo, 0, Qt::AlignVCenter);
-    row->addWidget(m_fsBtn, 0, Qt::AlignVCenter);
+    auto* leftRow = new QHBoxLayout();
+    leftRow->setContentsMargins(0, 0, 0, 0);
+    leftRow->setSpacing(6);
+    leftRow->addWidget(volCluster, 0, Qt::AlignVCenter);
+    leftRow->addSpacing(6);
+    leftRow->addLayout(timeRow);
+    leftRow->addWidget(m_bufferingBadge, 0, Qt::AlignVCenter);
+    leftRow->addWidget(m_jumpLiveBtn, 0, Qt::AlignVCenter);
+    leftRow->addStretch(1);
+
+    auto* transportRow = new QHBoxLayout();
+    transportRow->setContentsMargins(0, 0, 0, 0);
+    transportRow->setSpacing(4);
+    transportRow->addWidget(m_rew30Btn, 0, Qt::AlignVCenter);
+    transportRow->addWidget(m_rew10Btn, 0, Qt::AlignVCenter);
+    transportRow->addWidget(m_rew5Btn, 0, Qt::AlignVCenter);
+    transportRow->addSpacing(6);
+    transportRow->addWidget(m_playPauseBtn, 0, Qt::AlignVCenter);
+    transportRow->addSpacing(6);
+    transportRow->addWidget(m_fwd5Btn, 0, Qt::AlignVCenter);
+    transportRow->addWidget(m_fwd10Btn, 0, Qt::AlignVCenter);
+    transportRow->addWidget(m_fwd30Btn, 0, Qt::AlignVCenter);
+
+    auto* rightRow = new QHBoxLayout();
+    rightRow->setContentsMargins(0, 0, 0, 0);
+    rightRow->setSpacing(6);
+    rightRow->addStretch(1);
+    rightRow->addWidget(m_resBadge, 0, Qt::AlignVCenter);
+    rightRow->addWidget(m_speedCombo, 0, Qt::AlignVCenter);
+    rightRow->addWidget(m_fsBtn, 0, Qt::AlignVCenter);
+
+    row->addLayout(leftRow, 0, 0);
+    row->addLayout(transportRow, 0, 1, Qt::AlignCenter);
+    row->addLayout(rightRow, 0, 2);
+    row->setColumnStretch(0, 1);
+    row->setColumnStretch(1, 0);
+    row->setColumnStretch(2, 1);
     root->setSizeConstraint(QLayout::SetNoConstraint);
     root->addLayout(row);
 
     connect(m_playPauseBtn, &QPushButton::clicked, this, &PlayerControlBar::playPauseClicked);
     connect(m_rew30Btn, &QPushButton::clicked, this, [this]() { emit seekByRequested(-30.0); });
-    connect(rew10Btn, &QPushButton::clicked, this, [this]() { emit seekByRequested(-10.0); });
-    connect(fwd10Btn, &QPushButton::clicked, this, [this]() { emit seekByRequested(10.0); });
+    connect(m_rew10Btn, &QPushButton::clicked, this, [this]() { emit seekByRequested(-10.0); });
+    connect(m_rew5Btn, &QPushButton::clicked, this, [this]() { emit seekByRequested(-5.0); });
+    connect(m_fwd5Btn, &QPushButton::clicked, this, [this]() { emit seekByRequested(5.0); });
+    connect(m_fwd10Btn, &QPushButton::clicked, this, [this]() { emit seekByRequested(10.0); });
     connect(m_fwd30Btn, &QPushButton::clicked, this, [this]() { emit seekByRequested(30.0); });
     connect(m_seekSlider, &SeekSlider::draggingChanged, this, [this](bool d) { m_isScrubbing = d; });
     connect(m_seekSlider, &SeekSlider::previewValueChanged, this, [this](int val) {
@@ -471,9 +494,13 @@ QSize PlayerControlBar::minimumSizeHint() const {
 
 void PlayerControlBar::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
-    const bool show30 = (event->size().width() >= 740);
+    const int w = event->size().width();
+    const bool show30 = (w >= 820);
+    const bool show10 = (w >= 640);
     if (m_rew30Btn) m_rew30Btn->setVisible(show30);
     if (m_fwd30Btn) m_fwd30Btn->setVisible(show30);
+    if (m_rew10Btn) m_rew10Btn->setVisible(show10);
+    if (m_fwd10Btn) m_fwd10Btn->setVisible(show10);
 }
 
 void PlayerControlBar::updateTimeLabels(double currentSec, double durationSec, bool isLive) {
