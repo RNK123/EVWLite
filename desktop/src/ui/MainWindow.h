@@ -4,7 +4,9 @@
 #include <QVector>
 
 class QFrame;
+class QLabel;
 class QLineEdit;
+class QProgressBar;
 class QPropertyAnimation;
 class QPushButton;
 class QStackedWidget;
@@ -12,6 +14,7 @@ class QStackedWidget;
 namespace evw {
 
 class AccountView;
+class AppUpdater;
 class EvwRepository;
 class EventsView;
 class LivePortalView;
@@ -34,10 +37,20 @@ private:
     void showPage(Page page, bool animate = true);
     void moveIndicator(bool animate);
     void updateAccountChip(bool known, bool loggedIn);
+    void syncUpdateBanner();
     int tabForPage(Page page) const;
 
     EvwRepository* m_repo = nullptr;
+    AppUpdater* m_updater = nullptr;
     QWidget* m_topBar = nullptr;
+    QFrame* m_updateBanner = nullptr;
+    QLabel* m_updateBannerBadge = nullptr;
+    QLabel* m_updateBannerText = nullptr;
+    QProgressBar* m_updateBannerProgress = nullptr;
+    QPushButton* m_updateBannerAction = nullptr;
+    QPushButton* m_updateBannerNotes = nullptr;
+    QPushButton* m_updateBannerDismiss = nullptr;
+    bool m_updateBannerDismissed = false;
     QStackedWidget* m_stack = nullptr;
     QVector<QPushButton*> m_tabs;
     QFrame* m_indicator = nullptr;

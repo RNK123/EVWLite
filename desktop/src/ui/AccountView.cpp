@@ -1,16 +1,20 @@
 #include "ui/AccountView.h"
+#include "data/AppUpdater.h"
 #include "ui/UiUtils.h"
 #include "ui/Widgets.h"
 
 #include <QApplication>
+#include <QDesktopServices>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSettings>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace evw {
@@ -99,7 +103,8 @@ bool AccountView::antiSpoilerDefault() {
     return QSettings().value(QLatin1String(kAntiSpoilerKey), true).toBool();
 }
 
-AccountView::AccountView(QWidget* parent) : QWidget(parent) {
+AccountView::AccountView(AppUpdater* updater, QWidget* parent)
+    : QWidget(parent), m_updater(updater) {
     setObjectName(QStringLiteral("AccountRoot"));
     setAttribute(Qt::WA_StyledBackground, true);
 
@@ -184,7 +189,90 @@ AccountView::AccountView(QWidget* parent) : QWidget(parent) {
         QSettings().setValue(QLatin1String(kAntiSpoilerKey), on);
         emit antiSpoilerDefaultChanged(on);
     });
+    prefBody->addWidget(makeDivider(prefs));
+    m_autoUpdateToggle = new ToggleSwitch();
+    m_autoUpdateToggle->setCheckedImmediate(AppUpdater::autoCheckEnabled());
+    prefBody->addWidget(makeSettingRow(prefs, QStringLiteral("Mises à jour automatiques"),
+        QStringLiteral("Vérifie automatiquement les nouvelles versions sur GitHub au démarrage."),
+        m_autoUpdateToggle));
+    connect(m_autoUpdateToggle, &QAbstractButton::toggled, this, [](bool on) {
+        AppUpdater::setAutoCheckEnabled(on);
+    });
     col->addWidget(prefs);
+
+    // ── Updates ──
+    QVBoxLayout* updBody = nullptr;
+    auto* updCard = makeSettingsCard(colWrap, QStringLiteral("Mises à jour"), UiIcon::Download, &updBody);
+    auto* updRow = new QWidget(updCard);
+    auto* uh = new QHBoxLayout(updRow);
+    uh->setContentsMargins(0, 0, 0, 0);
+    uh->setSpacing(12);
+    auto* uCol = new QVBoxLayout();
+    uCol->setSpacing(4);
+    auto* uTitle = new QLabel(QStringLiteral("Version installée : v%1")
+                                  .arg(QApplication::applicationVersion()), updRow);
+    uTitle->setObjectName(QStringLiteral("SettingTitle"));
+    m_updateStatusLbl = new QLabel(
+        QStringLiteral("Clique sur « Vérifier » pour rechercher une nouvelle release."), updRow);
+    m_updateStatusLbl->setObjectName(QStringLiteral("SettingDesc"));
+    m_updateStatusLbl->setWordWrap(true);
+    m_updateProgress = new QProgressBar(updRow);
+    m_updateProgress->setObjectName(QStringLiteral("UpdateProgress"));
+    m_updateProgress->setRange(0, 100);
+    m_updateProgress->setTextVisible(false);
+    m_updateProgress->setVisible(false);
+    uCol->addWidget(uTitle);
+    uCol->addWidget(m_updateStatusLbl);
+    uCol->addWidget(m_updateProgress);
+    uh->addLayout(uCol, 1);
+
+    m_updateNotesBtn = new QPushButton(QStringLiteral("Notes"), updRow);
+    m_updateNotesBtn->setObjectName(QStringLiteral("SecondaryBtn"));
+    m_updateNotesBtn->setCursor(Qt::PointingHandCursor);
+    m_updateNotesBtn->setVisible(false);
+
+    m_updateActionBtn = new QPushButton(QStringLiteral("Vérifier"), updRow);
+    m_updateActionBtn->setObjectName(QStringLiteral("SecondaryBtn"));
+    m_updateActionBtn->setCursor(Qt::PointingHandCursor);
+    m_updateActionBtn->setIcon(makeVectorIcon(UiIcon::Download, pal::text(), 14));
+
+    uh->addWidget(m_updateNotesBtn, 0, Qt::AlignVCenter);
+    uh->addWidget(m_updateActionBtn, 0, Qt::AlignVCenter);
+    updBody->addWidget(updRow);
+    col->addWidget(updCard);
+
+    if (m_updater) {
+        connect(m_updater, &AppUpdater::stateChanged, this, [this]() { syncUpdateUi(); });
+        connect(m_updater, &AppUpdater::statusChanged, this, [this]() { syncUpdateUi(); });
+        connect(m_updater, &AppUpdater::progressChanged, this, [this](int pct, qint64, qint64) {
+            m_updateProgress->setValue(pct);
+            m_updateStatusLbl->setText(
+                QStringLiteral("Téléchargement de v%1… %2 %")
+                    .arg(m_updater->latestRelease().version)
+                    .arg(pct));
+        });
+        connect(m_updateActionBtn, &QPushButton::clicked, this, [this]() {
+            if (!m_updater) return;
+            const auto st = m_updater->state();
+            if (st == AppUpdater::State::UpdateAvailable) {
+                if (m_updater->selectedAsset().has_value()) {
+                    m_updater->downloadAndInstall();
+                } else if (!m_updater->latestRelease().htmlUrl.isEmpty()) {
+                    QDesktopServices::openUrl(QUrl(m_updater->latestRelease().htmlUrl));
+                }
+            } else if (st == AppUpdater::State::Downloading) {
+                m_updater->cancel();
+            } else {
+                m_updater->checkForUpdates(true);
+            }
+        });
+        connect(m_updateNotesBtn, &QPushButton::clicked, this, [this]() {
+            if (m_updater && !m_updater->latestRelease().htmlUrl.isEmpty()) {
+                QDesktopServices::openUrl(QUrl(m_updater->latestRelease().htmlUrl));
+            }
+        });
+        syncUpdateUi();
+    }
 
     // ── Data ──
     QVBoxLayout* dataBody = nullptr;
@@ -289,6 +377,58 @@ void AccountView::setAuthState(bool known, bool loggedIn) {
     }
     m_signInBtn->setVisible(!connected);
     m_signOutBtn->setVisible(connected);
+}
+
+void AccountView::syncUpdateUi() {
+    if (!m_updater) return;
+    const auto st = m_updater->state();
+    const QString msg = m_updater->statusMessage();
+    const bool hasReleaseUrl = !m_updater->latestRelease().htmlUrl.isEmpty();
+
+    if (!msg.isEmpty()) {
+        m_updateStatusLbl->setText(msg);
+    } else {
+        m_updateStatusLbl->setText(
+            QStringLiteral("Mises à jour distribuées via GitHub Releases (vérification SHA-256)."));
+    }
+
+    const bool busy = (st == AppUpdater::State::Checking
+                       || st == AppUpdater::State::Verifying
+                       || st == AppUpdater::State::Installing);
+    m_updateProgress->setVisible(st == AppUpdater::State::Downloading
+                                 || st == AppUpdater::State::Verifying
+                                 || st == AppUpdater::State::Installing);
+    if (st == AppUpdater::State::Verifying || st == AppUpdater::State::Installing) {
+        m_updateProgress->setRange(0, 0);
+    } else {
+        m_updateProgress->setRange(0, 100);
+        m_updateProgress->setValue(m_updater->progressPercent());
+    }
+
+    m_updateNotesBtn->setVisible(hasReleaseUrl
+                                 && (st == AppUpdater::State::UpdateAvailable
+                                     || st == AppUpdater::State::Downloading
+                                     || st == AppUpdater::State::Error));
+    m_updateActionBtn->setEnabled(!busy);
+
+    if (st == AppUpdater::State::UpdateAvailable) {
+        m_updateActionBtn->setObjectName(QStringLiteral("PrimaryBtn"));
+        m_updateActionBtn->setText(QStringLiteral("Mettre à jour"));
+        m_updateActionBtn->setIcon(makeVectorIcon(UiIcon::Download, Qt::white, 14));
+    } else if (st == AppUpdater::State::Downloading) {
+        m_updateActionBtn->setObjectName(QStringLiteral("DangerBtn"));
+        m_updateActionBtn->setText(QStringLiteral("Annuler"));
+        m_updateActionBtn->setIcon(makeVectorIcon(UiIcon::Close, pal::westBright(), 14));
+    } else if (st == AppUpdater::State::Checking) {
+        m_updateActionBtn->setObjectName(QStringLiteral("SecondaryBtn"));
+        m_updateActionBtn->setText(QStringLiteral("Vérification…"));
+        m_updateActionBtn->setIcon(makeVectorIcon(UiIcon::Refresh, pal::muted(), 14));
+    } else {
+        m_updateActionBtn->setObjectName(QStringLiteral("SecondaryBtn"));
+        m_updateActionBtn->setText(QStringLiteral("Vérifier"));
+        m_updateActionBtn->setIcon(makeVectorIcon(UiIcon::Refresh, pal::text(), 14));
+    }
+    repolishWidget(m_updateActionBtn);
 }
 
 } // namespace evw

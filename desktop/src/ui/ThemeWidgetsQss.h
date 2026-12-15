@@ -628,6 +628,39 @@ QLabel#RankCountry {
     background: transparent;
     border: none;
 }
+/* ── In-App Update Banner ── */
+QFrame#UpdateBanner {
+    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 #101A32, stop:0.5 #121722, stop:1 #2A1019);
+    border-bottom: 1px solid #263147;
+}
+QLabel#UpdateBannerBadge {
+    color: #FFFFFF;
+    background-color: #0B5FFF;
+    border-radius: 4px;
+    padding: 2px 8px;
+    font-size: 10px;
+    font-weight: 900;
+    font-style: italic;
+    letter-spacing: 0.6px;
+}
+QLabel#UpdateBannerText {
+    color: #F0F4FA;
+    font-size: 12px;
+    font-weight: 700;
+    background: transparent;
+}
+QProgressBar#UpdateProgress {
+    background-color: rgba(255, 255, 255, 0.10);
+    border: none;
+    border-radius: 3px;
+    min-height: 6px;
+    max-height: 6px;
+}
+QProgressBar#UpdateProgress::chunk {
+    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0B5FFF, stop:1 #E8112D);
+    border-radius: 3px;
+}
 )QSS");
 }
 

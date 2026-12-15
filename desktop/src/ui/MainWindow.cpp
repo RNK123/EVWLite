@@ -1,4 +1,5 @@
 #include "ui/MainWindow.h"
+#include "data/AppUpdater.h"
 #include "data/EvwRepository.h"
 #include "ui/AccountView.h"
 #include "ui/EventsView.h"
@@ -8,14 +9,18 @@
 #include "ui/UiUtils.h"
 #include "ui/Widgets.h"
 
+#include <QDesktopServices>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QLineEdit>
+#include <QProgressBar>
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace evw {
@@ -30,6 +35,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     resize(1380, 880);
 
     m_repo = new EvwRepository(this);
+    m_updater = new AppUpdater(this);
 
     auto* central = new QWidget(this);
     central->setObjectName(QStringLiteral("CentralRoot"));
@@ -94,13 +100,58 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_indicatorAnim->setDuration(220);
     m_indicatorAnim->setEasingCurve(QEasingCurve::OutCubic);
 
+    // ── Update banner (hidden unless a newer release is available) ──
+    m_updateBanner = new QFrame(central);
+    m_updateBanner->setObjectName(QStringLiteral("UpdateBanner"));
+    m_updateBanner->setFixedHeight(44);
+    m_updateBanner->setVisible(false);
+    auto* ub = new QHBoxLayout(m_updateBanner);
+    ub->setContentsMargins(22, 0, 18, 0);
+    ub->setSpacing(10);
+
+    m_updateBannerBadge = new QLabel(QStringLiteral("MISE À JOUR"), m_updateBanner);
+    m_updateBannerBadge->setObjectName(QStringLiteral("UpdateBannerBadge"));
+    m_updateBannerText = new QLabel(m_updateBanner);
+    m_updateBannerText->setObjectName(QStringLiteral("UpdateBannerText"));
+    m_updateBannerProgress = new QProgressBar(m_updateBanner);
+    m_updateBannerProgress->setObjectName(QStringLiteral("UpdateProgress"));
+    m_updateBannerProgress->setFixedWidth(150);
+    m_updateBannerProgress->setTextVisible(false);
+    m_updateBannerProgress->setVisible(false);
+
+    m_updateBannerNotes = new QPushButton(QStringLiteral("Notes"), m_updateBanner);
+    m_updateBannerNotes->setObjectName(QStringLiteral("SecondaryBtn"));
+    m_updateBannerNotes->setCursor(Qt::PointingHandCursor);
+    m_updateBannerNotes->setFixedHeight(28);
+
+    m_updateBannerAction = new QPushButton(QStringLiteral("Mettre à jour"), m_updateBanner);
+    m_updateBannerAction->setObjectName(QStringLiteral("PrimaryBtn"));
+    m_updateBannerAction->setCursor(Qt::PointingHandCursor);
+    m_updateBannerAction->setFixedHeight(28);
+    m_updateBannerAction->setIcon(makeVectorIcon(UiIcon::Download, Qt::white, 13));
+    m_updateBannerAction->setIconSize(QSize(13, 13));
+
+    m_updateBannerDismiss = new QPushButton(m_updateBanner);
+    m_updateBannerDismiss->setObjectName(QStringLiteral("PlayerIconBtn"));
+    m_updateBannerDismiss->setCursor(Qt::PointingHandCursor);
+    m_updateBannerDismiss->setFixedSize(26, 26);
+    m_updateBannerDismiss->setIcon(makeVectorIcon(UiIcon::Close, pal::muted(), 13));
+    m_updateBannerDismiss->setToolTip(QStringLiteral("Masquer pour cette session"));
+
+    ub->addWidget(m_updateBannerBadge, 0, Qt::AlignVCenter);
+    ub->addWidget(m_updateBannerText, 1, Qt::AlignVCenter);
+    ub->addWidget(m_updateBannerProgress, 0, Qt::AlignVCenter);
+    ub->addWidget(m_updateBannerNotes, 0, Qt::AlignVCenter);
+    ub->addWidget(m_updateBannerAction, 0, Qt::AlignVCenter);
+    ub->addWidget(m_updateBannerDismiss, 0, Qt::AlignVCenter);
+
     // ── Pages ──
     m_stack = new QStackedWidget(central);
     m_liveView = new LivePortalView(m_repo, m_stack);
     m_eventsView = new EventsView(m_repo, m_stack);
     m_rankingsView = new RankingsView(m_repo, m_stack);
     m_resultsView = new ResultsView(m_repo, m_stack);
-    m_accountView = new AccountView(m_stack);
+    m_accountView = new AccountView(m_updater, m_stack);
 
     m_stack->addWidget(m_liveView);     // PageHome
     m_stack->addWidget(m_eventsView);   // PageEvents
@@ -109,6 +160,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_stack->addWidget(m_accountView);  // PageAccount
 
     root->addWidget(m_topBar);
+    root->addWidget(m_updateBanner);
     root->addWidget(m_stack, 1);
     setCentralWidget(central);
 
@@ -147,8 +199,45 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     connect(m_liveView, &LivePortalView::fullscreenRequested, this, [this](bool enter) {
         m_topBar->setVisible(!enter);
-        if (enter) showFullScreen();
-        else showNormal();
+        if (enter) {
+            m_updateBanner->setVisible(false);
+            showFullScreen();
+        } else {
+            showNormal();
+            syncUpdateBanner();
+        }
+    });
+
+    connect(m_updater, &AppUpdater::updateAvailable, this, [this]() {
+        m_updateBannerDismissed = false;
+        syncUpdateBanner();
+    });
+    connect(m_updater, &AppUpdater::stateChanged, this, [this]() { syncUpdateBanner(); });
+    connect(m_updater, &AppUpdater::statusChanged, this, [this]() { syncUpdateBanner(); });
+    connect(m_updater, &AppUpdater::progressChanged, this, [this](int pct, qint64, qint64) {
+        m_updateBannerProgress->setValue(pct);
+        m_updateBannerText->setText(
+            QStringLiteral("Téléchargement d'EVWLite v%1… %2 %")
+                .arg(m_updater->latestRelease().version)
+                .arg(pct));
+    });
+    connect(m_updateBannerAction, &QPushButton::clicked, this, [this]() {
+        if (m_updater->state() == AppUpdater::State::Downloading) {
+            m_updater->cancel();
+        } else if (m_updater->selectedAsset().has_value()) {
+            m_updater->downloadAndInstall();
+        } else if (!m_updater->latestRelease().htmlUrl.isEmpty()) {
+            QDesktopServices::openUrl(QUrl(m_updater->latestRelease().htmlUrl));
+        }
+    });
+    connect(m_updateBannerNotes, &QPushButton::clicked, this, [this]() {
+        if (!m_updater->latestRelease().htmlUrl.isEmpty()) {
+            QDesktopServices::openUrl(QUrl(m_updater->latestRelease().htmlUrl));
+        }
+    });
+    connect(m_updateBannerDismiss, &QPushButton::clicked, this, [this]() {
+        m_updateBannerDismissed = true;
+        m_updateBanner->setVisible(false);
     });
 
     auto* f11 = new QShortcut(QKeySequence(Qt::Key_F11), this);
@@ -181,6 +270,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         m_eventsView->preloadData();
         m_resultsView->preloadData();
     });
+    if (AppUpdater::autoCheckEnabled()) {
+        QTimer::singleShot(2500, this, [this]() {
+            m_updater->checkForUpdates(false);
+        });
+    }
 }
 
 int MainWindow::tabForPage(Page page) const {
@@ -254,6 +348,67 @@ void MainWindow::updateAccountChip(bool known, bool loggedIn) {
         ? QStringLiteral("Connecté à EVW Sports — ouvrir le compte")
         : QStringLiteral("Se connecter à ton compte EVW Sports"));
     repolishWidget(m_accountChip);
+}
+
+void MainWindow::syncUpdateBanner() {
+    if (!m_updater || !m_updateBanner) return;
+    if (isFullScreen() || m_updateBannerDismissed) {
+        m_updateBanner->setVisible(false);
+        return;
+    }
+    const auto st = m_updater->state();
+    const bool show = (st == AppUpdater::State::UpdateAvailable
+                       || st == AppUpdater::State::Downloading
+                       || st == AppUpdater::State::Verifying
+                       || st == AppUpdater::State::Installing
+                       || (st == AppUpdater::State::Error && m_updater->latestRelease().valid()
+                           && isNewerVersion(m_updater->latestRelease().version,
+                                             m_updater->currentVersion())));
+    m_updateBanner->setVisible(show);
+    if (!show) return;
+
+    const QString ver = m_updater->latestRelease().version;
+    m_updateBannerBadge->setText(QStringLiteral("v%1").arg(ver));
+    m_updateBannerNotes->setVisible(!m_updater->latestRelease().htmlUrl.isEmpty());
+
+    const bool inProgress = (st == AppUpdater::State::Downloading
+                             || st == AppUpdater::State::Verifying
+                             || st == AppUpdater::State::Installing);
+    m_updateBannerProgress->setVisible(inProgress);
+    m_updateBannerDismiss->setVisible(!inProgress);
+
+    if (st == AppUpdater::State::UpdateAvailable) {
+        m_updateBannerText->setText(
+            QStringLiteral("Nouvelle version EVWLite v%1 disponible (actuelle : v%2)")
+                .arg(ver, m_updater->currentVersion()));
+        m_updateBannerAction->setEnabled(true);
+        m_updateBannerAction->setText(QStringLiteral("Mettre à jour"));
+        m_updateBannerAction->setObjectName(QStringLiteral("PrimaryBtn"));
+    } else if (st == AppUpdater::State::Downloading) {
+        m_updateBannerProgress->setRange(0, 100);
+        m_updateBannerProgress->setValue(m_updater->progressPercent());
+        m_updateBannerText->setText(
+            QStringLiteral("Téléchargement d'EVWLite v%1… %2 %")
+                .arg(ver)
+                .arg(m_updater->progressPercent()));
+        m_updateBannerAction->setEnabled(true);
+        m_updateBannerAction->setText(QStringLiteral("Annuler"));
+        m_updateBannerAction->setObjectName(QStringLiteral("DangerBtn"));
+    } else if (st == AppUpdater::State::Verifying || st == AppUpdater::State::Installing) {
+        m_updateBannerProgress->setRange(0, 0);
+        m_updateBannerText->setText(m_updater->statusMessage());
+        m_updateBannerAction->setEnabled(false);
+        m_updateBannerAction->setText(st == AppUpdater::State::Verifying
+                                          ? QStringLiteral("Vérification…")
+                                          : QStringLiteral("Installation…"));
+        m_updateBannerAction->setObjectName(QStringLiteral("SecondaryBtn"));
+    } else if (st == AppUpdater::State::Error) {
+        m_updateBannerText->setText(m_updater->statusMessage());
+        m_updateBannerAction->setEnabled(true);
+        m_updateBannerAction->setText(QStringLiteral("Réessayer"));
+        m_updateBannerAction->setObjectName(QStringLiteral("PrimaryBtn"));
+    }
+    repolishWidget(m_updateBannerAction);
 }
 
 void MainWindow::resizeEvent(QResizeEvent* event) {

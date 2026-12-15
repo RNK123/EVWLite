@@ -26,6 +26,7 @@ add_library(evwlite_core STATIC
     src/data/EvwParsers.cpp
     src/data/CacheStore.cpp
     src/data/EvwRepository.cpp
+    src/data/AppUpdater.cpp
     src/util/DiagnosticLogger.cpp
 )
 target_include_directories(evwlite_core PUBLIC src)
@@ -92,3 +93,10 @@ add_executable(evwlite_diagnostics_tests
 target_include_directories(evwlite_diagnostics_tests PRIVATE src)
 target_link_libraries(evwlite_diagnostics_tests PRIVATE evwlite_core)
 add_test(NAME EvwLiteDiagnosticLoggerTest COMMAND evwlite_diagnostics_tests)
+
+add_executable(evwlite_updater_tests
+    tests/test_updater.cpp
+)
+target_include_directories(evwlite_updater_tests PRIVATE src)
+target_link_libraries(evwlite_updater_tests PRIVATE evwlite_core)
+add_test(NAME EvwLiteUpdaterTest COMMAND evwlite_updater_tests)

@@ -50,7 +50,8 @@ enum class UiIcon : std::uint8_t {
     LogOut,
     Trash,
     Keyboard,
-    Info
+    Info,
+    Download
 };
 
 inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size = 18) {
@@ -301,6 +302,18 @@ inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size
         p.setPen(Qt::NoPen);
         p.setBrush(color);
         p.drawEllipse(QPointF(12.0, 7.8), 1.2, 1.2);
+        break;
+    }
+    case UiIcon::Download: {
+        p.drawLine(QPointF(12.0, 4.0), QPointF(12.0, 15.0));
+        p.drawLine(QPointF(7.5, 11.0), QPointF(12.0, 15.5));
+        p.drawLine(QPointF(16.5, 11.0), QPointF(12.0, 15.5));
+        QPainterPath tray;
+        tray.moveTo(4.5, 16.5);
+        tray.lineTo(4.5, 19.5);
+        tray.lineTo(19.5, 19.5);
+        tray.lineTo(19.5, 16.5);
+        p.drawPath(tray);
         break;
     }
     }
