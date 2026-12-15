@@ -123,7 +123,10 @@ int main() {
     // 8. Test decodeHtmlEntities & stripHtmlTags edge cases
     ASSERT_TRUE(evw::decodeHtmlEntities(QStringLiteral("plain text")) == QLatin1String("plain text"));
     ASSERT_TRUE(evw::decodeHtmlEntities(QStringLiteral("A &amp; B &#38; &#x26; &#9999999;")) == QLatin1String("A & B & & &#9999999;"));
+    ASSERT_TRUE(evw::decodeHtmlEntities(QStringLiteral("D&apos;Angelo &ndash; &mdash; &rsquo; &ldquo;hi&rdquo; &hellip; &unknown;"))
+                == QStringLiteral("D'Angelo \u2013 \u2014 \u2019 \u201Chi\u201D \u2026 &unknown;"));
     ASSERT_TRUE(evw::stripHtmlTags(QStringLiteral("  <p>Hello <b>World</b></p> <div class='x")) == QLatin1String("Hello World"));
+    ASSERT_TRUE(evw::stripHtmlTags(QStringLiteral("5 < 10 &amp; 10")) == QLatin1String("5 < 10 & 10"));
 
     // 9. Test parseEventsList edge cases
     ASSERT_TRUE(evw::parseEventsList(QByteArray("not json")).isEmpty());

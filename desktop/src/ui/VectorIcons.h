@@ -6,6 +6,7 @@
 #include "ui/Palette.h"
 #include <QColor>
 #include <QFont>
+#include <QGuiApplication>
 #include <QHash>
 #include <QIcon>
 #include <QLinearGradient>
@@ -53,8 +54,11 @@ enum class UiIcon : std::uint8_t {
 };
 
 inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size = 18) {
+    const qreal dpr = std::clamp(qGuiApp ? qGuiApp->devicePixelRatio() : 1.0, 1.0, 2.0);
+    const std::uint8_t dprBucket = static_cast<std::uint8_t>(std::lround(dpr * 10.0));
     static QHash<quint64, QPixmap> s_iconCache;
-    const quint64 cacheKey = (static_cast<quint64>(static_cast<std::uint8_t>(icon)) << 48)
+    const quint64 cacheKey = (static_cast<quint64>(static_cast<std::uint8_t>(icon)) << 56)
+                           | (static_cast<quint64>(dprBucket) << 48)
                            | (static_cast<quint64>(static_cast<std::uint16_t>(std::clamp(size, 1, 256))) << 32)
                            | static_cast<quint64>(color.rgba());
     if (auto it = s_iconCache.constFind(cacheKey); it != s_iconCache.constEnd()) {
@@ -62,8 +66,7 @@ inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size
     }
     if (s_iconCache.size() > 256) s_iconCache.clear();
 
-    constexpr qreal dpr = 2.0;
-    const int pxSize = static_cast<int>(std::ceil(size * dpr));
+    const int pxSize = std::max(1, static_cast<int>(std::ceil(size * dpr)));
     QPixmap pm(pxSize, pxSize);
     pm.setDevicePixelRatio(dpr);
     pm.fill(Qt::transparent);
@@ -313,15 +316,18 @@ inline QIcon makeVectorIcon(UiIcon icon, const QColor& color, int size = 18) {
 
 inline QPixmap createEvwPlaceholderPixmap(const QSize& target, int radius = 10, const QString& label = QStringLiteral("EVW")) {
     if (target.isEmpty()) return {};
+    const qreal dpr = std::clamp(qGuiApp ? qGuiApp->devicePixelRatio() : 1.0, 1.0, 2.0);
     static QHash<QString, QPixmap> s_placeholderCache;
-    const QString key = QStringLiteral("%1x%2|%3|%4").arg(target.width()).arg(target.height()).arg(radius).arg(label);
+    const QString key = QStringLiteral("%1x%2|%3|%4|%5")
+        .arg(target.width()).arg(target.height()).arg(radius).arg(label)
+        .arg(static_cast<int>(std::lround(dpr * 100)));
     if (auto it = s_placeholderCache.constFind(key); it != s_placeholderCache.constEnd()) {
         return it.value();
     }
     if (s_placeholderCache.size() > 64) s_placeholderCache.clear();
 
-    constexpr qreal dpr = 2.0;
-    const QSize hi = target * dpr;
+    const QSize hi(std::max(1, static_cast<int>(std::lround(target.width() * dpr))),
+                   std::max(1, static_cast<int>(std::lround(target.height() * dpr))));
     QPixmap out(hi);
     out.setDevicePixelRatio(dpr);
     out.fill(Qt::transparent);

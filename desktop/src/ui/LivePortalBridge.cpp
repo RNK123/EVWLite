@@ -30,9 +30,12 @@ void LivePortalView::pollBridgeSnapshot() {
     if (!m_webView || !m_webView->page()) return;
     QPointer<LivePortalView> self(this);
     const bool playerFastPath = (m_mode == Mode::Player && m_playerState.hasVideo);
+    const bool forceFullPoll = (m_mode == Mode::Login) || (m_logoutConfirmCount > 0) || (m_loginConfirmCount > 0);
     const QString script = playerFastPath
-        ? QStringLiteral("window.__evwBridge ? window.__evwBridge.playerSnapshot() : ''")
-        : QStringLiteral("window.__evwBridge ? window.__evwBridge.snapshot() : ''");
+        ? QStringLiteral("window.__evwBridge ? window.__evwBridge.playerSnapshotIfChanged() : ''")
+        : (forceFullPoll
+               ? QStringLiteral("window.__evwBridge ? window.__evwBridge.snapshot() : ''")
+               : QStringLiteral("window.__evwBridge ? window.__evwBridge.snapshotIfChanged() : ''"));
     m_webView->page()->runJavaScript(script, [this, self, playerFastPath](const QVariant& res) {
         if (!self) return;
         const QString raw = res.toString();
@@ -69,7 +72,7 @@ void LivePortalView::pollBridgeSnapshot() {
                 m_lastCatalogSignature = sig;
                 if (m_repo && !cat.sections.isEmpty() && !partialHydration) {
                     const QByteArray rawJson = QJsonDocument(catObj).toJson(QJsonDocument::Compact);
-                    m_repo->cache().saveJson(QStringLiteral("portal_catalog"), rawJson);
+                    m_repo->saveJsonAsync(QStringLiteral("portal_catalog"), rawJson);
                 }
                 m_catalog = cat;
                 m_catalogWidget->setCatalog(cat);

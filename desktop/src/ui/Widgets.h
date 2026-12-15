@@ -362,6 +362,7 @@ private:
             m_scrollCurrent = static_cast<double>(sb->value());
             m_scrollTarget = m_scrollCurrent;
             m_scrollElapsed.start();
+            m_scrollLastNsecs = 0;
         }
         m_scrollTarget = std::clamp(m_scrollTarget + dir * step,
                                     static_cast<double>(sb->minimum()),
@@ -375,7 +376,9 @@ private:
 
     void tickScroll() {
         auto* sb = m_scroll->horizontalScrollBar();
-        const double dt = std::clamp(static_cast<double>(m_scrollElapsed.restart()) / 1000.0, 0.001, 0.04);
+        const qint64 nowNsecs = m_scrollElapsed.nsecsElapsed();
+        const double dt = std::clamp(static_cast<double>(nowNsecs - m_scrollLastNsecs) / 1e9, 0.001, 0.04);
+        m_scrollLastNsecs = nowNsecs;
         const double alpha = 1.0 - std::exp(-dt * 14.0);
         m_scrollCurrent += (m_scrollTarget - m_scrollCurrent) * alpha;
         if (std::abs(m_scrollTarget - m_scrollCurrent) < 0.5) {
@@ -407,6 +410,7 @@ private:
     QHBoxLayout* m_row = nullptr;
     QTimer* m_scrollTimer = nullptr;
     QElapsedTimer m_scrollElapsed;
+    qint64 m_scrollLastNsecs = 0;
     double m_scrollCurrent = 0.0;
     double m_scrollTarget = 0.0;
     bool m_applyingScroll = false;

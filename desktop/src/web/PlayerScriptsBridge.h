@@ -8,15 +8,40 @@ namespace evw {
 // pointer activity tracking, and player keyboard shortcuts.
 inline QString playerEnhancerBridgeJs() {
     return QStringLiteral(R"JS(
+  let lastFullSnapshot = '';
+  let lastPlayerSnapshot = '';
+
   window.__evwBridge = {
+    resetSnapshotCache() {
+      lastFullSnapshot = '';
+      lastPlayerSnapshot = '';
+    },
     snapshot() {
-      return JSON.stringify({ catalog: scrapeCatalog(), player: scrapePlayerState(), dialog: scrapeDialogState() });
+      const s = JSON.stringify({ catalog: scrapeCatalog(), player: scrapePlayerState(), dialog: scrapeDialogState() });
+      lastFullSnapshot = s;
+      return s;
+    },
+    snapshotIfChanged() {
+      const s = JSON.stringify({ catalog: scrapeCatalog(), player: scrapePlayerState(), dialog: scrapeDialogState() });
+      if (s === lastFullSnapshot) return '';
+      lastFullSnapshot = s;
+      return s;
     },
     playerSnapshot() {
-      return JSON.stringify(scrapePlayerState());
+      const s = JSON.stringify(scrapePlayerState());
+      lastPlayerSnapshot = s;
+      return s;
+    },
+    playerSnapshotIfChanged() {
+      const s = JSON.stringify(scrapePlayerState());
+      if (s === lastPlayerSnapshot) return '';
+      lastPlayerSnapshot = s;
+      return s;
     },
     openTile(sIdx, tIdx, titleText) {
       resetSeekState();
+      lastFullSnapshot = '';
+      lastPlayerSnapshot = '';
       const closeBtn = document.querySelector('[role="dialog"] button.close-btn');
       if (closeBtn) closeBtn.click();
 
@@ -66,6 +91,8 @@ inline QString playerEnhancerBridgeJs() {
     },
     goHome() {
       resetSeekState();
+      lastFullSnapshot = '';
+      lastPlayerSnapshot = '';
       const v = activeVideo();
       if (v && !v.paused) v.pause();
       document.body.classList.remove('evwlite-player-only');

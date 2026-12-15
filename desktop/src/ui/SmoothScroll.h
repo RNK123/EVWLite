@@ -103,6 +103,7 @@ protected:
             m_current = static_cast<double>(sb->value());
             m_target = m_current;
             m_elapsed.start();
+            m_lastNsecs = 0;
         }
 
         const double minV = static_cast<double>(sb->minimum());
@@ -137,7 +138,9 @@ private:
             return;
         }
 
-        const double dt = std::clamp(static_cast<double>(m_elapsed.restart()) / 1000.0, 0.001, 0.04);
+        const qint64 nowNsecs = m_elapsed.nsecsElapsed();
+        const double dt = std::clamp(static_cast<double>(nowNsecs - m_lastNsecs) / 1e9, 0.001, 0.04);
+        m_lastNsecs = nowNsecs;
         constexpr double kDecayRate = 16.0;
         const double alpha = 1.0 - std::exp(-dt * kDecayRate);
         m_current += (m_target - m_current) * alpha;
@@ -158,6 +161,7 @@ private:
     QPointer<QScrollArea> m_scroll;
     QTimer* m_timer = nullptr;
     QElapsedTimer m_elapsed;
+    qint64 m_lastNsecs = 0;
     double m_current = 0.0;
     double m_target = 0.0;
     bool m_applying = false;

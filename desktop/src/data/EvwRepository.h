@@ -10,6 +10,7 @@
 #include <QPair>
 #include <QPixmap>
 #include <QSet>
+#include <QThreadPool>
 #include <functional>
 
 namespace evw {
@@ -29,6 +30,7 @@ public:
     QPixmap cachedPixmap(const QString& url) const;
     QPixmap cachedRoundedPixmap(const QString& url, const QSize& target, int radius);
     QPixmap cachedCircularAvatar(const QString& url, int diameter, const QColor& borderColor, qreal borderWidth, qreal opacity = 1.0);
+    void saveJsonAsync(const QString& key, const QByteArray& data);
     CacheStore& cache() { return m_cache; }
 
 signals:
@@ -41,18 +43,23 @@ signals:
     void errorOccurred(const QString& context, const QString& message);
 
 private:
-    void fetchUrl(const QString& url, const std::function<void(const QByteArray&)>& onSuccess, const QString& context);
+    void fetchUrl(const QString& url,
+                  const std::function<void(const QByteArray&)>& onSuccess,
+                  const QString& context,
+                  const std::function<void()>& onFinished = nullptr);
 
     QNetworkAccessManager m_nam;
     CacheStore m_cache;
     QCache<QString, QPixmap> m_pixmapCache;
     QCache<QString, QPixmap> m_scaledCache;
     QSet<QString> m_inFlightImages;
+    QSet<QString> m_inFlightFetches;
 
     QPair<qint64, QVector<EventSummary>> m_eventsMem;
     QHash<int, QPair<qint64, EventDetail>> m_eventDetailsMem;
     QPair<qint64, QVector<RankingDivision>> m_rankingsMem;
     QHash<QString, QPair<qint64, QVector<ResultEvent>>> m_resultsMem;
+    QThreadPool m_workerPool;
 };
 
 } // namespace evw

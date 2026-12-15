@@ -9,10 +9,8 @@
 #include "ui/Widgets.h"
 
 #include <QFrame>
-#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QLineEdit>
-#include <QPointer>
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QShortcut>
@@ -179,13 +177,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     updateAccountChip(false, false);
     showPage(PageHome, false);
 
-    QTimer::singleShot(400, this, [this]() {
+    QTimer::singleShot(450, this, [this]() {
         m_eventsView->preloadData();
         m_resultsView->preloadData();
-    });
-    QTimer::singleShot(750, this, [this]() {
-        m_rankingsView->prewarmFirstPage();
-        m_resultsView->prewarmFirstPage();
     });
 }
 
@@ -213,7 +207,6 @@ void MainWindow::showPage(Page page, bool animate) {
         m_liveView->exitFullscreenIfActive();
         if (!m_topBar->isVisible()) m_topBar->setVisible(true);
     }
-    const bool changed = (page != m_currentPage) || m_stack->currentIndex() != pageIdx;
     m_currentPage = page;
     m_stack->setCurrentIndex(pageIdx);
 
@@ -224,25 +217,6 @@ void MainWindow::showPage(Page page, bool animate) {
     }
     moveIndicator(animate);
     m_search->setVisible(page == PageHome);
-
-    // Quick fade-in for native pages (never on the WebEngine-backed home page)
-    if (animate && changed && page != PageHome) {
-        QPointer<QWidget> safeW(m_stack->currentWidget());
-        if (safeW) {
-            auto* effect = new QGraphicsOpacityEffect(safeW);
-            effect->setOpacity(0.25);
-            safeW->setGraphicsEffect(effect);
-            auto* fade = new QPropertyAnimation(effect, "opacity", effect);
-            fade->setDuration(130);
-            fade->setStartValue(0.25);
-            fade->setEndValue(1.0);
-            fade->setEasingCurve(QEasingCurve::OutCubic);
-            connect(fade, &QPropertyAnimation::finished, effect, [safeW]() {
-                if (safeW) safeW->setGraphicsEffect(nullptr);
-            });
-            fade->start(QAbstractAnimation::DeleteWhenStopped);
-        }
-    }
 
     if (page == PageHome) {
         QTimer::singleShot(0, m_liveView, &LivePortalView::ensureInitialized);

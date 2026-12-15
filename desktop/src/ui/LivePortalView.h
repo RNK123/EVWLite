@@ -60,6 +60,7 @@ private:
     void setMode(Mode mode);
     void publishAuthState();
     void layoutStageOverlays();
+    void setGlobalPlayerFilter(bool enabled);
     void revealPlayerControls();
     void loadAudioPrefs();
     void saveAudioPrefs();
@@ -109,6 +110,7 @@ private:
     double m_lastNonZeroVolume = 1.0;
     bool m_savedMuted = false;
     bool m_audioAppliedForVideo = false;
+    bool m_globalFilterInstalled = false;
     QString m_lastCatalogSignature;
     int m_lastAuthPublished = -1;
     QString m_lastDialogSignature;

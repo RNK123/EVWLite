@@ -401,26 +401,26 @@ void ResultsView::populateMatchRow(QFrame* rowFrame, const ResultEvent& ev, cons
         const auto [leftName, rightName] = spoilerSafeMatchOrder(m);
 
         auto* leftAv = new QLabel(rowFrame);
+        leftAv->setObjectName(QStringLiteral("AvatarLabel"));
         leftAv->setFixedSize(kAvatarDiameter, kAvatarDiameter);
         leftAv->setAlignment(Qt::AlignCenter);
-        leftAv->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
         applyAvatar({leftAv, leftName, false, false, 1});
 
         auto* leftLbl = new QLabel(leftName, rowFrame);
+        leftLbl->setObjectName(QStringLiteral("MatchAthleteName"));
         leftLbl->setWordWrap(true);
-        leftLbl->setStyleSheet(QStringLiteral("font-weight: 800; font-size: 14px; color: #F5F7FA; background: transparent; border: none;"));
 
         auto* vsBadge = new VsBadge(rowFrame, 44, 26);
 
         auto* rightLbl = new QLabel(rightName, rowFrame);
+        rightLbl->setObjectName(QStringLiteral("MatchAthleteName"));
         rightLbl->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         rightLbl->setWordWrap(true);
-        rightLbl->setStyleSheet(QStringLiteral("font-weight: 800; font-size: 14px; color: #F5F7FA; background: transparent; border: none;"));
 
         auto* rightAv = new QLabel(rowFrame);
+        rightAv->setObjectName(QStringLiteral("AvatarLabel"));
         rightAv->setFixedSize(kAvatarDiameter, kAvatarDiameter);
         rightAv->setAlignment(Qt::AlignCenter);
-        rightAv->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
         applyAvatar({rightAv, rightName, false, false, 2});
 
         auto* revealBtn = new QPushButton(QStringLiteral("Révéler"), rowFrame);
@@ -452,31 +452,29 @@ void ResultsView::populateMatchRow(QFrame* rowFrame, const ResultEvent& ev, cons
         winLay->setSpacing(12);
 
         auto* winAv = new QLabel(winBox);
+        winAv->setObjectName(QStringLiteral("AvatarLabel"));
         winAv->setFixedSize(kAvatarDiameter, kAvatarDiameter);
         winAv->setAlignment(Qt::AlignCenter);
-        winAv->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
         applyAvatar({winAv, m.winner, true, false, 0});
 
         auto* winTextCol = new QVBoxLayout();
         winTextCol->setContentsMargins(0, 0, 0, 0);
         winTextCol->setSpacing(4);
         auto* winLbl = new QLabel(m.winner, winBox);
+        winLbl->setObjectName(QStringLiteral("WinnerName"));
         winLbl->setWordWrap(true);
-        winLbl->setStyleSheet(QStringLiteral("font-weight: 900; font-size: 15px; color: #FFFFFF; background: transparent; border: none;"));
 
         auto* badgeWrap = new QFrame(winBox);
-        badgeWrap->setStyleSheet(QStringLiteral(
-            "QFrame { background-color: #FFB81C; border: none; border-radius: 4px; }"));
+        badgeWrap->setObjectName(QStringLiteral("WinnerBadgeWrap"));
         auto* bwl = new QHBoxLayout(badgeWrap);
         bwl->setContentsMargins(6, 2, 7, 2);
         bwl->setSpacing(4);
         auto* trophyIco = new QLabel(badgeWrap);
+        trophyIco->setObjectName(QStringLiteral("AvatarLabel"));
         trophyIco->setFixedSize(11, 11);
-        trophyIco->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
         trophyIco->setPixmap(renderVectorIconPixmap(UiIcon::Crown, QColor(0x06, 0x08, 0x0C), 11));
         auto* winPill = new QLabel(QStringLiteral("VAINQUEUR"), badgeWrap);
-        winPill->setStyleSheet(QStringLiteral(
-            "color: #06080C; font-size: 10px; font-weight: 900; font-style: italic; letter-spacing: 0.7px; background: transparent; border: none;"));
+        winPill->setObjectName(QStringLiteral("WinnerPillText"));
         bwl->addWidget(trophyIco);
         bwl->addWidget(winPill);
 
@@ -488,13 +486,11 @@ void ResultsView::populateMatchRow(QFrame* rowFrame, const ResultEvent& ev, cons
 
         // ── High-Contrast Compact Score Pill (Center) ──
         auto* scoreLbl = new QLabel(m.score, rowFrame);
+        scoreLbl->setObjectName(QStringLiteral("ScorePill"));
         scoreLbl->setAlignment(Qt::AlignCenter);
         scoreLbl->setMinimumWidth(62);
         scoreLbl->setFixedHeight(32);
         scoreLbl->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-        scoreLbl->setStyleSheet(QStringLiteral(
-            "background-color: #F5F7FA; color: #06080C; border: none; "
-            "border-radius: 6px; padding: 0px 12px; font-size: 15px; font-weight: 900; font-style: italic;"));
 
         // ── Loser Side (Right, Dimmed) ──
         auto* loseBox = new QWidget(rowFrame);
@@ -503,14 +499,14 @@ void ResultsView::populateMatchRow(QFrame* rowFrame, const ResultEvent& ev, cons
         loseLay->setSpacing(11);
 
         auto* loseLbl = new QLabel(m.loser, loseBox);
+        loseLbl->setObjectName(QStringLiteral("LoserName"));
         loseLbl->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         loseLbl->setWordWrap(true);
-        loseLbl->setStyleSheet(QStringLiteral("font-weight: 600; font-size: 13px; color: #5C6678; background: transparent; border: none;"));
 
         auto* loseAv = new QLabel(loseBox);
+        loseAv->setObjectName(QStringLiteral("AvatarLabel"));
         loseAv->setFixedSize(kAvatarDiameter, kAvatarDiameter);
         loseAv->setAlignment(Qt::AlignCenter);
-        loseAv->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
         applyAvatar({loseAv, m.loser, false, true, 0});
 
         loseLay->addWidget(loseLbl, 1);
@@ -529,20 +525,15 @@ void ResultsView::populateMatchRow(QFrame* rowFrame, const ResultEvent& ev, cons
         footRow->setContentsMargins(2, 0, 2, 0);
         if (!m.division.isEmpty()) {
             auto* divLbl = new QLabel(formatDivisionWithWeight(m.division, m_divisionWeights), rowFrame);
-            divLbl->setStyleSheet(QStringLiteral(
-                "font-size: 11px; font-weight: 800; color: #C3CAD6; background-color: #161B25; "
-                "border: 1px solid #232A37; border-radius: 4px; padding: 2px 8px;"));
+            divLbl->setObjectName(QStringLiteral("DivisionChip"));
             m_divisionLabels.append({divLbl, m.division});
             footRow->addWidget(divLbl);
         }
         footRow->addStretch(1);
         if (m_antiSpoiler && revealed) {
             auto* hideBtn = new QPushButton(QStringLiteral("Masquer"), rowFrame);
-            hideBtn->setObjectName(QStringLiteral("GhostLinkBtn"));
+            hideBtn->setObjectName(QStringLiteral("MatchHideBtn"));
             hideBtn->setCursor(Qt::PointingHandCursor);
-            hideBtn->setStyleSheet(QStringLiteral(
-                "QPushButton { background: transparent; border: none; color: #5C6678; font-size: 11px; font-weight: 700; padding: 1px 4px; }"
-                "QPushButton:hover { color: #C3CAD6; }"));
             connect(hideBtn, &QPushButton::clicked, rowFrame, [this, safeRow, ev, m, key, onRevealChanged]() {
                 if (!safeRow) return;
                 m_revealedMatches.remove(key);

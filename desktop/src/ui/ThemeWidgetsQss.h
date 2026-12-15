@@ -452,6 +452,182 @@ QLabel#KeyCap {
     font-size: 11px;
     font-weight: 800;
 }
+
+/* ── Results & Rankings rows (centralized QSS to avoid per-row style reparsing) ── */
+QLabel#AvatarLabel {
+    background: transparent;
+    border: none;
+}
+QLabel#MatchAthleteName {
+    font-weight: 800;
+    font-size: 14px;
+    color: #F5F7FA;
+    background: transparent;
+    border: none;
+}
+QLabel#WinnerName {
+    font-weight: 900;
+    font-size: 15px;
+    color: #FFFFFF;
+    background: transparent;
+    border: none;
+}
+QFrame#WinnerBadgeWrap {
+    background-color: #FFB81C;
+    border: none;
+    border-radius: 4px;
+}
+QLabel#WinnerPillText {
+    color: #06080C;
+    font-size: 10px;
+    font-weight: 900;
+    font-style: italic;
+    letter-spacing: 0.7px;
+    background: transparent;
+    border: none;
+}
+QLabel#ScorePill {
+    background-color: #F5F7FA;
+    color: #06080C;
+    border: none;
+    border-radius: 6px;
+    padding: 0px 12px;
+    font-size: 15px;
+    font-weight: 900;
+    font-style: italic;
+}
+QLabel#LoserName {
+    font-weight: 600;
+    font-size: 13px;
+    color: #5C6678;
+    background: transparent;
+    border: none;
+}
+QLabel#DivisionChip {
+    font-size: 11px;
+    font-weight: 800;
+    color: #C3CAD6;
+    background-color: #161B25;
+    border: 1px solid #232A37;
+    border-radius: 4px;
+    padding: 2px 8px;
+}
+QPushButton#MatchHideBtn {
+    background: transparent;
+    border: none;
+    color: #5C6678;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 1px 4px;
+}
+QPushButton#MatchHideBtn:hover {
+    color: #C3CAD6;
+}
+QLabel#RankBadgeGold {
+    background-color: #FFB81C;
+    color: #06080C;
+    border: none;
+    border-radius: 5px;
+    font-size: 13px;
+    font-weight: 900;
+    font-style: italic;
+}
+QLabel#RankBadgeSilver {
+    background-color: #D5DBE5;
+    color: #06080C;
+    border: none;
+    border-radius: 5px;
+    font-size: 13px;
+    font-weight: 900;
+    font-style: italic;
+}
+QLabel#RankBadgeBronze {
+    background-color: #E08A3C;
+    color: #06080C;
+    border: none;
+    border-radius: 5px;
+    font-size: 13px;
+    font-weight: 900;
+    font-style: italic;
+}
+QLabel#RankBadgeDefault {
+    background-color: #161B25;
+    color: #C3CAD6;
+    border: 1px solid #232A37;
+    border-radius: 5px;
+    font-size: 12px;
+    font-weight: 900;
+    font-style: italic;
+}
+QLabel#MoveBadgeNew {
+    color: #FFD15C;
+    background-color: rgba(255, 184, 28, 0.15);
+    border: 1px solid rgba(255, 184, 28, 0.45);
+    border-radius: 4px;
+    padding: 0px 7px;
+    font-size: 10px;
+    font-weight: 900;
+    font-style: italic;
+}
+QLabel#MoveBadgeDown {
+    color: #FF6B7A;
+    background-color: rgba(232, 17, 45, 0.14);
+    border: 1px solid rgba(232, 17, 45, 0.40);
+    border-radius: 4px;
+    padding: 0px 7px;
+    font-size: 10px;
+    font-weight: 900;
+}
+QLabel#MoveBadgeUp {
+    color: #4ADE80;
+    background-color: rgba(34, 197, 94, 0.14);
+    border: 1px solid rgba(34, 197, 94, 0.40);
+    border-radius: 4px;
+    padding: 0px 7px;
+    font-size: 10px;
+    font-weight: 900;
+}
+QLabel#ChampBadgeText {
+    font-size: 10px;
+    font-weight: 900;
+    font-style: italic;
+    letter-spacing: 1.2px;
+    color: #FFD15C;
+    background: transparent;
+}
+QLabel#ChampName {
+    font-size: 18px;
+    font-weight: 900;
+    color: #FFFFFF;
+    background: transparent;
+}
+QLabel#ChampCountry {
+    font-size: 12px;
+    font-weight: 700;
+    color: #C3CAD6;
+    background: transparent;
+}
+QLabel#RankNameTop {
+    font-size: 14px;
+    font-weight: 800;
+    color: #FFFFFF;
+    background: transparent;
+    border: none;
+}
+QLabel#RankName {
+    font-size: 13px;
+    font-weight: 700;
+    color: #E6EAF0;
+    background: transparent;
+    border: none;
+}
+QLabel#RankCountry {
+    font-size: 12px;
+    font-weight: 600;
+    color: #8A94A6;
+    background: transparent;
+    border: none;
+}
 )QSS");
 }
 

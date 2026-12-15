@@ -30,25 +30,11 @@ QColor rankRingColor(int rank) {
     return pal::borderStrong();
 }
 
-QString rankBadgeStyle(int rank) {
-    if (rank == 1) {
-        return QStringLiteral(
-            "background-color: #FFB81C; color: #06080C; border: none; border-radius: 5px; "
-            "font-size: 13px; font-weight: 900; font-style: italic;");
-    }
-    if (rank == 2) {
-        return QStringLiteral(
-            "background-color: #D5DBE5; color: #06080C; border: none; border-radius: 5px; "
-            "font-size: 13px; font-weight: 900; font-style: italic;");
-    }
-    if (rank == 3) {
-        return QStringLiteral(
-            "background-color: #E08A3C; color: #06080C; border: none; border-radius: 5px; "
-            "font-size: 13px; font-weight: 900; font-style: italic;");
-    }
-    return QStringLiteral(
-        "background-color: #161B25; color: #C3CAD6; border: 1px solid #232A37; border-radius: 5px; "
-        "font-size: 12px; font-weight: 900; font-style: italic;");
+QString rankBadgeObjectName(int rank) {
+    if (rank == 1) return QStringLiteral("RankBadgeGold");
+    if (rank == 2) return QStringLiteral("RankBadgeSilver");
+    if (rank == 3) return QStringLiteral("RankBadgeBronze");
+    return QStringLiteral("RankBadgeDefault");
 }
 
 QLabel* makeMovementBadge(const QString& rawMovement, QWidget* parent) {
@@ -62,20 +48,11 @@ QLabel* makeMovementBadge(const QString& rawMovement, QWidget* parent) {
                        m.contains(QLatin1String("NEW"), Qt::CaseInsensitive);
     if (isNew) {
         lbl->setText(QStringLiteral("NEW"));
-        lbl->setStyleSheet(QStringLiteral(
-            "color: #FFD15C; background-color: rgba(255, 184, 28, 0.15); "
-            "border: 1px solid rgba(255, 184, 28, 0.45); border-radius: 4px; "
-            "padding: 0px 7px; font-size: 10px; font-weight: 900; font-style: italic;"));
+        lbl->setObjectName(QStringLiteral("MoveBadgeNew"));
     } else if (isDown) {
-        lbl->setStyleSheet(QStringLiteral(
-            "color: #FF6B7A; background-color: rgba(232, 17, 45, 0.14); "
-            "border: 1px solid rgba(232, 17, 45, 0.40); border-radius: 4px; "
-            "padding: 0px 7px; font-size: 10px; font-weight: 900;"));
+        lbl->setObjectName(QStringLiteral("MoveBadgeDown"));
     } else {
-        lbl->setStyleSheet(QStringLiteral(
-            "color: #4ADE80; background-color: rgba(34, 197, 94, 0.14); "
-            "border: 1px solid rgba(34, 197, 94, 0.40); border-radius: 4px; "
-            "padding: 0px 7px; font-size: 10px; font-weight: 900;"));
+        lbl->setObjectName(QStringLiteral("MoveBadgeUp"));
     }
     return lbl;
 }
@@ -397,9 +374,9 @@ void RankingsView::appendNextBatch(int count) {
             cfl->setSpacing(14);
 
             auto* photo = new QLabel(champFrame);
+            photo->setObjectName(QStringLiteral("AvatarLabel"));
             photo->setFixedSize(kChampAvatarPx, kChampAvatarPx);
             photo->setAlignment(Qt::AlignCenter);
-            photo->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
             const QColor goldRing = pal::gold();
             const QPixmap px = m_repo ? m_repo->cachedCircularAvatar(div.champion.photoUrl, kChampAvatarPx, goldRing, 2.4) : QPixmap();
             if (!px.isNull()) {
@@ -422,8 +399,7 @@ void RankingsView::appendNextBatch(int count) {
             crownIcon->setFixedSize(14, 14);
             crownIcon->setPixmap(renderVectorIconPixmap(UiIcon::Crown, goldRing, 14));
             auto* badge = new QLabel(QStringLiteral("CHAMPION DU MONDE"), champFrame);
-            badge->setStyleSheet(QStringLiteral(
-                "font-size: 10px; font-weight: 900; font-style: italic; letter-spacing: 1.2px; color: #FFD15C; background: transparent;"));
+            badge->setObjectName(QStringLiteral("ChampBadgeText"));
             badgeRow->addWidget(crownIcon);
             badgeRow->addWidget(badge);
             badgeRow->addStretch(1);
@@ -432,7 +408,7 @@ void RankingsView::appendNextBatch(int count) {
             nameRow->setContentsMargins(0, 0, 0, 0);
             nameRow->setSpacing(8);
             auto* cname = new QLabel(div.champion.name, champFrame);
-            cname->setStyleSheet(QStringLiteral("font-size: 18px; font-weight: 900; color: #FFFFFF; background: transparent;"));
+            cname->setObjectName(QStringLiteral("ChampName"));
             nameRow->addWidget(cname, 0, Qt::AlignVCenter);
             if (!div.champion.movement.isEmpty()) {
                 nameRow->addWidget(makeMovementBadge(div.champion.movement, champFrame), 0, Qt::AlignVCenter);
@@ -443,8 +419,7 @@ void RankingsView::appendNextBatch(int count) {
             info->addLayout(nameRow);
 
             auto* country = new QLabel(div.champion.country, champFrame);
-            country->setObjectName(QStringLiteral("MutedLabel"));
-            country->setStyleSheet(QStringLiteral("font-size: 12px; font-weight: 700; color: #C3CAD6; background: transparent;"));
+            country->setObjectName(QStringLiteral("ChampCountry"));
 
             cfl->addWidget(photo);
             cfl->addLayout(info, 1);
@@ -467,14 +442,14 @@ void RankingsView::appendNextBatch(int count) {
             row->setSpacing(10);
 
             auto* rLbl = new QLabel(QStringLiteral("#%1").arg(a.rank), rowFrame);
+            rLbl->setObjectName(rankBadgeObjectName(a.rank));
             rLbl->setFixedSize(38, 26);
             rLbl->setAlignment(Qt::AlignCenter);
-            rLbl->setStyleSheet(rankBadgeStyle(a.rank));
 
             auto* photo = new QLabel(rowFrame);
+            photo->setObjectName(QStringLiteral("AvatarLabel"));
             photo->setFixedSize(kRowAvatarPx, kRowAvatarPx);
             photo->setAlignment(Qt::AlignCenter);
-            photo->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
             const QColor neutralRing = rankRingColor(a.rank);
             const QPixmap px = m_repo ? m_repo->cachedCircularAvatar(a.photoUrl, kRowAvatarPx, neutralRing, 1.5) : QPixmap();
             if (!px.isNull()) {
@@ -490,9 +465,7 @@ void RankingsView::appendNextBatch(int count) {
             }
 
             auto* nLbl = new QLabel(a.name, rowFrame);
-            nLbl->setStyleSheet(a.rank <= 3
-                ? QStringLiteral("font-size: 14px; font-weight: 800; color: #FFFFFF; background: transparent; border: none;")
-                : QStringLiteral("font-size: 13px; font-weight: 700; color: #E6EAF0; background: transparent; border: none;"));
+            nLbl->setObjectName(a.rank <= 3 ? QStringLiteral("RankNameTop") : QStringLiteral("RankName"));
 
             row->addWidget(rLbl, 0, Qt::AlignVCenter);
             row->addWidget(photo, 0, Qt::AlignVCenter);
@@ -503,8 +476,7 @@ void RankingsView::appendNextBatch(int count) {
             row->addStretch(1);
 
             auto* cLbl = new QLabel(a.country, rowFrame);
-            cLbl->setObjectName(QStringLiteral("MutedLabel"));
-            cLbl->setStyleSheet(QStringLiteral("font-size: 12px; font-weight: 600; color: #8A94A6; background: transparent; border: none;"));
+            cLbl->setObjectName(QStringLiteral("RankCountry"));
             row->addWidget(cLbl, 0, Qt::AlignVCenter);
             cl->addWidget(rowFrame);
         }

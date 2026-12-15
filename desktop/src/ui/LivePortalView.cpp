@@ -17,6 +17,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QPushButton>
+#include <QShortcut>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -105,7 +106,15 @@ LivePortalView::LivePortalView(EvwRepository* repo, QWidget* parent)
     m_controlsHideTimer->setInterval(2500);
     connect(m_controlsHideTimer, &QTimer::timeout, this, &LivePortalView::hidePlayerControls);
 
-    qApp->installEventFilter(this);
+    auto* escShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+    escShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(escShortcut, &QShortcut::activated, this, [this]() {
+        if (m_mode == Mode::Player && m_isFullscreen) {
+            applyFullscreenState(false);
+        } else if (m_mode == Mode::EventNative || m_mode == Mode::Login || m_mode == Mode::PortalWeb) {
+            returnToCatalog();
+        }
+    });
 
     m_pollTimer = new QTimer(this);
     m_pollTimer->setInterval(750);
@@ -259,7 +268,7 @@ LivePortalView::~LivePortalView() {
         m_saveAudioTimer->stop();
         saveAudioPrefs();
     }
-    if (qApp) qApp->removeEventFilter(this);
+    setGlobalPlayerFilter(false);
     if (m_pollTimer) m_pollTimer->stop();
     if (m_controlsHideTimer) m_controlsHideTimer->stop();
     delete m_webView;
@@ -345,26 +354,30 @@ void LivePortalView::layoutStageOverlays() {
     m_playerBar->raise();
 }
 
+void LivePortalView::setGlobalPlayerFilter(bool enabled) {
+    if (!qApp || m_globalFilterInstalled == enabled) return;
+    m_globalFilterInstalled = enabled;
+    if (enabled) {
+        qApp->installEventFilter(this);
+    } else {
+        qApp->removeEventFilter(this);
+    }
+}
+
 bool LivePortalView::eventFilter(QObject* watched, QEvent* event) {
     if (watched == m_stagePage && event->type() == QEvent::Resize) {
         layoutStageOverlays();
-    } else if (event->type() == QEvent::KeyPress && isVisible() && isActiveWindow()) {
-        auto* ke = static_cast<QKeyEvent*>(event);
-        if (ke->key() == Qt::Key_Escape) {
-            if (m_mode == Mode::Player && m_isFullscreen) {
-                applyFullscreenState(false);
-                return true;
-            }
-            if (m_mode == Mode::EventNative || m_mode == Mode::Login || m_mode == Mode::PortalWeb) {
-                returnToCatalog();
-                return true;
-            }
-        }
-        if (m_mode == Mode::Player) {
-            revealPlayerControls();
-        }
     } else if (m_mode == Mode::Player && isVisible() && isActiveWindow()) {
         switch (event->type()) {
+            case QEvent::KeyPress: {
+                auto* ke = static_cast<QKeyEvent*>(event);
+                if (ke->key() == Qt::Key_Escape && m_isFullscreen) {
+                    applyFullscreenState(false);
+                    return true;
+                }
+                revealPlayerControls();
+                break;
+            }
             case QEvent::MouseMove:
             case QEvent::MouseButtonPress:
             case QEvent::Wheel:
@@ -414,6 +427,8 @@ void LivePortalView::hidePlayerControls() {
 
 void LivePortalView::setMode(Mode mode) {
     m_mode = mode;
+    setGlobalPlayerFilter(mode == Mode::Player);
+    runJs(QStringLiteral("window.__evwBridge && window.__evwBridge.resetSnapshotCache();"));
     if (mode == Mode::Catalog) {
         m_playerOnlyApplied = false;
         m_audioAppliedForVideo = false;

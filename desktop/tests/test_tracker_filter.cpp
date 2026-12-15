@@ -122,6 +122,9 @@ int main() {
     ASSERT_TRUE(combined.contains(QLatin1String("scrapeCatalog()")));
     ASSERT_TRUE(combined.contains(QLatin1String("scrapePlayerState()")));
     ASSERT_TRUE(combined.contains(QLatin1String("scrapeDialogState()")));
+    ASSERT_TRUE(combined.contains(QLatin1String("snapshotIfChanged()")));
+    ASSERT_TRUE(combined.contains(QLatin1String("playerSnapshotIfChanged()")));
+    ASSERT_TRUE(combined.contains(QLatin1String("resetSnapshotCache()")));
     ASSERT_TRUE(combined.contains(QLatin1String("evwlite-player-only")));
 
     std::cout << "All EVWLite desktop tracker filter & player script tests passed!\n";
