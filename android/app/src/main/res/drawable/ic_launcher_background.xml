@@ -1,10 +1,79 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Official EVW Sports Almost Black (#030305) background -->
-    <path
-        android:fillColor="#FF030305"
-        android:pathData="M0,0h108v108h-108z" />
+    <!-- Deep obsidian studio base -->
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108">
+                <item android:color="#FF151C2C" android:offset="0.0" />
+                <item android:color="#FF0A0D16" android:offset="0.48" />
+                <item android:color="#FF05060B" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- East Electric Blue ambient arena glow (top-left) -->
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="26"
+                android:centerY="34"
+                android:gradientRadius="52">
+                <item android:color="#6B1E6BFF" android:offset="0.0" />
+                <item android:color="#1C1E6BFF" android:offset="0.52" />
+                <item android:color="#001E6BFF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- West Crimson Red ambient arena glow (bottom-right) -->
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="82"
+                android:centerY="74"
+                android:gradientRadius="54">
+                <item android:color="#73E8112D" android:offset="0.0" />
+                <item android:color="#1FE8112D" android:offset="0.52" />
+                <item android:color="#00E8112D" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Center crimson spotlight behind V -->
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="54"
+                android:centerY="50"
+                android:gradientRadius="30">
+                <item android:color="#3DFF2038" android:offset="0.0" />
+                <item android:color="#00FF2038" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Subtle diagonal studio glass sheen -->
+    <path android:pathData="M0,0 L108,0 L36,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="74"
+                android:endY="95">
+                <item android:color="#16FFFFFF" android:offset="0.0" />
+                <item android:color="#04FFFFFF" android:offset="0.48" />
+                <item android:color="#00FFFFFF" android:offset="0.52" />
+                <item android:color="#00FFFFFF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>

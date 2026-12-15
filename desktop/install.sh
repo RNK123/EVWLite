@@ -13,10 +13,15 @@ fi
 
 mkdir -p "$HOME/.local/bin" \
          "$HOME/.local/share/applications" \
-         "$HOME/.local/share/icons/hicolor/scalable/apps"
+         "$HOME/.local/share/icons/hicolor/scalable/apps" \
+         "$HOME/.local/share/icons/hicolor/256x256/apps"
 
 install -m 755 "$BIN_SRC" "$HOME/.local/bin/evwlite"
 install -m 644 "$SCRIPT_DIR/packaging/evwlite.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/evwlite.svg"
+install -m 644 "$SCRIPT_DIR/packaging/evwlite.png" "$HOME/.local/share/icons/hicolor/256x256/apps/evwlite.png"
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+fi
 sed "s|^Exec=evwlite$|Exec=$HOME/.local/bin/evwlite|" "$SCRIPT_DIR/packaging/evwlite.desktop" > "$HOME/.local/share/applications/evwlite.desktop"
 chmod 644 "$HOME/.local/share/applications/evwlite.desktop"
 

@@ -4,6 +4,7 @@ project(EVWLite VERSION 1.0.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Concurrent WebEngineCore WebEngineWidgets)
 
@@ -50,6 +51,7 @@ add_executable(evwlite
     src/ui/ResultsView.cpp
     src/ui/AccountView.cpp
     src/ui/MainWindow.cpp
+    packaging/icons.qrc
 )
 target_include_directories(evwlite PRIVATE src)
 target_compile_definitions(evwlite PRIVATE EVWLITE_APP_VERSION="${EVWLITE_VERSION}")
@@ -64,6 +66,7 @@ include(GNUInstallDirs)
 install(TARGETS evwlite RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES packaging/evwlite.desktop DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/applications)
 install(FILES packaging/evwlite.svg DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/scalable/apps)
+install(FILES packaging/evwlite.png DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/256x256/apps)
 
 enable_testing()
 add_executable(evwlite_tests

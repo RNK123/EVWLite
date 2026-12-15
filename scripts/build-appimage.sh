@@ -138,9 +138,10 @@ exec "$HERE/usr/bin/evwlite" "$@"
 EOF
 chmod +x "$APPDIR/AppRun"
 
-rm -f "$APPDIR/evwlite.svg" "$APPDIR/.DirIcon" "$APPDIR/evwlite.desktop"
+rm -f "$APPDIR/evwlite.svg" "$APPDIR/evwlite.png" "$APPDIR/.DirIcon" "$APPDIR/evwlite.desktop"
 cp "$APPDIR/usr/share/icons/hicolor/scalable/apps/evwlite.svg" "$APPDIR/evwlite.svg"
-cp "$APPDIR/usr/share/icons/hicolor/scalable/apps/evwlite.svg" "$APPDIR/.DirIcon"
+cp "$APPDIR/usr/share/icons/hicolor/256x256/apps/evwlite.png" "$APPDIR/evwlite.png"
+cp "$APPDIR/usr/share/icons/hicolor/256x256/apps/evwlite.png" "$APPDIR/.DirIcon"
 cp "$APPDIR/usr/share/applications/evwlite.desktop" "$APPDIR/evwlite.desktop"
 
 if ! file "$APPDIR/usr/bin/evwlite" | grep -q ELF; then
