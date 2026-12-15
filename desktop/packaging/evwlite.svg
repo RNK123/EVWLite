@@ -1,6 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect width="128" height="128" rx="28" fill="#0B0D12"/>
-  <rect x="6" y="6" width="116" height="116" rx="22" fill="none" stroke="#E11D48" stroke-width="5"/>
-  <text x="64" y="72" text-anchor="middle" font-family="sans-serif" font-weight="900" font-size="38" fill="#F8FAFC">EVW</text>
-  <rect x="28" y="84" width="72" height="8" rx="4" fill="#F59E0B"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="EVWLite logo">
+  <defs>
+    <linearGradient id="evw-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#111318"/>
+      <stop offset="100%" stop-color="#221912"/>
+    </linearGradient>
+    <linearGradient id="evw-gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="55%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+    <linearGradient id="evw-red" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FB7185"/>
+      <stop offset="100%" stop-color="#DC2626"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#evw-bg)"/>
+  <rect x="5" y="5" width="118" height="118" rx="27" fill="none" stroke="#F59E0B" stroke-opacity="0.4" stroke-width="2"/>
+  <!-- Championship shield outline -->
+  <path d="M 64 18 L 102 32 V 64 C 102 88 85 103 64 111 C 43 103 26 88 26 64 V 32 Z" fill="#18181B" stroke="url(#evw-gold)" stroke-width="4.5" stroke-linejoin="round"/>
+  <!-- Opposing East vs West clash chevrons -->
+  <path d="M 38 46 L 56 64 L 38 82" fill="none" stroke="url(#evw-red)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 90 46 L 72 64 L 90 82" fill="none" stroke="url(#evw-gold)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Center impact diamond / crown spark -->
+  <polygon points="64,48 72,64 64,80 56,64" fill="#F8FAFC"/>
 </svg>

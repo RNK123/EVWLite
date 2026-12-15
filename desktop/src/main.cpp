@@ -4,6 +4,7 @@
 #include "web/EvwWebProfile.h"
 
 #include <QApplication>
+#include <QIcon>
 #include <cstdio>
 #include <cstring>
 
@@ -33,6 +34,8 @@ int main(int argc, char* argv[]) {
     app.setApplicationName(QStringLiteral("EVWLite"));
     app.setOrganizationName(QStringLiteral("EVWLite"));
     app.setApplicationVersion(QStringLiteral(EVWLITE_APP_VERSION));
+    app.setDesktopFileName(QStringLiteral("evwlite"));
+    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("evwlite")));
     evw::DiagnosticLogger::install();
     app.setStyleSheet(evw::darkThemeQss());
 
