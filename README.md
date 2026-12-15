@@ -51,7 +51,7 @@ adb install -r app/build/outputs/apk/release/EVWLite-release.apk
 
 ---
 
-## Releases automatiques (GitHub Actions)
+## Releases automatiques & mises à jour dans l'application
 
 Le workflow `.github/workflows/release.yml` génère et publie automatiquement sur **GitHub Releases** :
 - **CachyOS / Arch Linux (`x86_64_v3`)** : `EVWLite-<version>-cachyos-x86_64_v3.pkg.tar.zst` + `PKGBUILD`
@@ -59,13 +59,17 @@ Le workflow `.github/workflows/release.yml` génère et publie automatiquement s
 - **Android (APK)** : `EVWLite-<version>-android.apk` (compilé avec R8)
 - **Empreintes** : `SHA256SUMS.txt`
 
-### Déclencher une release
-- **Automatique par tag** :
-  ```bash
-  git tag v1.0.0
-  git push origin v1.0.0
-  ```
-- **Manuelle** : onglet **Actions → Release EVWLite → Run workflow** en indiquant la version souhaitée.
+### Déclenchement des releases
+- **Automatique sur `main`** : chaque push sur `main` modifiant `desktop/`, `android/`, `scripts/` ou `.github/workflows/release.yml` incrémente automatiquement la version SemVer (`BREAKING CHANGE`/`!:` → majeur, `feat:` → mineur, sinon patch) et publie la release (ajoutez `[skip release]` dans le message de commit pour l'ignorer).
+- **Par tag explicite** : `git tag v1.2.0 && git push origin v1.2.0`.
+- **Manuelle** : onglet **Actions → Release EVWLite → Run workflow** (laisser la version vide pour l'incrément automatique).
+
+### Mises à jour automatiques dans l'application
+Desktop (CachyOS & AppImage) et Android vérifient automatiquement la dernière release GitHub au démarrage (désactivable dans **Compte → Préférences** et déclenchable manuellement dans **Compte → Mises à jour**) :
+- Vérification d'intégrité **SHA-256** systématique via `SHA256SUMS.txt` avant installation.
+- **AppImage** : remplacement atomique du fichier AppImage et redémarrage automatique.
+- **CachyOS / Arch** : installation via `pkexec pacman -U --noconfirm` et redémarrage automatique.
+- **Android** : téléchargement avec barre de progression, vérification SHA-256 et lancement natif de l'installeur APK via `FileProvider`.
 
 ### Build local des paquets
 ```bash
@@ -73,4 +77,9 @@ Le workflow `.github/workflows/release.yml` génère et publie automatiquement s
 ./scripts/build-appimage.sh 1.0.0      # Génère dist/EVWLite-1.0.0-x86_64.AppImage
 ```
 
-*(Optionnel Android — signature de production : configurez les secrets GitHub `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` et `ANDROID_KEY_PASSWORD` ; sinon l'APK release utilise automatiquement la signature debug.)*
+### Signature Android persistante (recommandé pour les MAJ in-app Android)
+Pour que les mises à jour APK s'installent par-dessus la version précédente sans conflit de signature, configurez une fois un keystore persistant dans les secrets GitHub :
+```bash
+./scripts/setup-android-signing.sh
+```
+*(Sans secrets `ANDROID_KEYSTORE_*`, l'APK release utilise une signature debug éphémère.)*
