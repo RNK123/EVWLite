@@ -21,13 +21,20 @@ Application hybride **ultra-rapide et légère** pour **EVW Sports** (East vs. W
 
 ## CachyOS (Desktop — C++20 / Qt6)
 
-### Prérequis (CachyOS / Arch)
+### Installation en une commande (recommandée)
+Depuis un clone du dépôt (ou si le dépôt est privé, avec `gh auth login`) :
+```bash
+./scripts/install-cachyos.sh
+```
+Ou directement sans cloner (dépôt public) :
+```bash
+curl -fsSL https://raw.githubusercontent.com/RNK123/EVWLite/main/scripts/install-cachyos.sh | bash
+```
+Télécharge automatiquement le dernier paquet précompilé `x86_64_v3` (`.pkg.tar.zst`) depuis GitHub Releases, vérifie son empreinte **SHA-256** et l'installe via `pacman`. Les mises à jour suivantes se font directement dans l'application.
+
+### Compilation depuis les sources (optionnel)
 ```bash
 sudo pacman -S cmake ninja qt6-base qt6-webengine
-```
-
-### Compilation & Installation
-```bash
 cmake -S desktop -B desktop/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build desktop/build
 ctest --test-dir desktop/build --output-on-failure
