@@ -1,75 +1,26 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group
-        android:translateX="14.32"
-        android:translateY="14.32"
-        android:scaleX="0.62"
-        android:scaleY="0.62">
-        <!-- Championship shield -->
-        <path
-            android:fillColor="#FF18181B"
-            android:strokeWidth="4.5"
-            android:strokeLineJoin="round"
-            android:pathData="M64,18 L102,32 V64 C102,88 85,103 64,111 C43,103 26,88 26,64 V32 Z">
-            <aapt:attr name="android:strokeColor">
-                <gradient
-                    android:startX="26"
-                    android:startY="18"
-                    android:endX="102"
-                    android:endY="111"
-                    android:type="linear">
-                    <item android:offset="0" android:color="#FFFDE047" />
-                    <item android:offset="0.55" android:color="#FFF59E0B" />
-                    <item android:offset="1" android:color="#FFD97706" />
-                </gradient>
-            </aapt:attr>
-        </path>
-        <!-- Left (East) red clash chevron -->
-        <path
-            android:fillColor="#00000000"
-            android:strokeWidth="7"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M38,46 L56,64 L38,82">
-            <aapt:attr name="android:strokeColor">
-                <gradient
-                    android:startX="38"
-                    android:startY="46"
-                    android:endX="56"
-                    android:endY="82"
-                    android:type="linear">
-                    <item android:offset="0" android:color="#FFFB7185" />
-                    <item android:offset="1" android:color="#FFDC2626" />
-                </gradient>
-            </aapt:attr>
-        </path>
-        <!-- Right (West) gold clash chevron -->
-        <path
-            android:fillColor="#00000000"
-            android:strokeWidth="7"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M90,46 L72,64 L90,82">
-            <aapt:attr name="android:strokeColor">
-                <gradient
-                    android:startX="72"
-                    android:startY="46"
-                    android:endX="90"
-                    android:endY="82"
-                    android:type="linear">
-                    <item android:offset="0" android:color="#FFFDE047" />
-                    <item android:offset="0.55" android:color="#FFF59E0B" />
-                    <item android:offset="1" android:color="#FFD97706" />
-                </gradient>
-            </aapt:attr>
-        </path>
-        <!-- Center impact diamond -->
-        <path
-            android:fillColor="#FFF8FAFC"
-            android:pathData="M64,48 L72,64 L64,80 L56,64 Z" />
-    </group>
+    <!-- Top-left white E -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M23.0,23.0 L51.2,23.0 L51.2,28.8 L30.4,28.8 L30.4,34.9 L44.0,34.9 L44.0,40.6 L30.4,40.6 L30.4,46.8 L51.2,46.8 L51.2,52.7 L23.0,52.7 Z" />
+    <!-- Bottom-right white W -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M44.1,55.1 L51.5,55.1 L56.3,71.7 L61.2,55.1 L67.7,55.1 L72.6,71.7 L77.4,55.1 L84.7,55.1 L76.1,84.8 L69.3,84.8 L64.4,72.0 L59.5,84.8 L52.7,84.8 Z" />
+    <!-- Black knockout halo around center V -->
+    <path
+        android:fillColor="#FF030305"
+        android:strokeColor="#FF030305"
+        android:strokeWidth="9.2"
+        android:strokeLineJoin="miter"
+        android:strokeMiterLimit="8"
+        android:pathData="M37.7,39.1 L45.8,39.1 L54.0,57.8 L62.2,39.1 L70.3,39.1 L57.4,68.8 L50.6,68.8 Z" />
+    <!-- Official EVW red (#CC1514) center V -->
+    <path
+        android:fillColor="#FFCC1514"
+        android:pathData="M37.7,39.1 L45.8,39.1 L54.0,57.8 L62.2,39.1 L70.3,39.1 L57.4,68.8 L50.6,68.8 Z" />
 </vector>
