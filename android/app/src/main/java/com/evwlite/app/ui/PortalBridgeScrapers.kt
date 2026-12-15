@@ -102,7 +102,7 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
   let cachedVideoEntry = null;
   function activeVideoEntry() {
     if (cachedVideoEntry && cachedVideoEntry.v && cachedVideoEntry.v.isConnected && hasMedia(cachedVideoEntry.v)) {
-      if (!cachedVideoEntry.v.paused || document.querySelectorAll('video').length <= 1) {
+      if (!cachedVideoEntry.v.paused || document.getElementsByTagName('video').length <= 1) {
         return cachedVideoEntry;
       }
     }
@@ -231,7 +231,23 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
     return NaN;
   }
 
+  let cachedKisweTimeNodes = null;
   function readKisweTimes() {
+    if (cachedKisweTimeNodes && cachedKisweTimeNodes.length >= 2 &&
+        cachedKisweTimeNodes.every(n => n && n.isConnected)) {
+      const valid = [];
+      for (const n of cachedKisweTimeNodes) {
+        const txt = (n.textContent || '').trim();
+        if (TIME_TEXT_RE.test(txt)) {
+          const sec = parseTimeText(txt);
+          if (isFinite(sec)) valid.push(sec);
+        }
+      }
+      if (valid.length >= 2) {
+        return { cur: valid[0], dur: valid[valid.length - 1] };
+      }
+    }
+    cachedKisweTimeNodes = null;
     for (const doc of allDocs()) {
       const nodes = Array.from(doc.querySelectorAll('.player-controls .time-text'));
       const valid = [];
@@ -243,6 +259,7 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
         }
       }
       if (valid.length >= 2) {
+        cachedKisweTimeNodes = nodes;
         return { cur: valid[0], dur: valid[valid.length - 1] };
       }
     }
@@ -342,6 +359,7 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
 
   function resetSeekState() {
     cachedVideoEntry = null;
+    cachedKisweTimeNodes = null;
     window.__evwPendingSeekSec = null;
     window.__evwSeekTarget = null;
     window.__evwSeekTargetUntil = 0;

@@ -487,6 +487,12 @@ class PersistentLiveWebViewHolder(
 
     fun setFitCover(cover: Boolean) = eval("window.__evwBridge && window.__evwBridge.setFitCover($cover);")
 
+    fun setPollingPaused(paused: Boolean) {
+        if (bridgeInjected) {
+            eval("window.__evwBridge && window.__evwBridge.setPollingPaused($paused);")
+        }
+    }
+
     fun jumpToLive() = eval("window.__evwBridge && window.__evwBridge.jumpToLive();")
 
     fun clearCacheKeepSession() {

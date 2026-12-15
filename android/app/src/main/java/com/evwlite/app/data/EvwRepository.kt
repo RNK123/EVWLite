@@ -10,10 +10,15 @@ import com.evwlite.app.model.RankingDivision
 import com.evwlite.app.model.ResultEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -35,6 +40,8 @@ class EvwRepository(context: Context) {
             (value.allocationByteCount / 1024).coerceAtLeast(1)
     }
     private val inFlightImages = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
+    private val decodeSemaphore = Semaphore(4)
+    private val diskWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val imageSaveCount = AtomicInteger(0)
 
     @Volatile private var eventsMem: Pair<Long, List<EventSummary>>? = null
@@ -53,6 +60,7 @@ class EvwRepository(context: Context) {
     fun getCachedBitmap(url: String, maxDim: Int = DEFAULT_MAX_DIM): Bitmap? {
         if (url.isEmpty()) return null
         return memImages.get(bitmapMemKey(url, maxDim))
+            ?: if (maxDim < DEFAULT_MAX_DIM) memImages.get(url) else null
     }
 
     private fun httpGetBytes(urlStr: String): ByteArray {
@@ -276,18 +284,26 @@ class EvwRepository(context: Context) {
             val bmp = withContext(Dispatchers.IO) {
                 val file = cache.imageFile(url)
                 if (file.exists()) {
-                    decodeSampledBitmap(file, useRgb565, maxDim)?.let { decoded ->
+                    val decoded = decodeSemaphore.withPermit {
+                        decodeSampledBitmap(file, useRgb565, maxDim)
+                    }
+                    if (decoded != null) {
                         memImages.put(memKey, decoded)
                         return@withContext decoded
                     }
                 }
                 val bytes = runCatching { httpGetBytes(url) }.getOrNull() ?: return@withContext null
-                val decoded = decodeSampledBitmap(bytes, useRgb565, maxDim) ?: return@withContext null
-                cache.saveBytes(file, bytes)
-                if (imageSaveCount.incrementAndGet() % TRIM_INTERVAL_SAVES == 0) {
-                    cache.trimImageCacheIfNeeded()
-                }
+                val decoded = decodeSemaphore.withPermit {
+                    decodeSampledBitmap(bytes, useRgb565, maxDim)
+                } ?: return@withContext null
                 memImages.put(memKey, decoded)
+                // Persist to flash asynchronously so the UI renders the decoded bitmap immediately.
+                diskWriteScope.launch {
+                    cache.saveBytes(file, bytes)
+                    if (imageSaveCount.incrementAndGet() % TRIM_INTERVAL_SAVES == 0) {
+                        cache.trimImageCacheIfNeeded()
+                    }
+                }
                 decoded
             }
             deferred.complete(bmp)

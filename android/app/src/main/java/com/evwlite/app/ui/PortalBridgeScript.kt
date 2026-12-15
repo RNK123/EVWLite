@@ -258,12 +258,26 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
           v.currentTime = v.seekable.end(v.seekable.length - 1);
         }
       }
+    },
+    setPollingPaused(paused) {
+      const next = !!paused;
+      if (pollingPaused === next) return;
+      pollingPaused = next;
+      if (pollingPaused) {
+        clearTimeout(pushTimer);
+        pushTimer = null;
+      } else {
+        pushUpdates();
+        scheduleNextPush();
+      }
     }
   };
 
   let lastCat = '';
   let lastPl = '';
   let lastDlg = '';
+  let pollingPaused = false;
+  let pushTimer = null;
   function pushUpdates() {
     if (!window.EvwNative) return;
     if (document.body && !document.body.classList.contains('evwlite-player-only')) {
@@ -288,16 +302,22 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
   }
 
   function scheduleNextPush() {
+    if (pollingPaused) return;
+    clearTimeout(pushTimer);
     const isPlayer = document.body && document.body.classList.contains('evwlite-player-only');
     if (isPlayer) window.__evwLaunching = false;
     const isLaunching = !isPlayer && (window.__evwLaunching || location.pathname.indexOf('/event') === 0);
     const delayMs = isPlayer ? 250 : (isLaunching ? 200 : 1200);
-    setTimeout(() => {
+    pushTimer = setTimeout(() => {
+      pushTimer = null;
+      if (pollingPaused) return;
       pushUpdates();
       scheduleNextPush();
     }, delayMs);
   }
-  setTimeout(() => {
+  pushTimer = setTimeout(() => {
+    pushTimer = null;
+    if (pollingPaused) return;
     pushUpdates();
     scheduleNextPush();
   }, 150);

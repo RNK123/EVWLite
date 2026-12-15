@@ -21,10 +21,6 @@ object EvwParsers {
     private val json = Json { ignoreUnknownKeys = true }
     private val htmlBlockOpts = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
 
-    private val decEntityRe = Regex("&#(\\d+);")
-    private val hexEntityRe = Regex("&#x([0-9a-fA-F]+);")
-    private val htmlTagRe = Regex("<[^>]+>")
-    private val danglingTagRe = Regex("<[a-zA-Z/][^>]*$")
     private val wsRe = Regex("\\s+")
     private val brTagRe = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
     private val pCloseRe = Regex("</p>", RegexOption.IGNORE_CASE)
@@ -84,43 +80,113 @@ object EvwParsers {
     }
 
     fun decodeHtmlEntities(input: String): String {
-        if (!input.contains('&')) return input
-        var text = input
-            .replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&#039;", "'")
-            .replace("&apos;", "'")
-            .replace("&nbsp;", " ")
-            .replace("&ndash;", "–")
-            .replace("&mdash;", "—")
-            .replace("&rsquo;", "’")
-            .replace("&lsquo;", "‘")
-            .replace("&rdquo;", "”")
-            .replace("&ldquo;", "“")
-            .replace("&hellip;", "…")
+        var amp = input.indexOf('&')
+        if (amp < 0) return input
 
-        if (text.contains("&#")) {
-            text = decEntityRe.replace(text) { m ->
-                val code = m.groupValues[1].toIntOrNull() ?: return@replace m.value
-                if (code in 1..0x10FFFF) String(Character.toChars(code)) else m.value
+        val sb = StringBuilder(input.length)
+        var pos = 0
+        while (amp >= 0) {
+            sb.append(input, pos, amp)
+            val semi = input.indexOf(';', amp + 1)
+            if (semi > amp + 1 && semi - amp <= 10) {
+                val ent = input.substring(amp + 1, semi)
+                var replaced = false
+                if (ent.startsWith('#')) {
+                    val code = if (ent.length >= 2 && (ent[1] == 'x' || ent[1] == 'X')) {
+                        ent.substring(2).toIntOrNull(16)
+                    } else {
+                        ent.substring(1).toIntOrNull(10)
+                    }
+                    if (code != null && code in 1..0x10FFFF) {
+                        sb.append(Character.toChars(code))
+                        replaced = true
+                    }
+                } else {
+                    val rep = when (ent) {
+                        "amp" -> "&"
+                        "lt" -> "<"
+                        "gt" -> ">"
+                        "quot" -> "\""
+                        "apos" -> "'"
+                        "nbsp" -> " "
+                        "ndash" -> "–"
+                        "mdash" -> "—"
+                        "rsquo" -> "’"
+                        "lsquo" -> "‘"
+                        "rdquo" -> "”"
+                        "ldquo" -> "“"
+                        "hellip" -> "…"
+                        else -> null
+                    }
+                    if (rep != null) {
+                        sb.append(rep)
+                        replaced = true
+                    }
+                }
+                if (replaced) {
+                    pos = semi + 1
+                    amp = input.indexOf('&', pos)
+                    continue
+                }
             }
-            text = hexEntityRe.replace(text) { m ->
-                val code = m.groupValues[1].toIntOrNull(16) ?: return@replace m.value
-                if (code in 1..0x10FFFF) String(Character.toChars(code)) else m.value
-            }
+            sb.append('&')
+            pos = amp + 1
+            amp = input.indexOf('&', pos)
         }
-        return text
+        sb.append(input, pos, input.length)
+        return sb.toString()
     }
 
     fun stripHtmlTags(html: String): String {
-        val withoutTags = if (html.contains('<')) {
-            html.replace(htmlTagRe, " ").replace(danglingTagRe, " ")
-        } else {
+        val firstLt = html.indexOf('<')
+        val withoutTags = if (firstLt < 0) {
             html
+        } else {
+            val n = html.length
+            val sb = StringBuilder(n)
+            sb.append(html, 0, firstLt)
+            var i = firstLt
+            while (i < n) {
+                if (html[i] == '<') {
+                    val gt = html.indexOf('>', i + 1)
+                    if (gt >= 0) {
+                        if (gt > i + 1) {
+                            sb.append(' ')
+                            i = gt + 1
+                            continue
+                        }
+                    } else if (i + 1 < n) {
+                        val next = html[i + 1]
+                        if (next in 'a'..'z' || next in 'A'..'Z' || next == '/') {
+                            sb.append(' ')
+                            break
+                        }
+                    }
+                }
+                sb.append(html[i++])
+            }
+            sb.toString()
         }
-        return decodeHtmlEntities(withoutTags).replace(wsRe, " ").trim()
+        val decoded = decodeHtmlEntities(withoutTags)
+        // Single-pass whitespace collapse + trim
+        val out = StringBuilder(decoded.length)
+        var inWs = true
+        for (i in 0 until decoded.length) {
+            val c = decoded[i]
+            if (c.isWhitespace()) {
+                if (!inWs) {
+                    out.append(' ')
+                    inWs = true
+                }
+            } else {
+                out.append(c)
+                inWs = false
+            }
+        }
+        if (out.isNotEmpty() && out[out.length - 1] == ' ') {
+            out.setLength(out.length - 1)
+        }
+        return out.toString()
     }
 
     fun parseEventsList(wpJson: String): List<EventSummary> {

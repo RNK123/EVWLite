@@ -11,6 +11,7 @@ private const val STALE_TMP_AGE_MS = 600_000L
 class DiskCache(context: Context) {
     private val jsonDir = File(context.cacheDir, "evwlite_json").apply { mkdirs() }
     private val imgDir = File(context.cacheDir, "evwlite_img").apply { mkdirs() }
+    private val sha256Local = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
 
     fun saveText(key: String, text: String) {
         val target = File(jsonDir, "${key.replace('/', '_')}.cache")
@@ -39,7 +40,9 @@ class DiskCache(context: Context) {
     }
 
     fun imageFile(url: String): File {
-        val digest = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
+        val md = sha256Local.get() ?: MessageDigest.getInstance("SHA-256")
+        md.reset()
+        val digest = md.digest(url.toByteArray(Charsets.UTF_8))
         val hexChars = CharArray(digest.size * 2)
         for (i in digest.indices) {
             val v = digest[i].toInt() and 0xFF

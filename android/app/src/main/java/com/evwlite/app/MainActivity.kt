@@ -265,12 +265,9 @@ class MainActivity : ComponentActivity() {
                     }
                 ) { padding ->
                     LaunchedEffect(selectedTab, portalMode, showFightCard) {
-                        liveHolder.webView?.visibility =
-                            if ((selectedTab == 0 && !showFightCard) || portalMode == PortalMode.PLAYER) {
-                                View.VISIBLE
-                            } else {
-                                View.INVISIBLE
-                            }
+                        val visible = (selectedTab == 0 && !showFightCard) || portalMode == PortalMode.PLAYER
+                        liveHolder.webView?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+                        liveHolder.setPollingPaused(!visible)
                     }
 
                     Box(

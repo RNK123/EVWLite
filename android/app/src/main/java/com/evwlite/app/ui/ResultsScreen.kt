@@ -42,13 +42,16 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -96,13 +99,22 @@ fun ResultsScreen(
     var promo by rememberSaveable { mutableStateOf("EVW") }
     var antiSpoiler by rememberSaveable(antiSpoilerDefault) { mutableStateOf(antiSpoilerDefault) }
     var query by rememberSaveable { mutableStateOf("") }
+    var debouncedQuery by remember { mutableStateOf(query) }
+    LaunchedEffect(query) {
+        if (query.isBlank()) {
+            debouncedQuery = ""
+        } else {
+            delay(120)
+            debouncedQuery = query
+        }
+    }
     val revealed = remember { mutableStateMapOf<String, Boolean>() }
 
     val source = if (promo == "KOTT") kottEvents else evwEvents
     val activeListState = if (promo == "KOTT") kottListState else evwListState
 
-    val filteredEvents = remember(source, query) {
-        val q = query.trim()
+    val filteredEvents = remember(source, debouncedQuery) {
+        val q = debouncedQuery.trim()
         source.mapNotNull { ev ->
             val eventMatches = q.isEmpty() ||
                 ev.title.contains(q, ignoreCase = true) ||
@@ -199,17 +211,22 @@ fun ResultsScreen(
                 filteredEvents.forEachIndexed { evIdx, entry ->
                     val ev = entry.event
                     item(key = "hdr_${promo}_${evIdx}_${ev.title}", contentType = "event_header") {
-                        val allRevealed = entry.matches.isNotEmpty() &&
-                            entry.matches.all { revealed[matchRevealKey(ev.title, it)] == true }
+                        val allRevealed by remember(ev.title, entry.matches) {
+                            derivedStateOf {
+                                entry.matches.isNotEmpty() &&
+                                    entry.matches.all { revealed[matchRevealKey(ev.title, it)] == true }
+                            }
+                        }
                         EventResultHeader(
                             event = ev,
                             matchCount = entry.matches.size,
                             showRevealAll = antiSpoiler && entry.matches.isNotEmpty(),
                             allRevealed = allRevealed,
                             onRevealAll = {
+                                val next = !allRevealed
                                 entry.matches.forEach { m ->
                                     val k = matchRevealKey(ev.title, m)
-                                    if (allRevealed) revealed.remove(k) else revealed[k] = true
+                                    if (next) revealed[k] = true else revealed.remove(k)
                                 }
                             },
                             modifier = Modifier.padding(top = if (evIdx == 0) 0.dp else 14.dp)
@@ -221,8 +238,10 @@ fun ResultsScreen(
                         key = { idx, m -> "m_${promo}_${evIdx}_${idx}_${m.winner}_${m.loser}" },
                         contentType = { _, _ -> "match_card" }
                     ) { _, m ->
-                        val revealKey = matchRevealKey(ev.title, m)
-                        val isShown = !antiSpoiler || (revealed[revealKey] == true)
+                        val revealKey = remember(ev.title, m) { matchRevealKey(ev.title, m) }
+                        val isShown by remember(antiSpoiler, revealKey) {
+                            derivedStateOf { !antiSpoiler || (revealed[revealKey] == true) }
+                        }
                         MatchResultCard(
                             match = m,
                             isShown = isShown,

@@ -37,12 +37,7 @@ fun LivePortalScreen(
     catalogListState: LazyListState
 ) {
     val repo = vm.repo
-    val catalog by holder.catalog.collectAsState()
-    val playerState by holder.playerState.collectAsState()
     val mode by holder.mode.collectAsState()
-    val activeTitle by holder.activeTitle.collectAsState()
-    val selectedTile by holder.selectedTile.collectAsState()
-    val dialogState by holder.dialogState.collectAsState()
     val popupWv by holder.popupWebView.collectAsState()
 
     val showTopBarAboveWebView = mode == PortalMode.LOGIN || mode == PortalMode.PORTAL_WEB
@@ -79,51 +74,66 @@ fun LivePortalScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Layer 1: Native Material 3 overlays
+            // Layer 1: Native Material 3 overlays (each branch scopes its own StateFlow collection
+            // so 250ms player ticks never recompose the AndroidView or Catalog overlay).
             when (mode) {
-                PortalMode.CATALOG -> NativeCatalogOverlay(
-                    catalog = catalog,
-                    repo = repo,
-                    vm = vm,
-                    onPlayTile = { holder.playTile(it) },
-                    onSignIn = { holder.openSignIn() },
-                    onRefresh = { holder.refreshCatalog() },
-                    onOpenFightCard = onOpenFightCard,
-                    onOpenAccount = onOpenAccount,
-                    listState = catalogListState
-                )
+                PortalMode.CATALOG -> {
+                    val catalog by holder.catalog.collectAsState()
+                    NativeCatalogOverlay(
+                        catalog = catalog,
+                        repo = repo,
+                        vm = vm,
+                        onPlayTile = { holder.playTile(it) },
+                        onSignIn = { holder.openSignIn() },
+                        onRefresh = { holder.refreshCatalog() },
+                        onOpenFightCard = onOpenFightCard,
+                        onOpenAccount = onOpenAccount,
+                        listState = catalogListState
+                    )
+                }
 
-                PortalMode.EVENT_NATIVE -> NativeEventDetailOverlay(
-                    tile = selectedTile,
-                    dialogState = dialogState,
-                    loggedIn = catalog.loggedIn,
-                    fightCard = vm.selectedEventDetail.collectAsState().value,
-                    repo = repo,
-                    onBack = { holder.returnToCatalog() },
-                    onSignIn = { holder.openSignIn() },
-                    onAction = { holder.triggerDialogAction(it) }
-                )
+                PortalMode.EVENT_NATIVE -> {
+                    val catalog by holder.catalog.collectAsState()
+                    val selectedTile by holder.selectedTile.collectAsState()
+                    val dialogState by holder.dialogState.collectAsState()
+                    val fightCard by vm.selectedEventDetail.collectAsState()
+                    NativeEventDetailOverlay(
+                        tile = selectedTile,
+                        dialogState = dialogState,
+                        loggedIn = catalog.loggedIn,
+                        fightCard = fightCard,
+                        repo = repo,
+                        onBack = { holder.returnToCatalog() },
+                        onSignIn = { holder.openSignIn() },
+                        onAction = { holder.triggerDialogAction(it) }
+                    )
+                }
 
-                PortalMode.PLAYER -> NativePlayerHudOverlay(
-                    title = activeTitle.ifEmpty { playerState.title },
-                    posterUrl = selectedTile?.thumbnailUrl.orEmpty(),
-                    repo = repo,
-                    state = playerState,
-                    isFullscreen = isFullscreen,
-                    onBack = {
-                        if (isFullscreen) onToggleFullscreen()
-                        holder.returnToCatalog()
-                    },
-                    onRetry = { holder.retryCurrentTile() },
-                    onPlayPause = { holder.playPause() },
-                    onSeekTo = { holder.seekTo(it) },
-                    onSeekBy = { holder.seekBy(it) },
-                    onToggleMute = { holder.setMuted(!playerState.muted) },
-                    onSetRate = { holder.setRate(it) },
-                    onSetFitCover = { holder.setFitCover(it) },
-                    onJumpToLive = { holder.jumpToLive() },
-                    onToggleFullscreen = onToggleFullscreen
-                )
+                PortalMode.PLAYER -> {
+                    val playerState by holder.playerState.collectAsState()
+                    val activeTitle by holder.activeTitle.collectAsState()
+                    val selectedTile by holder.selectedTile.collectAsState()
+                    NativePlayerHudOverlay(
+                        title = activeTitle.ifEmpty { playerState.title },
+                        posterUrl = selectedTile?.thumbnailUrl.orEmpty(),
+                        repo = repo,
+                        state = playerState,
+                        isFullscreen = isFullscreen,
+                        onBack = {
+                            if (isFullscreen) onToggleFullscreen()
+                            holder.returnToCatalog()
+                        },
+                        onRetry = { holder.retryCurrentTile() },
+                        onPlayPause = { holder.playPause() },
+                        onSeekTo = { holder.seekTo(it) },
+                        onSeekBy = { holder.seekBy(it) },
+                        onToggleMute = { holder.setMuted(!playerState.muted) },
+                        onSetRate = { holder.setRate(it) },
+                        onSetFitCover = { holder.setFitCover(it) },
+                        onJumpToLive = { holder.jumpToLive() },
+                        onToggleFullscreen = onToggleFullscreen
+                    )
+                }
 
                 PortalMode.LOGIN, PortalMode.PORTAL_WEB -> Unit
             }

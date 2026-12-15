@@ -45,12 +45,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -144,10 +146,19 @@ internal fun NativeCatalogOverlay(
     val fightCard by vm.selectedEventDetail.collectAsState()
     val fightCardLoading by vm.eventDetailLoading.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
+    var debouncedQuery by remember { mutableStateOf(query) }
+    LaunchedEffect(query) {
+        if (query.isBlank()) {
+            debouncedQuery = ""
+        } else {
+            delay(120)
+            debouncedQuery = query
+        }
+    }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var zoomedMatchup by remember { mutableStateOf<Matchup?>(null) }
 
-    val trimmedQuery = query.trim()
+    val trimmedQuery = debouncedQuery.trim()
     val filteredSections = remember(catalog.sections, trimmedQuery) {
         catalog.sections.mapNotNull { sec ->
             val tiles = if (trimmedQuery.isEmpty()) {

@@ -129,6 +129,7 @@ class PortalHostFilterAndBridgeTest {
             "setMuted(",
             "setRate(",
             "jumpToLive()",
+            "setPollingPaused(",
             "evwlite-player-only",
             "evwlite-fit-cover"
         )

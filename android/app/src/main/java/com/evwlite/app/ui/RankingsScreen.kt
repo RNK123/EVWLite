@@ -30,12 +30,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,6 +84,15 @@ fun RankingsScreen(
     var armFilter by rememberSaveable { mutableStateOf("All") }
     var selectedDivision by rememberSaveable { mutableStateOf(ALL_DIVISIONS_KEY) }
     var query by rememberSaveable { mutableStateOf("") }
+    var debouncedQuery by remember { mutableStateOf(query) }
+    LaunchedEffect(query) {
+        if (query.isBlank()) {
+            debouncedQuery = ""
+        } else {
+            delay(120)
+            debouncedQuery = query
+        }
+    }
 
     val availableDivisions = remember(divisions, armFilter) {
         divisions.filter { armFilter == "All" || it.arm == armFilter }
@@ -95,8 +106,8 @@ fun RankingsScreen(
         }
     }
 
-    val filtered = remember(availableDivisions, activeDivisionKey, query) {
-        val q = query.trim()
+    val filtered = remember(availableDivisions, activeDivisionKey, debouncedQuery) {
+        val q = debouncedQuery.trim()
         availableDivisions.mapNotNull { div ->
             if (activeDivisionKey != ALL_DIVISIONS_KEY && div.title != activeDivisionKey) {
                 return@mapNotNull null
