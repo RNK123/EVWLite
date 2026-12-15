@@ -25,10 +25,14 @@ int main(int argc, char* argv[]) {
 
     evw::configureChromiumFlags();
 
+#ifndef EVWLITE_APP_VERSION
+#define EVWLITE_APP_VERSION "1.0.0"
+#endif
+
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("EVWLite"));
     app.setOrganizationName(QStringLiteral("EVWLite"));
-    app.setApplicationVersion(QStringLiteral("1.0.0"));
+    app.setApplicationVersion(QStringLiteral(EVWLITE_APP_VERSION));
     evw::DiagnosticLogger::install();
     app.setStyleSheet(evw::darkThemeQss());
 

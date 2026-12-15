@@ -48,3 +48,29 @@ cd android
 ./gradlew testDebugUnitTest assembleRelease
 adb install -r app/build/outputs/apk/release/EVWLite-release.apk
 ```
+
+---
+
+## Releases automatiques (GitHub Actions)
+
+Le workflow `.github/workflows/release.yml` génère et publie automatiquement sur **GitHub Releases** :
+- **CachyOS / Arch Linux (`x86_64_v3`)** : `EVWLite-<version>-cachyos-x86_64_v3.pkg.tar.zst` + `PKGBUILD`
+- **Linux portable (AppImage)** : `EVWLite-<version>-x86_64.AppImage` (Qt 6.8 + QtWebEngine embarqués)
+- **Android (APK)** : `EVWLite-<version>-android.apk` (compilé avec R8)
+- **Empreintes** : `SHA256SUMS.txt`
+
+### Déclencher une release
+- **Automatique par tag** :
+  ```bash
+  git tag v1.0.0
+  git push origin v1.0.0
+  ```
+- **Manuelle** : onglet **Actions → Release EVWLite → Run workflow** en indiquant la version souhaitée.
+
+### Build local des paquets
+```bash
+./scripts/build-cachyos-pkg.sh 1.0.0   # Génère dist/EVWLite-1.0.0-cachyos-x86_64_v3.pkg.tar.zst
+./scripts/build-appimage.sh 1.0.0      # Génère dist/EVWLite-1.0.0-x86_64.AppImage
+```
+
+*(Optionnel Android — signature de production : configurez les secrets GitHub `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` et `ANDROID_KEY_PASSWORD` ; sinon l'APK release utilise automatiquement la signature debug.)*

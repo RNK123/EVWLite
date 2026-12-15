@@ -1,0 +1,35 @@
+# Maintainer: EVWLite Contributors
+pkgname=evwlite
+pkgver=1.0.0
+pkgrel=1
+pkgdesc='Fast hybrid desktop client for EVW Sports (East vs. West & King of the Table) optimized for CachyOS'
+arch=('x86_64')
+url='https://github.com/RNK123/EVWLite'
+license=('custom')
+depends=('qt6-base' 'qt6-webengine' 'hicolor-icon-theme')
+makedepends=('cmake' 'ninja')
+optdepends=(
+  'chromium: Widevine DRM playback support'
+  'brave-bin: Widevine DRM playback support'
+)
+options=('!debug' '!lto')
+source=("${pkgname}-${pkgver}.tar.gz::https://github.com/RNK123/EVWLite/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cmake -S "${srcdir}/EVWLite-${pkgver}/desktop" -B "${srcdir}/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DEVWLITE_VERSION="${EVWLITE_DISPLAY_VERSION:-$pkgver}" \
+    -DEVWLITE_MARCH="${EVWLITE_MARCH:-x86-64-v3}" \
+    -DEVWLITE_TUNE="${EVWLITE_TUNE:-generic}"
+  cmake --build "${srcdir}/build" -j"${EVWLITE_JOBS:-$(nproc)}"
+}
+
+check() {
+  ctest --test-dir "${srcdir}/build" --output-on-failure
+}
+
+package() {
+  DESTDIR="${pkgdir}" cmake --install "${srcdir}/build"
+}

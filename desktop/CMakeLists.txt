@@ -7,6 +7,7 @@ set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Concurrent WebEngineCore WebEngineWidgets)
 
+set(EVWLITE_VERSION "1.0.0" CACHE STRING "Application display version")
 set(EVWLITE_MARCH "native" CACHE STRING "Target CPU architecture for -march")
 set(EVWLITE_TUNE "native" CACHE STRING "Target CPU tuning for -mtune")
 option(EVWLITE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
@@ -50,12 +51,18 @@ add_executable(evwlite
     src/ui/MainWindow.cpp
 )
 target_include_directories(evwlite PRIVATE src)
+target_compile_definitions(evwlite PRIVATE EVWLITE_APP_VERSION="${EVWLITE_VERSION}")
 target_link_libraries(evwlite PRIVATE
     evwlite_core
     Qt6::Widgets
     Qt6::WebEngineCore
     Qt6::WebEngineWidgets
 )
+
+include(GNUInstallDirs)
+install(TARGETS evwlite RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES packaging/evwlite.desktop DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/applications)
+install(FILES packaging/evwlite.svg DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/scalable/apps)
 
 enable_testing()
 add_executable(evwlite_tests
