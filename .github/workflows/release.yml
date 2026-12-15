@@ -208,7 +208,7 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.3'
-          modules: 'qtwebengine qtpositioning qtwebchannel'
+          modules: 'qtwebengine qtpositioning qtwebchannel qtserialport'
           cache: true
 
       - name: Build portable AppImage
