@@ -121,6 +121,8 @@ EOF
 cp "$APPDIR/usr/bin/qt.conf" "$APPDIR/usr/libexec/qt.conf"
 
 # Custom AppRun setting QtWebEngine resource/process paths cleanly
+# Remove linuxdeploy's AppRun -> usr/bin/evwlite symlink first so we don't overwrite the ELF binary!
+rm -f "$APPDIR/AppRun"
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -136,9 +138,15 @@ exec "$HERE/usr/bin/evwlite" "$@"
 EOF
 chmod +x "$APPDIR/AppRun"
 
-cp -f "$APPDIR/usr/share/icons/hicolor/scalable/apps/evwlite.svg" "$APPDIR/evwlite.svg"
-cp -f "$APPDIR/usr/share/icons/hicolor/scalable/apps/evwlite.svg" "$APPDIR/.DirIcon"
-cp -f "$APPDIR/usr/share/applications/evwlite.desktop" "$APPDIR/evwlite.desktop"
+rm -f "$APPDIR/evwlite.svg" "$APPDIR/.DirIcon" "$APPDIR/evwlite.desktop"
+cp "$APPDIR/usr/share/icons/hicolor/scalable/apps/evwlite.svg" "$APPDIR/evwlite.svg"
+cp "$APPDIR/usr/share/icons/hicolor/scalable/apps/evwlite.svg" "$APPDIR/.DirIcon"
+cp "$APPDIR/usr/share/applications/evwlite.desktop" "$APPDIR/evwlite.desktop"
+
+if ! file "$APPDIR/usr/bin/evwlite" | grep -q ELF; then
+  echo "Erreur: $APPDIR/usr/bin/evwlite n'est pas un binaire ELF valide." >&2
+  exit 1
+fi
 
 OUT_APPIMAGE="$OUT_DIR/EVWLite-${VERSION}-x86_64.AppImage"
 ARCH=x86_64 "$APPIMAGETOOL" --no-appstream "$APPDIR" "$OUT_APPIMAGE"
