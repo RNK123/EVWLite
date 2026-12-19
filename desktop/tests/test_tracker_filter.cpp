@@ -149,6 +149,9 @@ int main() {
     ASSERT_TRUE(exactTenPos > seekByPos);
     ASSERT_TRUE(directSliderPos > exactTenPos);
     ASSERT_TRUE(multiStepPos > directSliderPos);
+    ASSERT_TRUE(scrapers.contains(QLatin1String("getBitmovinPlayer(")));
+    ASSERT_TRUE(scrapers.contains(QLatin1String("Math.round(rect.left + rect.width * clamped)")));
+    ASSERT_TRUE(bridge.contains(QLatin1String("bp.seek(bpTarget)")));
 
     std::cout << "All EVWLite desktop tracker filter & player script tests passed!\n";
     return 0;

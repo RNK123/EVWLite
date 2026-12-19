@@ -281,6 +281,19 @@ inline QString playerEnhancerBridgeJs() {
         try { tp.currentTime = info.rangeStart + target; } catch (e) {}
         return;
       }
+      const bp = getBitmovinPlayer(null, true);
+      if (bp) {
+        try {
+          const bpLive = typeof bp.isLive === 'function' && !!bp.isLive();
+          if (!bpLive) {
+            const bpDur = bp.getDuration();
+            const bpMax = (isFinite(bpDur) && bpDur > 2.0) ? bpDur - 2.0 : (isFinite(bpDur) ? bpDur : maxEnd);
+            const bpTarget = (isFinite(bpDur) && bpDur > 0) ? Math.max(0, Math.min(bpMax, relSec)) : target;
+            bp.seek(bpTarget);
+            return;
+          }
+        } catch (e) {}
+      }
       if (info.duration > 0 && dispatchTimeSliderSeek(target / info.duration)) {
         return;
       }
@@ -300,6 +313,28 @@ inline QString playerEnhancerBridgeJs() {
       if (tp && info.duration > 0) {
         this.seekTo(base + delta);
         return;
+      }
+
+      const bp = !tp ? getBitmovinPlayer(null, true) : null;
+      if (bp) {
+        try {
+          const bpLive = typeof bp.isLive === 'function' && !!bp.isLive();
+          if (bpLive && typeof bp.timeShift === 'function' && typeof bp.getTimeShift === 'function') {
+            const curShift = bp.getTimeShift();
+            if (isFinite(curShift)) {
+              bp.timeShift(curShift + delta);
+              return;
+            }
+          } else if (!bpLive) {
+            const bpCur = bp.getCurrentTime();
+            const bpDur = bp.getDuration();
+            if (isFinite(bpCur) && isFinite(bpDur) && bpDur > 0) {
+              const bpBase = usePending ? window.__evwPendingSeekSec : bpCur;
+              this.seekTo(bpBase + delta);
+              return;
+            }
+          }
+        } catch (e) {}
       }
 
       const findSkipBtn = () => delta > 0

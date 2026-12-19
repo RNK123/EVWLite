@@ -241,6 +241,116 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
     return !!queryAllDocs('.bm-wrapper');
   }
 
+  function isBitmovinPlayerLike(obj) {
+    return !!(obj && typeof obj === 'object' &&
+      typeof obj.seek === 'function' &&
+      typeof obj.getCurrentTime === 'function' &&
+      typeof obj.getDuration === 'function' &&
+      typeof obj.play === 'function' &&
+      typeof obj.pause === 'function');
+  }
+
+  let cachedBitmovinPlayer = null;
+  let lastBitmovinScanAt = 0;
+  function scanBitmovinCandidate(root, seen) {
+    if (!root || typeof root !== 'object' || seen.has(root) || seen.size > 80) return null;
+    seen.add(root);
+    if (isBitmovinPlayerLike(root)) return root;
+    let keys;
+    try { keys = Object.keys(root); } catch (e) { return null; }
+    const limit = Math.min(keys.length, 32);
+    for (let i = 0; i < limit; i++) {
+      let val;
+      try { val = root[keys[i]]; } catch (e) { continue; }
+      if (!val || typeof val !== 'object') continue;
+      if (isBitmovinPlayerLike(val)) return val;
+      if (val.current && isBitmovinPlayerLike(val.current)) return val.current;
+    }
+    return null;
+  }
+
+  function getBitmovinPlayer(forceScan) {
+    if (cachedBitmovinPlayer) {
+      try {
+        if (typeof cachedBitmovinPlayer.isDestroyed === 'function' && cachedBitmovinPlayer.isDestroyed()) {
+          cachedBitmovinPlayer = null;
+        } else {
+          cachedBitmovinPlayer.getDuration();
+          return cachedBitmovinPlayer;
+        }
+      } catch (e) {
+        cachedBitmovinPlayer = null;
+      }
+    }
+    const now = Date.now();
+    if (!forceScan && now - lastBitmovinScanAt < 2000) return null;
+    lastBitmovinScanAt = now;
+
+    const docList = allDocs();
+    for (const doc of docList) {
+      const win = doc.defaultView || window;
+      if (!win) continue;
+      for (const k of ['__evwBitmovinPlayer', 'bitmovinPlayer', 'bmPlayer', 'player']) {
+        try {
+          if (isBitmovinPlayerLike(win[k])) {
+            cachedBitmovinPlayer = win[k];
+            return cachedBitmovinPlayer;
+          }
+        } catch (e) {}
+      }
+    }
+
+    const seen = new Set();
+    const selectors = ['.bm-wrapper', '.player-controls', 'button[aria-label="Forward 10 Seconds"]', 'video'];
+    for (const doc of docList) {
+      for (const sel of selectors) {
+        const el = doc.querySelector(sel);
+        if (!el) continue;
+        if (isBitmovinPlayerLike(el.player)) { cachedBitmovinPlayer = el.player; return cachedBitmovinPlayer; }
+        if (isBitmovinPlayerLike(el.bitmovinPlayer)) { cachedBitmovinPlayer = el.bitmovinPlayer; return cachedBitmovinPlayer; }
+
+        let keys;
+        try { keys = Object.keys(el); } catch (e) { keys = []; }
+        for (const k of keys) {
+          if (k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')) {
+            let fiber = el[k];
+            for (let hops = 0; fiber && hops < 35; hops++, fiber = fiber.return) {
+              const found = scanBitmovinCandidate(fiber.stateNode, seen) ||
+                            scanBitmovinCandidate(fiber.memoizedProps, seen);
+              if (found) { cachedBitmovinPlayer = found; return found; }
+              let st = fiber.memoizedState;
+              for (let hi = 0; st && hi < 25; hi++, st = st.next) {
+                const ms = st.memoizedState;
+                if (isBitmovinPlayerLike(ms)) { cachedBitmovinPlayer = ms; return ms; }
+                if (ms && typeof ms === 'object') {
+                  if (isBitmovinPlayerLike(ms.current)) { cachedBitmovinPlayer = ms.current; return ms.current; }
+                  const f2 = scanBitmovinCandidate(ms, seen);
+                  if (f2) { cachedBitmovinPlayer = f2; return f2; }
+                }
+              }
+            }
+          }
+        }
+
+        let vc = el.__vueParentComponent;
+        for (let hops = 0; vc && hops < 30; hops++, vc = vc.parent) {
+          const found = scanBitmovinCandidate(vc.setupState, seen) ||
+                        scanBitmovinCandidate(vc.props, seen) ||
+                        scanBitmovinCandidate(vc.ctx, seen);
+          if (found) { cachedBitmovinPlayer = found; return found; }
+        }
+        let v2 = el.__vue__;
+        for (let hops = 0; v2 && hops < 30; hops++, v2 = v2['\u0024parent']) {
+          const found = scanBitmovinCandidate(v2['\u0024data'], seen) ||
+                        scanBitmovinCandidate(v2['\u0024props'], seen) ||
+                        scanBitmovinCandidate(v2, seen);
+          if (found) { cachedBitmovinPlayer = found; return found; }
+        }
+      }
+    }
+    return null;
+  }
+
   function parseTimeText(str) {
     const parts = (str || '').trim().split(':').map(Number);
     if (parts.some(n => !isFinite(n))) return NaN;
@@ -306,6 +416,17 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
       const cur = isFinite(tp.currentTime) ? Math.max(0, tp.currentTime - start) : 0;
       return { currentTime: cur, duration: dur, isLive: isLive, rangeStart: start };
     }
+    const bp = getBitmovinPlayer(false);
+    if (bp) {
+      try {
+        const bpLive = typeof bp.isLive === 'function' && !!bp.isLive();
+        const bpDur = bp.getDuration();
+        const bpCur = bp.getCurrentTime();
+        if (!bpLive && isFinite(bpDur) && bpDur > 0 && isFinite(bpCur)) {
+          return { currentTime: Math.max(0, bpCur), duration: bpDur, isLive: false, rangeStart: 0 };
+        }
+      } catch (e) {}
+    }
     const range = getSeekRange(v);
     const vIsLive = !isFinite(v.duration) || v.duration === 0;
     const vCur = Math.max(0, (isFinite(v.currentTime) ? v.currentTime : 0) - range.start);
@@ -327,8 +448,8 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
     const send = () => {
       const rect = ts.track.getBoundingClientRect();
       if (!rect || rect.width < 10) return false;
-      const cx = rect.left + rect.width * clamped - (ts.win.scrollX || 0);
-      const cy = rect.top + rect.height / 2;
+      const cx = Math.round(rect.left + rect.width * clamped);
+      const cy = Math.round(rect.top + rect.height / 2);
       ts.wrapper.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: ts.win, clientX: cx, clientY: cy }));
       ts.win.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: ts.win, clientX: cx, clientY: cy }));
       return true;
@@ -387,6 +508,8 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
   function resetSeekState() {
     cachedVideoEntry = null;
     cachedKisweTimeNodes = null;
+    cachedBitmovinPlayer = null;
+    lastBitmovinScanAt = 0;
     window.__evwPendingSeekSec = null;
     window.__evwSeekTarget = null;
     window.__evwSeekTargetUntil = 0;

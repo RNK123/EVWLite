@@ -186,6 +186,9 @@ class PortalHostFilterAndBridgeTest {
         assertTrue(exactTenPos > seekByPos)
         assertTrue(directSliderPos > exactTenPos)
         assertTrue(multiStepPos > directSliderPos)
+        assertTrue(PORTAL_BRIDGE_JS.contains("getBitmovinPlayer("))
+        assertTrue(PORTAL_BRIDGE_JS.contains("Math.round(rect.left + rect.width * clamped)"))
+        assertTrue(PORTAL_BRIDGE_JS.contains("bp.seek(bpTarget)"))
     }
 
     @Test
