@@ -139,6 +139,16 @@ int main() {
     ASSERT_TRUE(bridge.contains(QLatin1String("target.playbackRate")));
     ASSERT_TRUE(bridge.contains(QLatin1String("playerStateKey(")));
     ASSERT_TRUE(bridge.contains(QLatin1String("ensurePlayerDirtyHooks(")));
+    // Regression test: non-10s seekBy (e.g. +30s/-30s/+5s/-5s) must use direct time-slider seekTo
+    // before falling back to multi-step 10s skip-button clicks.
+    const qsizetype seekByPos = bridge.indexOf(QLatin1String("seekBy(delta)"));
+    ASSERT_TRUE(seekByPos > 0);
+    const qsizetype exactTenPos = bridge.indexOf(QLatin1String("Math.abs(delta) === 10"), seekByPos);
+    const qsizetype directSliderPos = bridge.indexOf(QLatin1String("if (info.duration > 0 && findTimeSlider())"), seekByPos);
+    const qsizetype multiStepPos = bridge.indexOf(QLatin1String("Math.round(Math.abs(delta) / 10)"), seekByPos);
+    ASSERT_TRUE(exactTenPos > seekByPos);
+    ASSERT_TRUE(directSliderPos > exactTenPos);
+    ASSERT_TRUE(multiStepPos > directSliderPos);
 
     std::cout << "All EVWLite desktop tracker filter & player script tests passed!\n";
     return 0;

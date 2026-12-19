@@ -305,6 +305,34 @@ inline QString playerEnhancerBridgeJs() {
       const findSkipBtn = () => delta > 0
         ? (queryAllDocs('button[aria-label="Forward 10 Seconds"]') || queryAllDocs('button[aria-label*="Forward" i]'))
         : (queryAllDocs('button[aria-label="Rewind 10 Seconds"]') || queryAllDocs('button[aria-label*="Rewind" i]'));
+
+      if (Math.abs(delta) === 10) {
+        const skipBtn = findSkipBtn();
+        if (skipBtn) {
+          const maxEnd = info.duration > 2.0 ? info.duration - 2.0 : info.duration;
+          const target = info.duration > 0 ? Math.max(0, Math.min(maxEnd, base + delta)) : Math.max(0, base + delta);
+          window.__evwPendingSeekSec = target;
+          window.__evwSeekOrigin = info.currentTime;
+          window.__evwSeekSentAt = Date.now();
+          window.__evwSeekTarget = target;
+          window.__evwSeekTargetUntil = Date.now() + 2000;
+          skipBtn.el.click();
+          return;
+        }
+      }
+
+      if (info.duration > 0 && findTimeSlider()) {
+        this.seekTo(base + delta);
+        return;
+      }
+
+      if (!isBitmovinActive()) {
+        const range = getSeekRange(v);
+        const vBase = usePending ? window.__evwPendingSeekSec : (v.currentTime - range.start);
+        this.seekTo(vBase + delta);
+        return;
+      }
+
       const skipBtn = findSkipBtn();
       if (skipBtn) {
         const steps = Math.max(1, Math.min(6, Math.round(Math.abs(delta) / 10)));
@@ -323,18 +351,6 @@ inline QString playerEnhancerBridgeJs() {
             if (b) b.el.click();
           }, i * 160);
         }
-        return;
-      }
-
-      if (!isBitmovinActive()) {
-        const range = getSeekRange(v);
-        const vBase = usePending ? window.__evwPendingSeekSec : (v.currentTime - range.start);
-        this.seekTo(vBase + delta);
-        return;
-      }
-
-      if (info.duration > 0 && findTimeSlider()) {
-        this.seekTo(base + delta);
       }
     },
     applyAudioState(vol, muted, lastNonZero) {

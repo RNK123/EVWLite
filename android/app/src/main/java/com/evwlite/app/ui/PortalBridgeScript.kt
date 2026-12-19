@@ -210,6 +210,33 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
       const findSkipBtn = () => delta > 0
         ? (queryAllDocs('button[aria-label="Forward 10 Seconds"]') || queryAllDocs('button[aria-label*="Forward" i]'))
         : (queryAllDocs('button[aria-label="Rewind 10 Seconds"]') || queryAllDocs('button[aria-label*="Rewind" i]'));
+
+      if (Math.abs(delta) === 10) {
+        const skipBtn = findSkipBtn();
+        if (skipBtn) {
+          const maxEnd = info.duration > 2.0 ? info.duration - 2.0 : info.duration;
+          const target = info.duration > 0 ? Math.max(0, Math.min(maxEnd, base + delta)) : Math.max(0, base + delta);
+          recordSeekTarget(target, info.currentTime, 2000);
+          skipBtn.el.click();
+          pushUpdates();
+          setTimeout(pushUpdates, 120);
+          setTimeout(pushUpdates, 450);
+          return;
+        }
+      }
+
+      if (info.duration > 0 && findTimeSlider()) {
+        this.seekTo(base + delta);
+        return;
+      }
+
+      if (!isBitmovinActive()) {
+        const range = getSeekRange(v);
+        const vBase = usePending ? window.__evwPendingSeekSec : (v.currentTime - range.start);
+        this.seekTo(vBase + delta);
+        return;
+      }
+
       const skipBtn = findSkipBtn();
       if (skipBtn) {
         const steps = Math.max(1, Math.min(6, Math.round(Math.abs(delta) / 10)));
@@ -227,18 +254,6 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
         }
         setTimeout(pushUpdates, 120);
         setTimeout(pushUpdates, 450);
-        return;
-      }
-
-      if (!isBitmovinActive()) {
-        const range = getSeekRange(v);
-        const vBase = usePending ? window.__evwPendingSeekSec : (v.currentTime - range.start);
-        this.seekTo(vBase + delta);
-        return;
-      }
-
-      if (info.duration > 0 && findTimeSlider()) {
-        this.seekTo(base + delta);
       }
     },
     setMuted(m) {

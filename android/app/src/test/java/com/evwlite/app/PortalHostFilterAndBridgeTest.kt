@@ -175,6 +175,17 @@ class PortalHostFilterAndBridgeTest {
         assertTrue(PORTAL_BRIDGE_JS.contains("cancelTransientObservers"))
         assertTrue(PORTAL_BRIDGE_JS.contains("""input[type="password"]"""))
         assertTrue(PORTAL_BRIDGE_JS.contains("playerStateKey("))
+
+        // Regression test: non-10s seekBy (e.g. +30s/-30s/+5s/-5s) must use direct time-slider seekTo
+        // before falling back to multi-step 10s skip-button clicks.
+        val seekByPos = PORTAL_BRIDGE_JS.indexOf("seekBy(delta)")
+        assertTrue(seekByPos > 0)
+        val exactTenPos = PORTAL_BRIDGE_JS.indexOf("Math.abs(delta) === 10", seekByPos)
+        val directSliderPos = PORTAL_BRIDGE_JS.indexOf("if (info.duration > 0 && findTimeSlider())", seekByPos)
+        val multiStepPos = PORTAL_BRIDGE_JS.indexOf("Math.round(Math.abs(delta) / 10)", seekByPos)
+        assertTrue(exactTenPos > seekByPos)
+        assertTrue(directSliderPos > exactTenPos)
+        assertTrue(multiStepPos > directSliderPos)
     }
 
     @Test
