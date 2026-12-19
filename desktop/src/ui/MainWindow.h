@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QRect>
 #include <QVector>
 
 class QFrame;
@@ -38,6 +39,7 @@ private:
     void moveIndicator(bool animate);
     void updateAccountChip(bool known, bool loggedIn);
     void syncUpdateBanner();
+    void setWindowFullscreen(bool enter, bool hideChrome);
     int tabForPage(Page page) const;
 
     EvwRepository* m_repo = nullptr;
@@ -58,6 +60,8 @@ private:
     QLineEdit* m_search = nullptr;
     QPushButton* m_accountChip = nullptr;
     Page m_currentPage = PageHome;
+    Qt::WindowStates m_preFullscreenState = Qt::WindowNoState;
+    QRect m_preFullscreenGeometry;
 
     EventsView* m_eventsView = nullptr;
     LivePortalView* m_liveView = nullptr;

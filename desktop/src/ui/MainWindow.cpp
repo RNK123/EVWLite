@@ -198,14 +198,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     });
 
     connect(m_liveView, &LivePortalView::fullscreenRequested, this, [this](bool enter) {
-        m_topBar->setVisible(!enter);
-        if (enter) {
-            m_updateBanner->setVisible(false);
-            showFullScreen();
-        } else {
-            showNormal();
-            syncUpdateBanner();
-        }
+        setWindowFullscreen(enter, true);
     });
 
     connect(m_updater, &AppUpdater::updateAvailable, this, [this]() {
@@ -244,10 +237,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(f11, &QShortcut::activated, this, [this]() {
         if (m_currentPage == PageHome) {
             m_liveView->toggleFullscreen();
-        } else if (isFullScreen()) {
-            showNormal();
         } else {
-            showFullScreen();
+            setWindowFullscreen(!isFullScreen(), false);
         }
     });
     auto* findSc = new QShortcut(QKeySequence::Find, this);
@@ -355,6 +346,36 @@ void MainWindow::updateAccountChip(bool known, bool loggedIn) {
         m_accountChip->setProperty("connected", connected);
         repolishWidget(m_accountChip);
     }
+}
+
+void MainWindow::setWindowFullscreen(bool enter, bool hideChrome) {
+    if (enter) {
+        if (!isFullScreen()) {
+            m_preFullscreenState = windowState() & ~Qt::WindowFullScreen;
+            m_preFullscreenGeometry = (m_preFullscreenState & Qt::WindowMaximized)
+                ? normalGeometry()
+                : geometry();
+        }
+        if (hideChrome) {
+            m_topBar->setVisible(false);
+            m_updateBanner->setVisible(false);
+        }
+        showFullScreen();
+        return;
+    }
+
+    if (hideChrome) {
+        m_topBar->setVisible(true);
+    }
+    if (m_preFullscreenState & Qt::WindowMaximized) {
+        showMaximized();
+    } else {
+        showNormal();
+        if (m_preFullscreenGeometry.isValid()) {
+            setGeometry(m_preFullscreenGeometry);
+        }
+    }
+    syncUpdateBanner();
 }
 
 void MainWindow::syncUpdateBanner() {
