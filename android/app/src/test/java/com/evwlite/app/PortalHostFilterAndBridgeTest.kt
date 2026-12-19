@@ -7,6 +7,7 @@ import com.evwlite.app.ui.PORTAL_BRIDGE_SCRAPERS_JS
 import com.evwlite.app.ui.formatSpeedRate
 import com.evwlite.app.ui.isGoogleOAuthHost
 import com.evwlite.app.ui.isProtectedPortalHost
+import com.evwlite.app.ui.isTrustedBridgeOriginHost
 import com.evwlite.app.ui.isTrustedMediaPermissionHost
 import com.evwlite.app.ui.matchupCountLabel
 import com.evwlite.app.ui.matchesHostOrSubdomain
@@ -36,9 +37,17 @@ class PortalHostFilterAndBridgeTest {
         assertTrue(isProtectedPortalHost("evwsports.com"))
         assertTrue(isProtectedPortalHost("stream.kiswe.com"))
         assertTrue(isProtectedPortalHost("js.stripe.com"))
+        assertTrue(isProtectedPortalHost("accounts.google.com"))
         assertFalse(isProtectedPortalHost("evil-evwsports.com"))
         assertFalse(isProtectedPortalHost("fakekiswe.com"))
         assertFalse(isProtectedPortalHost(""))
+
+        assertTrue(isTrustedBridgeOriginHost("live.evwsports.com"))
+        assertTrue(isTrustedBridgeOriginHost("player.kiswe.com"))
+        assertFalse(isTrustedBridgeOriginHost("accounts.google.com"))
+        assertFalse(isTrustedBridgeOriginHost("evil.example.com"))
+        assertFalse(isTrustedBridgeOriginHost(null))
+        assertFalse(isTrustedBridgeOriginHost(""))
 
         assertTrue(isTrustedMediaPermissionHost("live.evwsports.com"))
         assertTrue(isTrustedMediaPermissionHost("player.kiswe.com"))
@@ -116,6 +125,10 @@ class PortalHostFilterAndBridgeTest {
 
         val expectedSymbols = listOf(
             "window.__evwBridgeInstalled",
+            "if (window.__evwBridgeInstalled) return;",
+            "initObserverTimeout",
+            "stopInitObserver",
+            "20000",
             "window.__evwBridge",
             "scrapeCatalog()",
             "scrapePlayerState()",

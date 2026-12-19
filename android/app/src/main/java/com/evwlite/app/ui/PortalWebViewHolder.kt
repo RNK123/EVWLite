@@ -16,6 +16,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.graphics.createBitmap
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class PortalMode {
     CATALOG,
@@ -81,13 +83,21 @@ private val BLOCKED_HOSTS = listOf(
 internal fun matchesHostOrSubdomain(lowerHost: String, domain: String): Boolean =
     lowerHost == domain || (lowerHost.length > domain.length && lowerHost.endsWith(".$domain"))
 
-/** Never block EVW, Kiswe, Stripe, or core auth/payment/video domains. */
+/** Never block EVW, Kiswe, Stripe, Google OAuth, or core auth/payment/video domains. */
 internal fun isProtectedPortalHost(rawHost: String): Boolean {
     val host = rawHost.trim().lowercase()
     if (host.isEmpty()) return false
     return matchesHostOrSubdomain(host, "evwsports.com") ||
         matchesHostOrSubdomain(host, "kiswe.com") ||
-        matchesHostOrSubdomain(host, "stripe.com")
+        matchesHostOrSubdomain(host, "stripe.com") ||
+        matchesHostOrSubdomain(host, "accounts.google.com")
+}
+
+internal fun isTrustedBridgeOriginHost(rawHost: String?): Boolean {
+    val host = rawHost?.trim()?.lowercase().orEmpty()
+    if (host.isEmpty()) return false
+    return matchesHostOrSubdomain(host, "evwsports.com") ||
+        matchesHostOrSubdomain(host, "kiswe.com")
 }
 
 internal fun isTrustedMediaPermissionHost(rawHost: String): Boolean {
@@ -144,7 +154,8 @@ class PersistentLiveWebViewHolder(
     @Volatile private var pendingTile: PortalTile? = null
     @Volatile private var lastCatalogRaw: String? = null
     private val initTimestampMs = System.currentTimeMillis()
-    @Volatile private var logoutConfirmCount = 0
+    private val logoutConfirmCount = AtomicInteger(0)
+    @Volatile private var currentPageHost: String? = null
 
     var webView: WebView? = null
         private set
@@ -160,17 +171,17 @@ class PersistentLiveWebViewHolder(
     private inner class EvwNativeBridge {
         @JavascriptInterface
         fun onCatalogJson(raw: String) {
+            if (!isTrustedBridgeOriginHost(currentPageHost)) return
             runCatching {
                 val parsed = json.decodeFromString<PortalCatalog>(raw)
                 val prev = _catalog.value
                 val stableAuth = if (!parsed.authKnown) {
-                    logoutConfirmCount = 0
+                    logoutConfirmCount.set(0)
                     parsed.copy(loggedIn = prev.loggedIn, authKnown = prev.authKnown)
                 } else if (prev.loggedIn && !parsed.loggedIn) {
-                    logoutConfirmCount++
-                    if (logoutConfirmCount < 3) parsed.copy(loggedIn = true) else parsed
+                    if (logoutConfirmCount.incrementAndGet() < 3) parsed.copy(loggedIn = true) else parsed
                 } else {
-                    logoutConfirmCount = 0
+                    logoutConfirmCount.set(0)
                     parsed
                 }
                 val sinceInit = System.currentTimeMillis() - initTimestampMs
@@ -200,6 +211,7 @@ class PersistentLiveWebViewHolder(
 
         @JavascriptInterface
         fun onPlayerJson(raw: String) {
+            if (!isTrustedBridgeOriginHost(currentPageHost)) return
             runCatching {
                 val parsed = json.decodeFromString<PlayerState>(raw)
                 _playerState.value = parsed
@@ -221,6 +233,7 @@ class PersistentLiveWebViewHolder(
 
         @JavascriptInterface
         fun onDialogJson(raw: String) {
+            if (!isTrustedBridgeOriginHost(currentPageHost)) return
             runCatching {
                 _dialogState.value = json.decodeFromString<PortalDialogState>(raw)
             }
@@ -276,7 +289,13 @@ class PersistentLiveWebViewHolder(
                 }
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    currentPageHost = runCatching { url?.toUri()?.host }.getOrNull()
                     bridgeInjected = false
+                }
+
+                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                    currentPageHost = runCatching { url?.toUri()?.host }.getOrNull()
+                    super.doUpdateVisitedHistory(view, url, isReload)
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -501,7 +520,7 @@ class PersistentLiveWebViewHolder(
 
     fun fullSignOut() {
         pendingTile = null
-        logoutConfirmCount = 0
+        logoutConfirmCount.set(0)
         seenLoggedOutInLogin = false
         autoPlaySent = false
         playerOnlyApplied = false
@@ -511,6 +530,7 @@ class PersistentLiveWebViewHolder(
         _catalog.value = _catalog.value.copy(loggedIn = false, authKnown = true)
         CookieManager.getInstance().removeAllCookies(null)
         CookieManager.getInstance().flush()
+        WebStorage.getInstance().deleteAllData()
         webView?.clearCache(true)
         webView?.loadUrl(LIVE_PORTAL_URL)
         _mode.value = PortalMode.CATALOG

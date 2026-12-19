@@ -213,6 +213,98 @@ object UpdateVersionUtils {
 
     fun findSha256SumsAsset(release: ReleaseInfo): ReleaseAsset? =
         release.assets.firstOrNull { it.name.equals("SHA256SUMS.txt", ignoreCase = true) }
+
+    internal fun isSafeAssetFileName(name: String): Boolean {
+        if (name.isBlank()) return false
+        if (name == "." || name == "..") return false
+        if (name.contains('/') || name.contains('\\') || name.contains("..") || name.contains('\u0000')) {
+            return false
+        }
+        return true
+    }
+
+    internal fun resolveSafeUpdateFile(updatesDir: File, fileName: String): File? {
+        if (!isSafeAssetFileName(fileName)) return null
+        return runCatching {
+            val dirCanonical = updatesDir.canonicalPath
+            val candidate = File(updatesDir, fileName)
+            val candidateCanonical = candidate.canonicalPath
+            if (candidateCanonical.startsWith(dirCanonical + File.separator)) candidate else null
+        }.getOrNull()
+    }
+
+    internal fun validateRedirectLocation(currentUrl: String, location: String?): String? {
+        if (location.isNullOrBlank()) return null
+        val resolved = runCatching {
+            URI(currentUrl).resolve(location.trim()).toString()
+        }.getOrNull() ?: return null
+        return resolved.takeIf { isTrustedReleaseUrl(it) }
+    }
+}
+
+internal suspend fun runUpdateCheck(
+    stateFlow: MutableStateFlow<UpdateState>,
+    currentVersion: String,
+    userInitiated: Boolean,
+    fetchReleaseResponse: suspend (url: String, cleanVersion: String) -> Pair<Int, String>
+) {
+    val previousState = stateFlow.value
+    if (previousState is UpdateState.Checking ||
+        previousState is UpdateState.Downloading ||
+        previousState is UpdateState.Verifying
+    ) {
+        return
+    }
+    val cleanCurrent = UpdateVersionUtils.normalizeVersion(currentVersion).ifEmpty { "1.0.0" }
+    stateFlow.value = UpdateState.Checking
+
+    try {
+        val (code, body) = fetchReleaseResponse(
+            UpdateVersionUtils.LATEST_RELEASE_API_URL,
+            cleanCurrent
+        )
+
+        if (code == 404) {
+            stateFlow.value = UpdateState.UpToDate(cleanCurrent)
+            return
+        }
+        if (code !in 200..299) {
+            stateFlow.value = if (userInitiated) {
+                UpdateState.Error("Impossible de vérifier les mises à jour (HTTP $code).")
+            } else {
+                UpdateState.Idle
+            }
+            return
+        }
+
+        val release = UpdateVersionUtils.parseGitHubReleaseJson(body)
+        if (release == null) {
+            stateFlow.value = if (userInitiated) {
+                UpdateState.Error("Réponse GitHub Releases invalide.")
+            } else {
+                UpdateState.Idle
+            }
+            return
+        }
+
+        val apkAsset = UpdateVersionUtils.selectAndroidApkAsset(release)
+        val shaAsset = UpdateVersionUtils.findSha256SumsAsset(release)
+
+        if (UpdateVersionUtils.isNewerVersion(release.version, cleanCurrent) && apkAsset != null) {
+            stateFlow.value = UpdateState.Available(release, apkAsset, shaAsset)
+        } else {
+            stateFlow.value = UpdateState.UpToDate(cleanCurrent)
+        }
+    } catch (ce: CancellationException) {
+        stateFlow.value = if (previousState is UpdateState.Checking) UpdateState.Idle else previousState
+        throw ce
+    } catch (e: Exception) {
+        stateFlow.value = if (userInitiated) {
+            UpdateState.Error("Erreur réseau : ${e.localizedMessage ?: "vérification impossible"}")
+        } else {
+            UpdateState.Idle
+        }
+    }
 }
 
 class AppUpdater(private val context: Context) {
@@ -221,35 +313,53 @@ class AppUpdater(private val context: Context) {
     val state: StateFlow<UpdateState> = _state.asStateFlow()
 
     private fun openGitHubConnection(url: String, appVersion: String, apiJson: Boolean): HttpURLConnection {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 15_000
-            readTimeout = if (apiJson) 15_000 else 120_000
-            setRequestProperty("User-Agent", "EVWLite/$appVersion (Android)")
-            if (apiJson) {
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+        var currentUrl = url
+        val maxRedirects = 5
+        for (hop in 0..maxRedirects) {
+            if (!UpdateVersionUtils.isTrustedReleaseUrl(currentUrl)) {
+                throw SecurityException("URL non autorisée : $currentUrl")
             }
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                connectTimeout = 15_000
+                readTimeout = if (apiJson) 15_000 else 120_000
+                setRequestProperty("User-Agent", "EVWLite/$appVersion (Android)")
+                if (apiJson) {
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                }
+            }
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                code == HttpURLConnection.HTTP_SEE_OTHER ||
+                code == 307 ||
+                code == 308
+            ) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                val nextUrl = UpdateVersionUtils.validateRedirectLocation(currentUrl, location)
+                    ?: throw SecurityException("Redirection vers une URL non autorisée.")
+                if (hop == maxRedirects) {
+                    throw IllegalStateException("Trop de redirections HTTP.")
+                }
+                currentUrl = nextUrl
+                continue
+            }
+            return conn
         }
-        return conn
+        throw IllegalStateException("Trop de redirections HTTP.")
     }
 
     suspend fun checkForUpdates(currentVersion: String, userInitiated: Boolean) {
-        val cur = _state.value
-        if (cur is UpdateState.Checking || cur is UpdateState.Downloading || cur is UpdateState.Verifying) {
-            return
-        }
-        val cleanCurrent = UpdateVersionUtils.normalizeVersion(currentVersion).ifEmpty { "1.0.0" }
-        _state.value = UpdateState.Checking
-
-        try {
-            val (code, body) = withContext(Dispatchers.IO) {
-                val conn = openGitHubConnection(
-                    UpdateVersionUtils.LATEST_RELEASE_API_URL,
-                    cleanCurrent,
-                    apiJson = true
-                )
+        runUpdateCheck(
+            stateFlow = _state,
+            currentVersion = currentVersion,
+            userInitiated = userInitiated
+        ) { url, cleanCurrent ->
+            withContext(Dispatchers.IO) {
+                val conn = openGitHubConnection(url, cleanCurrent, apiJson = true)
                 try {
                     val status = conn.responseCode
                     val stream = if (status in 200..299) conn.inputStream else conn.errorStream
@@ -258,46 +368,6 @@ class AppUpdater(private val context: Context) {
                 } finally {
                     conn.disconnect()
                 }
-            }
-
-            if (code == 404) {
-                _state.value = UpdateState.UpToDate(cleanCurrent)
-                return
-            }
-            if (code !in 200..299) {
-                _state.value = if (userInitiated) {
-                    UpdateState.Error("Impossible de vérifier les mises à jour (HTTP $code).")
-                } else {
-                    UpdateState.Idle
-                }
-                return
-            }
-
-            val release = UpdateVersionUtils.parseGitHubReleaseJson(body)
-            if (release == null) {
-                _state.value = if (userInitiated) {
-                    UpdateState.Error("Réponse GitHub Releases invalide.")
-                } else {
-                    UpdateState.Idle
-                }
-                return
-            }
-
-            val apkAsset = UpdateVersionUtils.selectAndroidApkAsset(release)
-            val shaAsset = UpdateVersionUtils.findSha256SumsAsset(release)
-
-            if (UpdateVersionUtils.isNewerVersion(release.version, cleanCurrent) && apkAsset != null) {
-                _state.value = UpdateState.Available(release, apkAsset, shaAsset)
-            } else {
-                _state.value = UpdateState.UpToDate(cleanCurrent)
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            _state.value = if (userInitiated) {
-                UpdateState.Error("Erreur réseau : ${e.localizedMessage ?: "vérification impossible"}")
-            } else {
-                UpdateState.Idle
             }
         }
     }
@@ -312,31 +382,42 @@ class AppUpdater(private val context: Context) {
             _state.value = UpdateState.Error("URL de téléchargement non autorisée.", release)
             return
         }
+        if (shaAsset == null) {
+            _state.value = UpdateState.Error(
+                "Fichier SHA256SUMS.txt manquant : mise à jour refusée.",
+                release
+            )
+            return
+        }
+        if (!UpdateVersionUtils.isTrustedReleaseUrl(shaAsset.downloadUrl)) {
+            _state.value = UpdateState.Error("URL de SHA256SUMS.txt non autorisée.", release)
+            return
+        }
+        val updatesDir = File(appContext.cacheDir, "updates").apply { mkdirs() }
+        val finalFile = UpdateVersionUtils.resolveSafeUpdateFile(updatesDir, apkAsset.name)
+        val partFile = UpdateVersionUtils.resolveSafeUpdateFile(updatesDir, "${apkAsset.name}.part")
+        if (finalFile == null || partFile == null) {
+            _state.value = UpdateState.Error("Nom de fichier APK invalide.", release)
+            return
+        }
+
         val cleanCurrent = UpdateVersionUtils.normalizeVersion(currentVersion).ifEmpty { "1.0.0" }
         _state.value = UpdateState.Downloading(release, 0f, 0L, apkAsset.size)
 
-        val updatesDir = File(appContext.cacheDir, "updates").apply { mkdirs() }
-        val finalFile = File(updatesDir, apkAsset.name)
-        val partFile = File(updatesDir, "${apkAsset.name}.part")
-
         try {
-            // 1. Fetch expected SHA-256 checksum if SHA256SUMS.txt exists in the release.
-            val expectedSha: String? = if (shaAsset != null) {
-                withContext(Dispatchers.IO) {
-                    val conn = openGitHubConnection(shaAsset.downloadUrl, cleanCurrent, apiJson = false)
-                    try {
-                        if (conn.responseCode !in 200..299) {
-                            throw IllegalStateException("Téléchargement de SHA256SUMS.txt échoué (HTTP ${conn.responseCode}).")
-                        }
-                        val sums = conn.inputStream.bufferedReader().use { it.readText() }
-                        UpdateVersionUtils.parseSha256ForAsset(sums, apkAsset.name)
-                            ?: throw IllegalStateException("Empreinte SHA-256 introuvable pour ${apkAsset.name}.")
-                    } finally {
-                        conn.disconnect()
+            // 1. Fetch expected SHA-256 checksum (mandatory, fail closed).
+            val expectedSha: String = withContext(Dispatchers.IO) {
+                val conn = openGitHubConnection(shaAsset.downloadUrl, cleanCurrent, apiJson = false)
+                try {
+                    if (conn.responseCode !in 200..299) {
+                        throw IllegalStateException("Téléchargement de SHA256SUMS.txt échoué (HTTP ${conn.responseCode}).")
                     }
+                    val sums = conn.inputStream.bufferedReader().use { it.readText() }
+                    UpdateVersionUtils.parseSha256ForAsset(sums, apkAsset.name)
+                        ?: throw IllegalStateException("Empreinte SHA-256 introuvable pour ${apkAsset.name}.")
+                } finally {
+                    conn.disconnect()
                 }
-            } else {
-                null
             }
 
             // 2. Clean older cached APKs and stream new APK while hashing.
@@ -385,7 +466,7 @@ class AppUpdater(private val context: Context) {
 
             // 3. Verify integrity.
             _state.value = UpdateState.Verifying(release)
-            if (expectedSha != null && !actualSha.equals(expectedSha, ignoreCase = true)) {
+            if (!actualSha.equals(expectedSha, ignoreCase = true)) {
                 partFile.delete()
                 _state.value = UpdateState.Error("Échec de vérification SHA-256 : APK corrompu.", release)
                 return
@@ -428,16 +509,16 @@ class AppUpdater(private val context: Context) {
             }.getOrDefault(InstallLaunchResult.FAILED)
         }
 
-        val apkUri = FileProvider.getUriForFile(
-            activityContext,
-            "${activityContext.packageName}.fileprovider",
-            apkFile
-        )
-        val installIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(apkUri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
         return runCatching {
+            val apkUri = FileProvider.getUriForFile(
+                activityContext,
+                "${activityContext.packageName}.fileprovider",
+                apkFile
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
             activityContext.startActivity(installIntent)
             InstallLaunchResult.LAUNCHED
         }.getOrDefault(InstallLaunchResult.FAILED)

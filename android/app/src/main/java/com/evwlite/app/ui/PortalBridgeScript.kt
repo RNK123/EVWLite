@@ -323,24 +323,35 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
   }, 150);
 
   let obsTimer = null;
+  let initObserverTimeout = null;
+  const stopInitObserver = () => {
+    clearTimeout(obsTimer);
+    clearTimeout(initObserverTimeout);
+    obsTimer = null;
+    initObserverTimeout = null;
+    initObserver.disconnect();
+  };
   const initObserver = new MutationObserver(() => {
     if (document.querySelector('div.schedule-carousel button.schedule-tile')) {
       clearTimeout(obsTimer);
       obsTimer = setTimeout(() => {
         pushUpdates();
         if (lastCat && !lastCat.includes('"sections":[]')) {
-          initObserver.disconnect();
+          stopInitObserver();
         }
       }, 80);
     }
   });
   if (document.body) {
     initObserver.observe(document.body, { childList: true, subtree: true });
+    initObserverTimeout = setTimeout(stopInitObserver, 20000);
   }
 """
 
 internal const val PORTAL_BRIDGE_JS =
     "(function() {\n" +
+        "  if (window.__evwBridgeInstalled) return;\n" +
+        "  window.__evwBridgeInstalled = true;\n" +
         PORTAL_BRIDGE_SCRAPERS_JS +
         PORTAL_BRIDGE_ACTIONS_JS +
         "})();\n"

@@ -1,6 +1,7 @@
 package com.evwlite.app
 
 import com.evwlite.app.data.EvwParsers
+import com.evwlite.app.data.computeInSampleSize
 import com.evwlite.app.model.EventDetail
 import com.evwlite.app.model.MatchTier
 import com.evwlite.app.model.Matchup
@@ -158,5 +159,16 @@ class EvwModelsAndResultsTest {
         assertEquals("Right Arm Super Heavyweight", events[0].matches[0].division)
         assertEquals("Devon Larratt", events[0].matches[1].winner)
         assertEquals("3-2", events[0].matches[1].score)
+    }
+
+    @Test
+    fun computeInSampleSizeGuardsInvalidDimensionsAndScalesPowerOfTwo() {
+        assertEquals(1, computeInSampleSize(1080, 1920, 0))
+        assertEquals(1, computeInSampleSize(1080, 1920, -10))
+        assertEquals(1, computeInSampleSize(0, 1920, 512))
+        assertEquals(1, computeInSampleSize(1080, -1, 512))
+        assertEquals(1, computeInSampleSize(400, 300, 512))
+        assertEquals(2, computeInSampleSize(1080, 1920, 1080))
+        assertEquals(4, computeInSampleSize(2160, 3840, 1080))
     }
 }

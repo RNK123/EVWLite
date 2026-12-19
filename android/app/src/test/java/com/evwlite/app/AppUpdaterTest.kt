@@ -1,12 +1,21 @@
 package com.evwlite.app
 
+import com.evwlite.app.data.UpdateState
 import com.evwlite.app.data.UpdateVersionUtils
+import com.evwlite.app.data.runUpdateCheck
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class AppUpdaterTest {
 
@@ -106,5 +115,77 @@ class AppUpdaterTest {
         )
         assertNull(UpdateVersionUtils.parseSha256ForAsset(sums, "EVWLite-bad.apk"))
         assertNull(UpdateVersionUtils.parseSha256ForAsset(sums, "missing.apk"))
+    }
+
+    @Test
+    fun checkForUpdatesResetsCheckingStateOnCancellation() = runBlocking {
+        val state = MutableStateFlow<UpdateState>(UpdateState.UpToDate("1.0.0"))
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Pair<Int, String>>()
+
+        val job = launch {
+            runUpdateCheck(state, "1.0.0", userInitiated = true) { _, _ ->
+                started.complete(Unit)
+                gate.await()
+            }
+        }
+        started.await()
+        assertEquals(UpdateState.Checking, state.value)
+
+        job.cancel(CancellationException("cancelled by caller"))
+        job.join()
+
+        assertEquals(UpdateState.UpToDate("1.0.0"), state.value)
+
+        // Subsequent check must not be blocked in Checking state.
+        runUpdateCheck(state, "1.0.0", userInitiated = false) { _, _ -> 404 to "" }
+        assertEquals(UpdateState.UpToDate("1.0.0"), state.value)
+    }
+
+    @Test
+    fun assetFileNameSanitizationRejectsPathTraversal() {
+        assertTrue(UpdateVersionUtils.isSafeAssetFileName("EVWLite-1.2.0-android.apk"))
+        assertFalse(UpdateVersionUtils.isSafeAssetFileName(""))
+        assertFalse(UpdateVersionUtils.isSafeAssetFileName("   "))
+        assertFalse(UpdateVersionUtils.isSafeAssetFileName("."))
+        assertFalse(UpdateVersionUtils.isSafeAssetFileName(".."))
+        assertFalse(UpdateVersionUtils.isSafeAssetFileName("../evil.apk"))
+        assertFalse(UpdateVersionUtils.isSafeAssetFileName("sub/EVWLite.apk"))
+        assertFalse(UpdateVersionUtils.isSafeAssetFileName("sub\\EVWLite.apk"))
+        assertFalse(UpdateVersionUtils.isSafeAssetFileName("evil\u0000.apk"))
+
+        val tempDir = Files.createTempDirectory("evwlite-updates-test").toFile()
+        try {
+            val safe = UpdateVersionUtils.resolveSafeUpdateFile(tempDir, "EVWLite-1.2.0-android.apk")
+            assertNotNull(safe)
+            assertTrue(safe!!.canonicalPath.startsWith(tempDir.canonicalPath + File.separator))
+            assertNull(UpdateVersionUtils.resolveSafeUpdateFile(tempDir, "../escape.apk"))
+            assertNull(UpdateVersionUtils.resolveSafeUpdateFile(tempDir, "a/b.apk"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun redirectValidationAllowsTrustedHostsAndRejectsUntrusted() {
+        val base = "https://github.com/RNK123/EVWLite/releases/download/v1.2.0/EVWLite.apk"
+        assertEquals(
+            "https://objects.githubusercontent.com/github-production-release-asset/123",
+            UpdateVersionUtils.validateRedirectLocation(
+                base,
+                "https://objects.githubusercontent.com/github-production-release-asset/123"
+            )
+        )
+        assertEquals(
+            "https://release-assets.githubusercontent.com/github-production-release-asset/456",
+            UpdateVersionUtils.validateRedirectLocation(
+                base,
+                "https://release-assets.githubusercontent.com/github-production-release-asset/456"
+            )
+        )
+        assertNull(UpdateVersionUtils.validateRedirectLocation(base, null))
+        assertNull(UpdateVersionUtils.validateRedirectLocation(base, ""))
+        assertNull(UpdateVersionUtils.validateRedirectLocation(base, "http://objects.githubusercontent.com/a"))
+        assertNull(UpdateVersionUtils.validateRedirectLocation(base, "https://evil.example.com/EVWLite.apk"))
     }
 }

@@ -14,6 +14,12 @@ object DiagnosticLog {
     private const val DEFAULT_MAX_BYTES = 128L * 1024L
 
     private val lock = Any()
+    private val utcFormatter = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat =
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+    }
     @Volatile
     private var logFile: File? = null
     @Volatile
@@ -69,7 +75,7 @@ object DiagnosticLog {
                 if (backup.exists()) backup.delete()
                 target.renameTo(backup)
             }
-            val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            val fmt = utcFormatter.get() ?: SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
                 timeZone = TimeZone.getTimeZone("UTC")
             }
             val clean = message.replace('\r', ' ').replace('\n', ' ')

@@ -29,6 +29,13 @@ android {
     def releaseKeyPass = System.getenv('ANDROID_KEY_PASSWORD')
     def hasReleaseSigning = releaseStorePath && file(releaseStorePath).exists() &&
         releaseStorePass && releaseKeyAlias && releaseKeyPass
+    def requireReleaseSigning = (project.findProperty('requireReleaseSigning') ?: 'false').toString().toBoolean()
+    if (requireReleaseSigning && !hasReleaseSigning) {
+        throw new GradleException(
+            'Release signing credentials are required (-PrequireReleaseSigning=true) but missing. ' +
+            'Set ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD.'
+        )
+    }
 
     signingConfigs {
         if (hasReleaseSigning) {

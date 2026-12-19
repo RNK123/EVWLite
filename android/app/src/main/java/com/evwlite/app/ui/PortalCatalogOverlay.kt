@@ -172,6 +172,16 @@ internal fun NativeCatalogOverlay(
             if (tiles.isNotEmpty()) FilteredCatalogSection(sec, tiles) else null
         }
     }
+    val keyedSections = remember(filteredSections) {
+        val titleCounts = mutableMapOf<String, Int>()
+        filteredSections.map { entry ->
+            val title = entry.section.title
+            val seen = titleCounts.getOrDefault(title, 0)
+            titleCounts[title] = seen + 1
+            val stableKey = if (seen == 0) "sec_$title" else "sec_${title}#$seen"
+            stableKey to entry
+        }
+    }
     val featured = remember(catalog.sections) { pickFeaturedTile(catalog.sections) }
     val isSearching = trimmedQuery.isNotEmpty()
 
@@ -284,11 +294,11 @@ internal fun NativeCatalogOverlay(
             }
 
             // ── One row per portal section ──
-            itemsIndexed(
-                items = filteredSections,
-                key = { idx, entry -> "sec_${idx}_${entry.section.title}" },
-                contentType = { _, _ -> "portal_section" }
-            ) { _, entry ->
+            items(
+                items = keyedSections,
+                key = { it.first },
+                contentType = { "portal_section" }
+            ) { (_, entry) ->
                 PortalSectionRow(entry = entry, fightCard = fightCard, repo = repo, onPlayTile = onPlayTile)
             }
 

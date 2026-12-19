@@ -8,7 +8,6 @@ import com.evwlite.app.model.EventDetail
 import com.evwlite.app.model.EventSummary
 import com.evwlite.app.model.RankingDivision
 import com.evwlite.app.model.ResultEvent
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +29,15 @@ import java.util.concurrent.atomic.AtomicInteger
 private const val WP_BASE_URL = "https://evwsports.com/wp-json/wp/v2"
 private const val DEFAULT_MAX_DIM = 1080
 private const val TRIM_INTERVAL_SAVES = 25
+
+internal fun computeInSampleSize(height: Int, width: Int, maxDim: Int): Int {
+    if (height <= 0 || width <= 0 || maxDim <= 0) return 1
+    var inSampleSize = 1
+    while (height / inSampleSize > maxDim || width / inSampleSize > maxDim) {
+        inSampleSize *= 2
+    }
+    return inSampleSize
+}
 
 class EvwRepository(context: Context) {
     private val cache = DiskCache(context.applicationContext)
@@ -235,14 +243,8 @@ class EvwRepository(context: Context) {
         merged
     }
 
-    private fun calculateInSampleSize(options: BitmapFactory.Options, maxDim: Int): Int {
-        val (height, width) = options.outHeight to options.outWidth
-        var inSampleSize = 1
-        while (height / inSampleSize > maxDim || width / inSampleSize > maxDim) {
-            inSampleSize *= 2
-        }
-        return inSampleSize
-    }
+    private fun calculateInSampleSize(options: BitmapFactory.Options, maxDim: Int): Int =
+        computeInSampleSize(options.outHeight, options.outWidth, maxDim)
 
     private inline fun decodeSampled(
         useRgb565: Boolean,
@@ -280,8 +282,8 @@ class EvwRepository(context: Context) {
         val useRgb565 = lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
             lower.contains(".jpg?") || lower.contains(".jpeg?")
 
-        return try {
-            val bmp = withContext(Dispatchers.IO) {
+        diskWriteScope.launch {
+            try {
                 val file = cache.imageFile(url)
                 if (file.exists()) {
                     val decoded = decodeSemaphore.withPermit {
@@ -289,33 +291,35 @@ class EvwRepository(context: Context) {
                     }
                     if (decoded != null) {
                         memImages.put(memKey, decoded)
-                        return@withContext decoded
+                        deferred.complete(decoded)
+                        return@launch
                     }
                 }
-                val bytes = runCatching { httpGetBytes(url) }.getOrNull() ?: return@withContext null
+                val bytes = runCatching { httpGetBytes(url) }.getOrNull()
+                if (bytes == null) {
+                    deferred.complete(null)
+                    return@launch
+                }
                 val decoded = decodeSemaphore.withPermit {
                     decodeSampledBitmap(bytes, useRgb565, maxDim)
-                } ?: return@withContext null
-                memImages.put(memKey, decoded)
-                // Persist to flash asynchronously so the UI renders the decoded bitmap immediately.
-                diskWriteScope.launch {
+                }
+                if (decoded != null) {
+                    memImages.put(memKey, decoded)
+                }
+                // Complete waiters before persisting to flash so UI renders immediately.
+                deferred.complete(decoded)
+                if (decoded != null) {
                     cache.saveBytes(file, bytes)
                     if (imageSaveCount.incrementAndGet() % TRIM_INTERVAL_SAVES == 0) {
                         cache.trimImageCacheIfNeeded()
                     }
                 }
-                decoded
+            } catch (_: Throwable) {
+                deferred.complete(null)
+            } finally {
+                inFlightImages.remove(memKey, deferred)
             }
-            deferred.complete(bmp)
-            bmp
-        } catch (ce: CancellationException) {
-            deferred.complete(null)
-            throw ce
-        } catch (_: Throwable) {
-            deferred.complete(null)
-            null
-        } finally {
-            inFlightImages.remove(memKey, deferred)
         }
+        return deferred.await()
     }
 }

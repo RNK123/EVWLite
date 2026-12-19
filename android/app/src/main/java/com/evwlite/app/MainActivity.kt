@@ -66,6 +66,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.evwlite.app.data.UpdateState
@@ -437,10 +439,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        CookieManager.getInstance().flush()
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { CookieManager.getInstance().flush() }
+        }
     }
 
     override fun onDestroy() {
+        exitCustomFullscreen()
+        customCallback?.onCustomViewHidden()
+        customCallback = null
         liveHolder.destroy()
         super.onDestroy()
     }
