@@ -36,15 +36,15 @@ if [[ -f "$KEYSTORE_PATH" ]]; then
 else
   STORE_PASS="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
   KEY_PASS="$STORE_PASS"
-  keytool -genkeypair -v \
+  STORE_PASS="$STORE_PASS" KEY_PASS="$KEY_PASS" keytool -genkeypair -v \
     -keystore "$KEYSTORE_PATH" \
     -storetype PKCS12 \
     -alias "$KEY_ALIAS" \
     -keyalg RSA \
     -keysize 4096 \
     -validity 10000 \
-    -storepass "$STORE_PASS" \
-    -keypass "$KEY_PASS" \
+    -storepass:env STORE_PASS \
+    -keypass:env KEY_PASS \
     -dname "CN=EVWLite, OU=Mobile, O=EVWLite, L=Local, ST=Local, C=FR"
   chmod 600 "$KEYSTORE_PATH"
   echo "Created keystore: $KEYSTORE_PATH (keep a safe backup of this file!)"
@@ -57,12 +57,12 @@ printf '%s' "$KEY_PASS" | gh secret set ANDROID_KEY_PASSWORD
 
 ENV_FILE="$KEYSTORE_DIR/android-signing.env"
 umask 077
-cat > "$ENV_FILE" <<EOF
-ANDROID_KEYSTORE_PATH='$KEYSTORE_PATH'
-ANDROID_KEYSTORE_PASSWORD='$STORE_PASS'
-ANDROID_KEY_ALIAS='$KEY_ALIAS'
-ANDROID_KEY_PASSWORD='$KEY_PASS'
-EOF
+{
+  printf 'ANDROID_KEYSTORE_PATH=%q\n' "$KEYSTORE_PATH"
+  printf 'ANDROID_KEYSTORE_PASSWORD=%q\n' "$STORE_PASS"
+  printf 'ANDROID_KEY_ALIAS=%q\n' "$KEY_ALIAS"
+  printf 'ANDROID_KEY_PASSWORD=%q\n' "$KEY_PASS"
+} > "$ENV_FILE"
 chmod 600 "$ENV_FILE"
 
 echo "Configured GitHub Actions secrets: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD."

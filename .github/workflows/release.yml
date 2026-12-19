@@ -46,6 +46,12 @@ jobs:
       - name: Compute version metadata
         id: meta
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
 
@@ -54,12 +60,12 @@ jobs:
           RAW_VER=""
           TAG=""
 
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.version }}" ]]; then
-            RAW_VER="${{ inputs.version }}"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$INPUT_VERSION" ]]; then
+            RAW_VER="$INPUT_VERSION"
             RAW_VER="${RAW_VER#v}"
             TAG="v${RAW_VER}"
-            PRERELEASE="${{ inputs.prerelease }}"
-          elif [[ "${{ github.event_name }}" == "push" && "${{ github.ref_type }}" == "tag" ]]; then
+            PRERELEASE="$INPUT_PRERELEASE"
+          elif [[ "$EVENT_NAME" == "push" && "$REF_TYPE" == "tag" ]]; then
             TAG="${GITHUB_REF_NAME}"
             RAW_VER="${TAG#v}"
             if [[ "$RAW_VER" == *-* ]]; then
@@ -68,7 +74,7 @@ jobs:
           else
             # Automatic SemVer release on push to main (or workflow_dispatch without explicit version)
             HEAD_MSG="$(git log -1 --pretty=%B)"
-            if [[ "${{ github.event_name }}" == "push" ]]; then
+            if [[ "$EVENT_NAME" == "push" ]]; then
               if grep -qiE '\[(skip release|no release|release skip)\]' <<< "$HEAD_MSG"; then
                 echo "Skipping release: commit message requests skip."
                 SHOULD_RELEASE="false"
@@ -80,7 +86,7 @@ jobs:
 
             LAST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1 || true)"
 
-            if [[ "$SHOULD_RELEASE" == "true" && "${{ github.event_name }}" == "push" && -n "$LAST_TAG" ]]; then
+            if [[ "$SHOULD_RELEASE" == "true" && "$EVENT_NAME" == "push" && -n "$LAST_TAG" ]]; then
               CHANGED="$(git diff --name-only "${LAST_TAG}..HEAD" -- desktop/ android/ scripts/ .github/workflows/release.yml || true)"
               if [[ -z "$CHANGED" ]]; then
                 echo "Skipping release: no app/packaging changes since ${LAST_TAG}."
@@ -119,8 +125,8 @@ jobs:
                 done
               fi
               TAG="v${RAW_VER}"
-              if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-                PRERELEASE="${{ inputs.prerelease }}"
+              if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+                PRERELEASE="$INPUT_PRERELEASE"
               fi
             fi
           fi
@@ -133,11 +139,18 @@ jobs:
             MINOR="${MINOR:-0}"
             PATCH="${PATCH:-0}"
             if [[ "$MAJOR" =~ ^[0-9]+$ && "$MINOR" =~ ^[0-9]+$ && "$PATCH" =~ ^[0-9]+$ ]]; then
-              VERSION_CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+              (( MAJOR > 20000 )) && MAJOR=20000
+              (( MINOR > 99 )) && MINOR=99
+              (( PATCH > 99 )) && PATCH=99
+              PRE_SUFFIX=1
+              if [[ "$PRERELEASE" == "true" || "$RAW_VER" == *-* ]]; then
+                PRE_SUFFIX=0
+              fi
+              VERSION_CODE=$(( MAJOR * 100000 + MINOR * 1000 + PATCH * 10 + PRE_SUFFIX ))
             else
-              VERSION_CODE="${{ github.run_number }}"
+              VERSION_CODE="$RUN_NUMBER"
             fi
-            if (( VERSION_CODE < 1 )); then
+            if ! [[ "$VERSION_CODE" =~ ^[0-9]+$ ]] || (( VERSION_CODE < 1 )); then
               VERSION_CODE=1
             fi
             echo "Resolved release: tag=${TAG} version=${RAW_VER} versionCode=${VERSION_CODE} prerelease=${PRERELEASE}"
@@ -247,12 +260,13 @@ jobs:
         id: signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
         run: |
           if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/evwlite-release.keystore"
-            echo "keystore_path=${{ runner.temp }}/evwlite-release.keystore" >> "$GITHUB_OUTPUT"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP_DIR}/evwlite-release.keystore"
+            echo "keystore_path=${RUNNER_TEMP_DIR}/evwlite-release.keystore" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; APK will use an ephemeral debug keystore. Configure ANDROID_KEYSTORE_* secrets for seamless Android in-app updates."
+            echo "::warning title=Unsigned Android Release Fallback::ANDROID_KEYSTORE_BASE64 is not set; APK will use an ephemeral debug keystore. Configure ANDROID_KEYSTORE_* secrets for seamless Android in-app updates."
           fi
 
       - name: Run Android unit tests and build Release APK
@@ -261,15 +275,17 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EVW_VERSION: ${{ needs.version.outputs.version }}
+          EVW_VERSION_CODE: ${{ needs.version.outputs.version_code }}
         run: |
           chmod +x ./android/gradlew
           ./android/gradlew -p android --max-workers=4 \
-            -PevwVersionName="${{ needs.version.outputs.version }}" \
-            -PevwVersionCode="${{ needs.version.outputs.version_code }}" \
+            -PevwVersionName="$EVW_VERSION" \
+            -PevwVersionCode="$EVW_VERSION_CODE" \
             testDebugUnitTest assembleRelease
           mkdir -p dist
           cp android/app/build/outputs/apk/release/EVWLite-release.apk \
-            "dist/EVWLite-${{ needs.version.outputs.version }}-android.apk"
+            "dist/EVWLite-${EVW_VERSION}-android.apk"
           ls -lh dist/
 
       - name: Upload Android APK artifact
