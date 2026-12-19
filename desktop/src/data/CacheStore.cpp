@@ -23,22 +23,48 @@ CacheStore::CacheStore(const QString& baseDir) {
 }
 
 QString CacheStore::jsonPathFor(const QString& key) const {
-    QString safe = key;
-    safe.replace(QLatin1Char('/'), QLatin1Char('_'));
-    safe.replace(QLatin1Char('\\'), QLatin1Char('_'));
-    safe.replace(QStringLiteral(".."), QStringLiteral("_"));
-    for (QChar& ch : safe) {
-        const ushort u = ch.unicode();
-        if (u < 0x20 || u == 0x7f) {
-            ch = QLatin1Char('_');
+    bool needsSanitize = false;
+    const qsizetype n = key.size();
+    for (qsizetype i = 0; i < n; ++i) {
+        const char16_t u = key[i].unicode();
+        if (u == u'/' || u == u'\\' || u < 0x20 || u == 0x7f ||
+            (u == u'.' && i + 1 < n && key[i + 1].unicode() == u'.')) {
+            needsSanitize = true;
+            break;
         }
     }
-    return m_jsonDir + QLatin1Char('/') + safe + QStringLiteral(".cache");
+
+    QString out;
+    out.reserve(m_jsonDir.size() + 1 + n + 6);
+    out.append(m_jsonDir);
+    out.append(QLatin1Char('/'));
+    if (!needsSanitize) {
+        out.append(key);
+    } else {
+        QString safe = key;
+        safe.replace(QLatin1Char('/'), QLatin1Char('_'));
+        safe.replace(QLatin1Char('\\'), QLatin1Char('_'));
+        safe.replace(QLatin1StringView(".."), QLatin1StringView("_"));
+        for (QChar& ch : safe) {
+            const char16_t u = ch.unicode();
+            if (u < 0x20 || u == 0x7f) {
+                ch = QLatin1Char('_');
+            }
+        }
+        out.append(safe);
+    }
+    out.append(QLatin1StringView(".cache"));
+    return out;
 }
 
 QString CacheStore::imagePathFor(const QString& url) const {
     const QByteArray hash = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha256).toHex();
-    return m_imageDir + QLatin1Char('/') + QString::fromLatin1(hash);
+    QString out;
+    out.reserve(m_imageDir.size() + 1 + hash.size());
+    out.append(m_imageDir);
+    out.append(QLatin1Char('/'));
+    out.append(QLatin1StringView(hash.constData(), hash.size()));
+    return out;
 }
 
 void CacheStore::saveJson(const QString& key, const QByteArray& data) const {
@@ -50,21 +76,19 @@ void CacheStore::saveJson(const QString& key, const QByteArray& data) const {
 }
 
 QByteArray CacheStore::loadJson(const QString& key, qint64 maxAgeSeconds, bool* isStale) const {
-    const QString path = jsonPathFor(key);
-    QFileInfo fi(path);
-    if (!fi.exists()) {
+    QFile f(jsonPathFor(key));
+    if (!f.open(QIODevice::ReadOnly)) {
         if (isStale) *isStale = true;
         return {};
     }
-    const qint64 age = QDateTime::currentSecsSinceEpoch() - fi.lastModified().toSecsSinceEpoch();
     if (isStale) {
+        const QDateTime mtime = f.fileTime(QFileDevice::FileModificationTime);
+        const qint64 age = mtime.isValid()
+            ? (QDateTime::currentSecsSinceEpoch() - mtime.toSecsSinceEpoch())
+            : (maxAgeSeconds + 1);
         *isStale = (age > maxAgeSeconds);
     }
-    QFile f(path);
-    if (f.open(QIODevice::ReadOnly)) {
-        return f.readAll();
-    }
-    return {};
+    return f.readAll();
 }
 
 void CacheStore::saveImage(const QString& url, const QByteArray& data) const {

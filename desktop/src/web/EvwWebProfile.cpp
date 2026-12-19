@@ -136,13 +136,6 @@ QWebEngineProfile* createEvwWebProfile(QObject* parent) {
 
 EvwWebPage::EvwWebPage(QWebEngineProfile* profile, QObject* parent)
     : QWebEnginePage(profile, parent) {
-    settings()->setAttribute(QWebEngineSettings::FullScreenSupportEnabled, true);
-    settings()->setAttribute(QWebEngineSettings::PlaybackRequiresUserGesture, false);
-    settings()->setAttribute(QWebEngineSettings::LocalStorageEnabled, true);
-    settings()->setAttribute(QWebEngineSettings::JavascriptCanAccessClipboard, true);
-    settings()->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, true);
-    settings()->setAttribute(QWebEngineSettings::AllowWindowActivationFromJavaScript, true);
-
     connect(this, &QWebEnginePage::permissionRequested, this, [](const QWebEnginePermission& perm) {
         if (isTrustedMediaPermissionHost(perm.origin().host())) {
             perm.grant();

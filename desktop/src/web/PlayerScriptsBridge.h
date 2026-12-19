@@ -10,30 +10,115 @@ inline QString playerEnhancerBridgeJs() {
     return QStringLiteral(R"JS(
   let lastFullSnapshot = '';
   let lastPlayerSnapshot = '';
+  let lastPlayerKey = '';
+  let lastCatalog = null;
+  let lastDialog = null;
+  let domDirty = true;
+  let domObserverInstalled = false;
+  let playerDirty = true;
+  const hookedDirtyVideos = new WeakSet();
+
+  function installDomDirtyObserver() {
+    if (domObserverInstalled || !document.body || typeof MutationObserver === 'undefined') return;
+    domObserverInstalled = true;
+    const obs = new MutationObserver(() => { domDirty = true; });
+    obs.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class', 'src', 'style', 'disabled', 'aria-disabled', 'open']
+    });
+  }
+
+  function ensurePlayerDirtyHooks(v) {
+    if (!v || hookedDirtyVideos.has(v)) return;
+    hookedDirtyVideos.add(v);
+    const mark = () => { playerDirty = true; };
+    for (const ev of ['play', 'pause', 'seeking', 'seeked', 'ratechange', 'volumechange', 'loadedmetadata', 'error', 'waiting', 'playing']) {
+      v.addEventListener(ev, mark, { passive: true });
+    }
+  }
+
+  function playerStateKey(p) {
+    return (p.hasVideo ? 1 : 0) + '|' +
+           (p.paused ? 1 : 0) + '|' +
+           (p.buffering ? 1 : 0) + '|' +
+           ((p.currentTime * 4) | 0) + '|' +
+           (p.duration | 0) + '|' +
+           (p.isLive ? 1 : 0) + '|' +
+           (p.muted ? 1 : 0) + '|' +
+           ((p.volume * 100) | 0) + '|' +
+           ((p.playbackRate * 100) | 0) + '|' +
+           (p.videoHeight | 0) + '|' +
+           (p.errorMessage || '') + '|' +
+           (((p.lastActivityMs || 0) / 1000) | 0);
+  }
+
+  function readPlayerIfChanged() {
+    const v = activeVideo();
+    if (v) ensurePlayerDirtyHooks(v);
+    const p = scrapePlayerState();
+    const key = playerStateKey(p);
+    const changed = playerDirty || key !== lastPlayerKey;
+    playerDirty = false;
+    lastPlayerKey = key;
+    return { p, changed };
+  }
+
+  installDomDirtyObserver();
 
   window.__evwBridge = {
     resetSnapshotCache() {
       lastFullSnapshot = '';
       lastPlayerSnapshot = '';
+      lastPlayerKey = '';
+      lastCatalog = null;
+      lastDialog = null;
+      domDirty = true;
+      playerDirty = true;
     },
     snapshot() {
-      const s = JSON.stringify({ catalog: scrapeCatalog(), player: scrapePlayerState(), dialog: scrapeDialogState() });
+      installDomDirtyObserver();
+      lastCatalog = scrapeCatalog();
+      lastDialog = scrapeDialogState();
+      domDirty = false;
+      const v = activeVideo();
+      if (v) ensurePlayerDirtyHooks(v);
+      const p = scrapePlayerState();
+      lastPlayerKey = playerStateKey(p);
+      playerDirty = false;
+      const s = JSON.stringify({ catalog: lastCatalog, player: p, dialog: lastDialog });
       lastFullSnapshot = s;
       return s;
     },
     snapshotIfChanged() {
-      const s = JSON.stringify({ catalog: scrapeCatalog(), player: scrapePlayerState(), dialog: scrapeDialogState() });
+      installDomDirtyObserver();
+      const { p, changed: pChanged } = readPlayerIfChanged();
+      if (!domDirty && !pChanged && lastFullSnapshot) return '';
+      if (domDirty || !lastCatalog || !lastDialog) {
+        lastCatalog = scrapeCatalog();
+        lastDialog = scrapeDialogState();
+        domDirty = false;
+      }
+      const s = JSON.stringify({ catalog: lastCatalog, player: p, dialog: lastDialog });
       if (s === lastFullSnapshot) return '';
       lastFullSnapshot = s;
       return s;
     },
     playerSnapshot() {
-      const s = JSON.stringify(scrapePlayerState());
+      const v = activeVideo();
+      if (v) ensurePlayerDirtyHooks(v);
+      const p = scrapePlayerState();
+      lastPlayerKey = playerStateKey(p);
+      playerDirty = false;
+      const s = JSON.stringify(p);
       lastPlayerSnapshot = s;
       return s;
     },
     playerSnapshotIfChanged() {
-      const s = JSON.stringify(scrapePlayerState());
+      const { p, changed } = readPlayerIfChanged();
+      if (!changed && lastPlayerSnapshot) return '';
+      const s = JSON.stringify(p);
       if (s === lastPlayerSnapshot) return '';
       lastPlayerSnapshot = s;
       return s;

@@ -11,26 +11,49 @@
 
 namespace evw {
 
+namespace detail {
+inline void appendIntAscii(QString& out, int value) {
+    char buf[16];
+    char* p = buf + sizeof(buf);
+    unsigned int v = 0;
+    if (value < 0) {
+        out.append(QLatin1Char('-'));
+        v = static_cast<unsigned int>(-(value + 1)) + 1u;
+    } else {
+        v = static_cast<unsigned int>(value);
+    }
+    do {
+        *--p = static_cast<char>('0' + (v % 10u));
+        v /= 10u;
+    } while (v != 0u);
+    out.append(QLatin1StringView(p, static_cast<qsizetype>((buf + sizeof(buf)) - p)));
+}
+} // namespace detail
+
 inline PortalCatalog parsePortalCatalogJson(const QJsonObject& catObj, bool defaultLoading) {
     PortalCatalog cat;
-    cat.loggedIn = catObj.value(QStringLiteral("loggedIn")).toBool();
-    cat.authKnown = catObj.value(QStringLiteral("authKnown")).toBool();
-    cat.hasSignInModal = catObj.value(QStringLiteral("hasSignInModal")).toBool();
-    cat.loading = catObj.value(QStringLiteral("loading")).toBool(defaultLoading);
-    for (const auto& sVal : catObj.value(QStringLiteral("sections")).toArray()) {
+    cat.loggedIn = catObj.value(QLatin1StringView("loggedIn")).toBool();
+    cat.authKnown = catObj.value(QLatin1StringView("authKnown")).toBool();
+    cat.hasSignInModal = catObj.value(QLatin1StringView("hasSignInModal")).toBool();
+    cat.loading = catObj.value(QLatin1StringView("loading")).toBool(defaultLoading);
+    const QJsonArray sectionsArr = catObj.value(QLatin1StringView("sections")).toArray();
+    cat.sections.reserve(sectionsArr.size());
+    for (const auto& sVal : sectionsArr) {
         const auto sObj = sVal.toObject();
         PortalSection sec;
-        sec.title = sObj.value(QStringLiteral("title")).toString();
-        for (const auto& tVal : sObj.value(QStringLiteral("tiles")).toArray()) {
+        sec.title = sObj.value(QLatin1StringView("title")).toString();
+        const QJsonArray tilesArr = sObj.value(QLatin1StringView("tiles")).toArray();
+        sec.tiles.reserve(tilesArr.size());
+        for (const auto& tVal : tilesArr) {
             const auto tObj = tVal.toObject();
             PortalTile tile;
-            tile.sectionIdx = tObj.value(QStringLiteral("sectionIdx")).toInt();
-            tile.tileIdx = tObj.value(QStringLiteral("tileIdx")).toInt();
-            tile.title = tObj.value(QStringLiteral("title")).toString();
-            tile.subtitle = tObj.value(QStringLiteral("subtitle")).toString();
-            tile.duration = tObj.value(QStringLiteral("duration")).toString();
-            tile.thumbnailUrl = tObj.value(QStringLiteral("thumbnailUrl")).toString();
-            tile.progress = tObj.value(QStringLiteral("progress")).toDouble();
+            tile.sectionIdx = tObj.value(QLatin1StringView("sectionIdx")).toInt();
+            tile.tileIdx = tObj.value(QLatin1StringView("tileIdx")).toInt();
+            tile.title = tObj.value(QLatin1StringView("title")).toString();
+            tile.subtitle = tObj.value(QLatin1StringView("subtitle")).toString();
+            tile.duration = tObj.value(QLatin1StringView("duration")).toString();
+            tile.thumbnailUrl = tObj.value(QLatin1StringView("thumbnailUrl")).toString();
+            tile.progress = tObj.value(QLatin1StringView("progress")).toDouble();
             sec.tiles.append(std::move(tile));
         }
         cat.sections.append(std::move(sec));
@@ -39,27 +62,34 @@ inline PortalCatalog parsePortalCatalogJson(const QJsonObject& catObj, bool defa
 }
 
 inline QString effectiveCatalogSignature(const PortalCatalog& cat) {
-    QString sig;
-    sig.reserve(512);
-    sig += QString::number(cat.authKnown ? 1 : 0);
-    sig += QLatin1Char('|');
-    sig += QString::number(cat.loggedIn ? 1 : 0);
-    sig += QLatin1Char('|');
-    sig += QString::number(cat.loading ? 1 : 0);
+    qsizetype est = 8;
     for (const auto& sec : cat.sections) {
-        sig += QLatin1String("\nS:");
-        sig += sec.title;
+        est += 3 + sec.title.size();
         for (const auto& t : sec.tiles) {
-            sig += QLatin1String("\nT:");
-            sig += t.title;
-            sig += QLatin1Char('|');
-            sig += t.subtitle;
-            sig += QLatin1Char('|');
-            sig += t.duration;
-            sig += QLatin1Char('|');
-            sig += t.thumbnailUrl;
-            sig += QLatin1Char('|');
-            sig += QString::number(static_cast<int>(std::lround(t.progress * 100.0)));
+            est += 10 + t.title.size() + t.subtitle.size() + t.duration.size() + t.thumbnailUrl.size();
+        }
+    }
+    QString sig;
+    sig.reserve(est);
+    sig.append(cat.authKnown ? QLatin1Char('1') : QLatin1Char('0'));
+    sig.append(QLatin1Char('|'));
+    sig.append(cat.loggedIn ? QLatin1Char('1') : QLatin1Char('0'));
+    sig.append(QLatin1Char('|'));
+    sig.append(cat.loading ? QLatin1Char('1') : QLatin1Char('0'));
+    for (const auto& sec : cat.sections) {
+        sig.append(QLatin1StringView("\nS:"));
+        sig.append(sec.title);
+        for (const auto& t : sec.tiles) {
+            sig.append(QLatin1StringView("\nT:"));
+            sig.append(t.title);
+            sig.append(QLatin1Char('|'));
+            sig.append(t.subtitle);
+            sig.append(QLatin1Char('|'));
+            sig.append(t.duration);
+            sig.append(QLatin1Char('|'));
+            sig.append(t.thumbnailUrl);
+            sig.append(QLatin1Char('|'));
+            detail::appendIntAscii(sig, static_cast<int>(std::lround(t.progress * 100.0)));
         }
     }
     return sig;
@@ -67,16 +97,18 @@ inline QString effectiveCatalogSignature(const PortalCatalog& cat) {
 
 inline PortalDialogState parsePortalDialogJson(const QJsonObject& dObj) {
     PortalDialogState ds;
-    ds.open = dObj.value(QStringLiteral("open")).toBool();
-    ds.title = dObj.value(QStringLiteral("title")).toString();
-    ds.description = dObj.value(QStringLiteral("description")).toString();
-    ds.imageUrl = dObj.value(QStringLiteral("imageUrl")).toString();
-    for (const auto& aVal : dObj.value(QStringLiteral("actions")).toArray()) {
+    ds.open = dObj.value(QLatin1StringView("open")).toBool();
+    ds.title = dObj.value(QLatin1StringView("title")).toString();
+    ds.description = dObj.value(QLatin1StringView("description")).toString();
+    ds.imageUrl = dObj.value(QLatin1StringView("imageUrl")).toString();
+    const QJsonArray actionsArr = dObj.value(QLatin1StringView("actions")).toArray();
+    ds.actions.reserve(actionsArr.size());
+    for (const auto& aVal : actionsArr) {
         const auto aObj = aVal.toObject();
         PortalDialogAction act;
-        act.index = aObj.value(QStringLiteral("index")).toInt();
-        act.label = aObj.value(QStringLiteral("label")).toString();
-        act.kind = aObj.value(QStringLiteral("kind")).toString();
+        act.index = aObj.value(QLatin1StringView("index")).toInt();
+        act.label = aObj.value(QLatin1StringView("label")).toString();
+        act.kind = aObj.value(QLatin1StringView("kind")).toString();
         ds.actions.append(std::move(act));
     }
     return ds;
@@ -84,17 +116,17 @@ inline PortalDialogState parsePortalDialogJson(const QJsonObject& dObj) {
 
 inline PlayerState parsePlayerStateJson(const QJsonObject& pObj) {
     PlayerState st;
-    st.hasVideo = pObj.value(QStringLiteral("hasVideo")).toBool();
-    st.paused = pObj.value(QStringLiteral("paused")).toBool(true);
-    st.buffering = pObj.value(QStringLiteral("buffering")).toBool();
-    st.currentTime = pObj.value(QStringLiteral("currentTime")).toDouble();
-    st.duration = pObj.value(QStringLiteral("duration")).toDouble();
-    st.isLive = pObj.value(QStringLiteral("isLive")).toBool();
-    st.muted = pObj.value(QStringLiteral("muted")).toBool();
-    st.volume = std::clamp(pObj.value(QStringLiteral("volume")).toDouble(1.0), 0.0, 1.0);
-    st.playbackRate = pObj.value(QStringLiteral("playbackRate")).toDouble(1.0);
-    st.videoHeight = pObj.value(QStringLiteral("videoHeight")).toInt();
-    st.errorMessage = pObj.value(QStringLiteral("errorMessage")).toString();
+    st.hasVideo = pObj.value(QLatin1StringView("hasVideo")).toBool();
+    st.paused = pObj.value(QLatin1StringView("paused")).toBool(true);
+    st.buffering = pObj.value(QLatin1StringView("buffering")).toBool();
+    st.currentTime = pObj.value(QLatin1StringView("currentTime")).toDouble();
+    st.duration = pObj.value(QLatin1StringView("duration")).toDouble();
+    st.isLive = pObj.value(QLatin1StringView("isLive")).toBool();
+    st.muted = pObj.value(QLatin1StringView("muted")).toBool();
+    st.volume = std::clamp(pObj.value(QLatin1StringView("volume")).toDouble(1.0), 0.0, 1.0);
+    st.playbackRate = pObj.value(QLatin1StringView("playbackRate")).toDouble(1.0);
+    st.videoHeight = pObj.value(QLatin1StringView("videoHeight")).toInt();
+    st.errorMessage = pObj.value(QLatin1StringView("errorMessage")).toString();
     return st;
 }
 

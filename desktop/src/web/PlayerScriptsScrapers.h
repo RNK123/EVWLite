@@ -180,7 +180,6 @@ inline QString playerEnhancerScrapersJs() {
       const tiles = [];
       buttons.forEach((btn, tIdx) => {
         const img = btn.querySelector('.inner-tile img');
-        if (img && img.loading === 'lazy') img.loading = 'eager';
         const thumb = img ? (img.currentSrc || img.src || img.getAttribute('data-src') || '') : '';
         let duration = '';
         btn.querySelectorAll('.inner-tile .absolute').forEach(el => {
@@ -434,18 +433,16 @@ inline QString playerEnhancerScrapersJs() {
       .find(d => d.id !== 'cookiescript_injected' && !d.querySelector('input[type="email"]')) || null;
   }
 
+  const expandedReadMoreBtns = new WeakSet();
   function scrapeDialogState() {
     const dlg = findEventDialog();
     if (!dlg) {
       return { open: false, title: '', description: '', imageUrl: '', actions: [] };
     }
-    const expandTries = dlg.__evwExpandTries || 0;
-    if (expandTries < 4) {
-      const rmBtn = Array.from(dlg.querySelectorAll('button, a')).find(b => /^read\s*more$/i.test((b.textContent || '').trim()));
-      if (rmBtn) {
-        dlg.__evwExpandTries = expandTries + 1;
-        rmBtn.click();
-      }
+    const rmBtn = Array.from(dlg.querySelectorAll('button, a')).find(b => /^read\s*more$/i.test((b.textContent || '').trim()));
+    if (rmBtn && !expandedReadMoreBtns.has(rmBtn)) {
+      expandedReadMoreBtns.add(rmBtn);
+      rmBtn.click();
     }
     const h = dlg.querySelector('h1, h2');
     const title = h ? h.textContent.trim() : '';

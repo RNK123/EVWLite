@@ -11,6 +11,147 @@
 namespace evw {
 
 namespace {
+
+inline bool isAsciiDigitCh(char16_t u) noexcept {
+    return u >= u'0' && u <= u'9';
+}
+
+inline char16_t toAsciiLowerCh(char16_t u) noexcept {
+    return (u >= u'A' && u <= u'Z') ? static_cast<char16_t>(u + 32) : u;
+}
+
+inline bool startsWithAsciiCI(QStringView sv, QLatin1StringView lit) noexcept {
+    if (sv.size() < lit.size()) return false;
+    for (qsizetype i = 0; i < lit.size(); ++i) {
+        if (toAsciiLowerCh(sv[i].unicode()) != static_cast<char16_t>(lit[i].toLatin1())) return false;
+    }
+    return true;
+}
+
+// Parses ^(evw|kot)(\d+)(?:-matches)?$ case-insensitively with zero allocations.
+bool parseEventSlug(QStringView slug, bool& isEvw, int& num) noexcept {
+    if (slug.size() < 4) return false;
+    if (startsWithAsciiCI(slug, QLatin1StringView("evw"))) {
+        isEvw = true;
+    } else if (startsWithAsciiCI(slug, QLatin1StringView("kot"))) {
+        isEvw = false;
+    } else {
+        return false;
+    }
+    qsizetype i = 3;
+    int val = 0;
+    const qsizetype digitStart = i;
+    while (i < slug.size() && isAsciiDigitCh(slug[i].unicode())) {
+        val = val * 10 + (slug[i].unicode() - u'0');
+        ++i;
+    }
+    if (i == digitStart) return false;
+    if (i < slug.size()) {
+        const QStringView rest = slug.sliced(i);
+        if (rest.size() != 8 || !startsWithAsciiCI(rest, QLatin1StringView("-matches"))) {
+            return false;
+        }
+    }
+    num = val;
+    return true;
+}
+
+// Strips ^(?:evw|kott)\d*-?athletes?- case-insensitively; returns true if matched.
+bool stripAthletePrefix(QStringView& sv) noexcept {
+    qsizetype i = 0;
+    if (startsWithAsciiCI(sv, QLatin1StringView("evw"))) {
+        i = 3;
+    } else if (startsWithAsciiCI(sv, QLatin1StringView("kott"))) {
+        i = 4;
+    } else {
+        return false;
+    }
+    while (i < sv.size() && isAsciiDigitCh(sv[i].unicode())) ++i;
+    if (i < sv.size() && sv[i] == QLatin1Char('-')) ++i;
+    const QStringView rest = sv.sliced(i);
+    if (startsWithAsciiCI(rest, QLatin1StringView("athletes-"))) {
+        sv = rest.sliced(9);
+        return true;
+    }
+    if (startsWithAsciiCI(rest, QLatin1StringView("athlete-"))) {
+        sv = rest.sliced(8);
+        return true;
+    }
+    return false;
+}
+
+// Strips (?:-\d+x\d+|[-_]\d+)$ from the end of sv.
+void stripAthleteSuffix(QStringView& sv) noexcept {
+    const qsizetype n = sv.size();
+    if (n < 2) return;
+    qsizetype i = n;
+    while (i > 0 && isAsciiDigitCh(sv[i - 1].unicode())) --i;
+    if (i == n || i == 0) return;
+    const char16_t sep = sv[i - 1].unicode();
+    if (sep == u'-' || sep == u'_') {
+        sv = sv.left(i - 1);
+        return;
+    }
+    if (sep == u'x' || sep == u'X') {
+        qsizetype j = i - 1;
+        while (j > 0 && isAsciiDigitCh(sv[j - 1].unicode())) --j;
+        if (j < i - 1 && j > 0 && sv[j - 1] == QLatin1Char('-')) {
+            sv = sv.left(j - 1);
+        }
+    }
+}
+
+bool appendDecodedEntity(QStringView text, qsizetype amp, qsizetype& nextPos, QString& out) noexcept {
+    const qsizetype semi = text.indexOf(QLatin1Char(';'), amp + 1);
+    if (semi <= amp + 1 || semi - amp > 10) return false;
+    const QStringView ent = text.sliced(amp + 1, semi - amp - 1);
+    if (ent.startsWith(QLatin1Char('#'))) {
+        bool ok = false;
+        uint code = 0;
+        if (ent.size() >= 2 && (ent[1] == QLatin1Char('x') || ent[1] == QLatin1Char('X'))) {
+            code = ent.sliced(2).toUInt(&ok, 16);
+        } else {
+            code = ent.sliced(1).toUInt(&ok, 10);
+        }
+        if (ok && code > 0 && code <= 0x10FFFF) {
+            if (code <= 0xFFFF) {
+                out += QChar(static_cast<char16_t>(code));
+            } else {
+                out += QChar::fromUcs4(code);
+            }
+            nextPos = semi + 1;
+            return true;
+        }
+        return false;
+    }
+    static constexpr struct {
+        QLatin1StringView name;
+        char16_t ch;
+    } kNamed[] = {
+        {QLatin1StringView("amp"),    u'&'},
+        {QLatin1StringView("lt"),     u'<'},
+        {QLatin1StringView("gt"),     u'>'},
+        {QLatin1StringView("quot"),   u'"'},
+        {QLatin1StringView("apos"),   u'\''},
+        {QLatin1StringView("nbsp"),   u' '},
+        {QLatin1StringView("ndash"),  u'\u2013'},
+        {QLatin1StringView("mdash"),  u'\u2014'},
+        {QLatin1StringView("rsquo"),  u'\u2019'},
+        {QLatin1StringView("lsquo"),  u'\u2018'},
+        {QLatin1StringView("rdquo"),  u'\u201D'},
+        {QLatin1StringView("ldquo"),  u'\u201C'},
+        {QLatin1StringView("hellip"), u'\u2026'},
+    };
+    for (const auto& item : kNamed) {
+        if (ent == item.name) {
+            out += QChar(item.ch);
+            nextPos = semi + 1;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool isHiddenAllDevices(QStringView tag) {
     return tag.contains(QLatin1String("av-desktop-hide"), Qt::CaseInsensitive) &&
            tag.contains(QLatin1String("av-medium-hide"), Qt::CaseInsensitive) &&
@@ -129,40 +270,59 @@ QString decodeHtmlEntities(QString text) {
 }
 
 QString stripHtmlTags(const QString& html) {
-    const qsizetype firstLt = html.indexOf(QLatin1Char('<'));
-    if (firstLt < 0) {
-        return decodeHtmlEntities(html).simplified();
-    }
     const qsizetype n = html.size();
+    if (n == 0) return {};
+
     QString out;
     out.reserve(n);
-    out += QStringView(html).left(firstLt);
-    qsizetype i = firstLt;
+    const QStringView hv(html);
+    bool pendingSpace = false;
+
+    auto emitChar = [&](QChar c) {
+        if (c.isSpace()) {
+            if (!out.isEmpty()) pendingSpace = true;
+        } else {
+            if (pendingSpace) {
+                out.append(QLatin1Char(' '));
+                pendingSpace = false;
+            }
+            out.append(c);
+        }
+    };
+
+    QString entityTmp;
+    qsizetype i = 0;
     while (i < n) {
-        if (html[i] == QLatin1Char('<')) {
-            const qsizetype gt = html.indexOf(QLatin1Char('>'), i + 1);
+        const QChar c = hv[i];
+        if (c == QLatin1Char('<')) {
+            const qsizetype gt = hv.indexOf(QLatin1Char('>'), i + 1);
             if (gt >= 0) {
                 if (gt > i + 1) {
-                    out += QLatin1Char(' ');
+                    if (!out.isEmpty()) pendingSpace = true;
                     i = gt + 1;
                     continue;
                 }
-            } else {
-                // Dangling opening tag at end of string: <[a-zA-Z/][^>]*$
-                if (i + 1 < n) {
-                    const QChar next = html[i + 1];
-                    if ((next >= QLatin1Char('a') && next <= QLatin1Char('z')) ||
-                        (next >= QLatin1Char('A') && next <= QLatin1Char('Z')) ||
-                        next == QLatin1Char('/')) {
-                        out += QLatin1Char(' ');
-                        break;
-                    }
+            } else if (i + 1 < n) {
+                const QChar next = hv[i + 1];
+                if ((next >= QLatin1Char('a') && next <= QLatin1Char('z')) ||
+                    (next >= QLatin1Char('A') && next <= QLatin1Char('Z')) ||
+                    next == QLatin1Char('/')) {
+                    break;
                 }
             }
+        } else if (c == QLatin1Char('&')) {
+            entityTmp.clear();
+            qsizetype nextPos = i;
+            if (appendDecodedEntity(hv, i, nextPos, entityTmp)) {
+                for (const QChar ec : entityTmp) emitChar(ec);
+                i = nextPos;
+                continue;
+            }
         }
-        out += html[i++];
+        emitChar(c);
+        ++i;
     }
-    return decodeHtmlEntities(std::move(out)).simplified();
+    return out;
 }
 
 QVector<EventSummary> parseEventsList(const QByteArray& wpJson) {
@@ -170,25 +330,23 @@ QVector<EventSummary> parseEventsList(const QByteArray& wpJson) {
     const auto doc = QJsonDocument::fromJson(wpJson);
     if (!doc.isArray()) return list;
 
-    static const QRegularExpression slugRe(
-        QStringLiteral("^(evw|kot)(\\d+)(?:-matches)?$"),
-        QRegularExpression::CaseInsensitiveOption);
+    const QJsonArray arr = doc.array();
+    list.reserve(arr.size());
 
-    for (const auto& val : doc.array()) {
+    for (const auto& val : arr) {
         if (!val.isObject()) continue;
         const auto obj = val.toObject();
-        const QString slug = obj.value(QStringLiteral("slug")).toString().trimmed();
-        const auto m = slugRe.match(slug);
-        if (!m.hasMatch()) continue;
+        const QString slug = obj.value(QLatin1StringView("slug")).toString().trimmed();
+        bool isEvw = false;
+        int num = 0;
+        if (!parseEventSlug(slug, isEvw, num)) continue;
 
         EventSummary ev;
-        ev.id = obj.value(QStringLiteral("id")).toInt();
+        ev.id = obj.value(QLatin1StringView("id")).toInt();
         ev.slug = slug;
-        ev.title = decodeHtmlEntities(obj.value(QStringLiteral("title")).toObject().value(QStringLiteral("rendered")).toString().trimmed());
-
-        const QString promo = m.captured(1).toLower();
-        const int num = m.captured(2).toInt();
-        ev.sortOrder = (promo == QLatin1String("evw") ? 10000 : 0) + num;
+        ev.title = decodeHtmlEntities(
+            obj.value(QLatin1StringView("title")).toObject().value(QLatin1StringView("rendered")).toString().trimmed());
+        ev.sortOrder = (isEvw ? 10000 : 0) + num;
         list.append(std::move(ev));
     }
 
@@ -210,11 +368,12 @@ EventDetail parseEventDetail(const QByteArray& wpJson) {
         return detail;
     }
 
-    detail.id = obj.value(QStringLiteral("id")).toInt();
-    detail.slug = obj.value(QStringLiteral("slug")).toString();
-    detail.title = decodeHtmlEntities(obj.value(QStringLiteral("title")).toObject().value(QStringLiteral("rendered")).toString().trimmed());
+    detail.id = obj.value(QLatin1StringView("id")).toInt();
+    detail.slug = obj.value(QLatin1StringView("slug")).toString();
+    detail.title = decodeHtmlEntities(
+        obj.value(QLatin1StringView("title")).toObject().value(QLatin1StringView("rendered")).toString().trimmed());
 
-    const QString rawHtml = obj.value(QStringLiteral("content")).toObject().value(QStringLiteral("rendered")).toString();
+    const QString rawHtml = obj.value(QLatin1StringView("content")).toObject().value(QLatin1StringView("rendered")).toString();
     const QString html = stripHiddenAviaSections(rawHtml);
 
     // Extract "Live on ..." date line
@@ -449,10 +608,6 @@ QVector<ResultEvent> parseResultsWpJson(const QByteArray& wpJson) {
         QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
     static const QRegularExpression matchLineRe(
         QStringLiteral("^(.+?)\\s+(\\d+\\s*-\\s*\\d+)\\s+(.+)$"));
-    static const QRegularExpression brRe(
-        QStringLiteral("<br\\s*/?>"), QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression closePRe(
-        QStringLiteral("</p>"), QRegularExpression::CaseInsensitiveOption);
 
     struct HeadingPos {
         qsizetype start;
@@ -483,17 +638,38 @@ QVector<ResultEvent> parseResultsWpJson(const QByteArray& wpJson) {
         }
 
         auto tbit = textblockRe.globalMatchView(chunk);
+        QVector<QString> lines;
         while (tbit.hasNext()) {
-            QString blockHtml = tbit.next().captured(1);
-            blockHtml.replace(brRe, QStringLiteral("\n"));
-            blockHtml.replace(closePRe, QStringLiteral("\n"));
-            const QStringList rawLines = blockHtml.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-
-            QVector<QString> lines;
-            lines.reserve(rawLines.size());
-            for (const QString& rl : rawLines) {
-                QString cleaned = stripHtmlTags(rl);
-                if (!cleaned.isEmpty()) lines.append(std::move(cleaned));
+            const QStringView blockView = tbit.next().capturedView(1);
+            lines.clear();
+            const qsizetype bLen = blockView.size();
+            qsizetype lineStart = 0;
+            for (qsizetype bi = 0; bi <= bLen; ++bi) {
+                bool isBreak = (bi == bLen);
+                qsizetype skip = 0;
+                if (!isBreak && blockView[bi] == QLatin1Char('<')) {
+                    if (startsWithAsciiCI(blockView.sliced(bi), QLatin1StringView("<br"))) {
+                        const qsizetype gt = blockView.indexOf(QLatin1Char('>'), bi + 3);
+                        if (gt >= 0 && gt - bi <= 6) {
+                            isBreak = true;
+                            skip = (gt - bi) + 1;
+                        }
+                    } else if (startsWithAsciiCI(blockView.sliced(bi), QLatin1StringView("</p>"))) {
+                        isBreak = true;
+                        skip = 4;
+                    }
+                } else if (!isBreak && blockView[bi] == QLatin1Char('\n')) {
+                    isBreak = true;
+                    skip = 1;
+                }
+                if (isBreak) {
+                    if (bi > lineStart) {
+                        QString cleaned = stripHtmlTags(blockView.sliced(lineStart, bi - lineStart).toString());
+                        if (!cleaned.isEmpty()) lines.append(std::move(cleaned));
+                    }
+                    lineStart = bi + skip;
+                    if (skip > 1) bi += (skip - 1);
+                }
             }
 
             // Avoid matching line li+1 twice by caching the next match result
@@ -538,52 +714,68 @@ QHash<QString, QString> parseAthleteMediaJson(const QByteArray& wpJson) {
     const auto doc = QJsonDocument::fromJson(wpJson);
     if (!doc.isArray()) return map;
 
-    static const QRegularExpression prefixRe(
-        QStringLiteral("^(?:evw|kott)\\d*-?athletes?-"),
-        QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression suffixRe(
-        QStringLiteral("(?:-\\d+x\\d+|[-_]\\d+)$"),
-        QRegularExpression::CaseInsensitiveOption);
+    const QJsonArray arr = doc.array();
+    map.reserve(arr.size() * 2);
 
-    for (const auto& val : doc.array()) {
+    for (const auto& val : arr) {
         if (!val.isObject()) continue;
         const auto obj = val.toObject();
-        QString title = decodeHtmlEntities(
-            obj.value(QStringLiteral("title")).toObject().value(QStringLiteral("rendered")).toString().trimmed());
-        const QString url = obj.value(QStringLiteral("source_url")).toString().trimmed();
-        if (title.isEmpty() || url.isEmpty()) continue;
+        const QString rawTitle = obj.value(QLatin1StringView("title")).toObject().value(QLatin1StringView("rendered")).toString().trimmed();
+        const QString url = obj.value(QLatin1StringView("source_url")).toString().trimmed();
+        if (rawTitle.isEmpty() || url.isEmpty()) continue;
 
-        const bool hasAthletePrefix = prefixRe.match(title).hasMatch();
+        const QString title = rawTitle.contains(QLatin1Char('&')) ? decodeHtmlEntities(rawTitle) : rawTitle;
+        QStringView tv(title);
+        const bool hasAthletePrefix = stripAthletePrefix(tv);
         if (!hasAthletePrefix) {
-            const QString low = title.toLower();
-            if (low.contains(QLatin1String(" vs ")) || low.contains(QLatin1String("evw")) ||
-                low.contains(QLatin1String("kott")) || low.contains(QLatin1String("banner")) ||
-                low.contains(QLatin1String("logo")) || low.contains(QLatin1String("sponsor")) ||
-                low.contains(QLatin1String("poster")) || low.contains(QLatin1String("ticket")) ||
-                low.contains(QLatin1String("pass")) || low.contains(QLatin1String("card")) ||
-                low.contains(QLatin1String("shirt")) || low.contains(QLatin1String("merch"))) {
+            if (tv.contains(QLatin1StringView(" vs "), Qt::CaseInsensitive) ||
+                tv.contains(QLatin1StringView("evw"), Qt::CaseInsensitive) ||
+                tv.contains(QLatin1StringView("kott"), Qt::CaseInsensitive) ||
+                tv.contains(QLatin1StringView("banner"), Qt::CaseInsensitive) ||
+                tv.contains(QLatin1StringView("logo"), Qt::CaseInsensitive) ||
+                tv.contains(QLatin1StringView("sponsor"), Qt::CaseInsensitive) ||
+                tv.contains(QLatin1StringView("poster"), Qt::CaseInsensitive) ||
+                tv.contains(QLatin1StringView("ticket"), Qt::CaseInsensitive) ||
+                tv.contains(QLatin1StringView("pass"), Qt::CaseInsensitive) ||
+                tv.contains(QLatin1StringView("card"), Qt::CaseInsensitive) ||
+                tv.contains(QLatin1StringView("shirt"), Qt::CaseInsensitive) ||
+                tv.contains(QLatin1StringView("merch"), Qt::CaseInsensitive)) {
                 continue;
             }
         }
+        stripAthleteSuffix(tv);
 
-        title.remove(prefixRe);
-        title.remove(suffixRe);
-
-        const QString norm = normalizeAthleteName(title);
+        const QString norm = normalizeAthleteName(tv.toString());
         if (norm.isEmpty()) continue;
 
         if (!map.contains(norm)) map.insert(norm, url);
 
-        QString compact = norm;
-        compact.remove(QLatin1Char(' '));
+        const qsizetype firstSpace = norm.indexOf(QLatin1Char(' '));
+        if (firstSpace < 0) continue;
+
+        QString compact;
+        compact.reserve(norm.size());
+        int wordCount = 1;
+        qsizetype lastSpace = firstSpace;
+        for (qsizetype i = 0; i < norm.size(); ++i) {
+            const QChar c = norm[i];
+            if (c == QLatin1Char(' ')) {
+                ++wordCount;
+                lastSpace = i;
+            } else {
+                compact.append(c);
+            }
+        }
         if (!compact.isEmpty() && !map.contains(compact)) {
-            map.insert(compact, url);
+            map.insert(std::move(compact), url);
         }
 
-        const QStringList parts = norm.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-        if (parts.size() >= 2 && parts.size() <= 4) {
-            const QString shortKey = parts.first() + parts.last().left(1);
-            if (!map.contains(shortKey)) map.insert(shortKey, url);
+        if (wordCount >= 2 && wordCount <= 4 && lastSpace + 1 < norm.size()) {
+            QString shortKey;
+            shortKey.reserve(firstSpace + 1);
+            shortKey.append(QStringView(norm).left(firstSpace));
+            shortKey.append(norm[lastSpace + 1]);
+            if (!map.contains(shortKey)) map.insert(std::move(shortKey), url);
         }
     }
     return map;

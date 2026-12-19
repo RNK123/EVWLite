@@ -19,7 +19,7 @@ if(EVWLITE_SANITIZERS)
     add_link_options(-fsanitize=address,undefined)
 endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
-    add_compile_options(-O3 -march=${EVWLITE_MARCH} -mtune=${EVWLITE_TUNE} -flto=auto -fno-plt -fomit-frame-pointer -ffunction-sections -fdata-sections)
+    add_compile_options(-O3 -march=${EVWLITE_MARCH} -mtune=${EVWLITE_TUNE} -flto=auto -fno-plt -fomit-frame-pointer -ffunction-sections -fdata-sections -fvisibility=hidden -fvisibility-inlines-hidden)
     add_link_options(-flto=auto -Wl,--as-needed,-O1,--gc-sections,--strip-all)
 endif()
 

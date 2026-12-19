@@ -23,7 +23,7 @@ int main() {
     ASSERT_TRUE(!evw::matchesHostOrSubdomain(QStringLiteral(".com"), QLatin1String("evwsports.com")));
     ASSERT_TRUE(!evw::matchesHostOrSubdomain(QString(), QLatin1String("evwsports.com")));
 
-    // 2. isProtectedPortalHost: EVW, Kiswe, Stripe (case-insensitive, trimmed), rejects spoofs
+    // 2. isProtectedPortalHost: EVW, Kiswe, Stripe, Google OAuth (case-insensitive, trimmed), rejects spoofs
     ASSERT_TRUE(evw::isProtectedPortalHost(QStringLiteral("live.evwsports.com")));
     ASSERT_TRUE(evw::isProtectedPortalHost(QStringLiteral("  LIVE.EVWSPORTS.COM  ")));
     ASSERT_TRUE(evw::isProtectedPortalHost(QStringLiteral("evwsports.com")));
@@ -32,9 +32,13 @@ int main() {
     ASSERT_TRUE(evw::isProtectedPortalHost(QStringLiteral("stripe.com")));
     ASSERT_TRUE(evw::isProtectedPortalHost(QStringLiteral("js.stripe.com")));
     ASSERT_TRUE(evw::isProtectedPortalHost(QStringLiteral("checkout.stripe.com")));
+    ASSERT_TRUE(evw::isProtectedPortalHost(QStringLiteral("accounts.google.com")));
+    ASSERT_TRUE(evw::isProtectedPortalHost(QStringLiteral("  SUB.ACCOUNTS.GOOGLE.COM  ")));
     ASSERT_TRUE(!evw::isProtectedPortalHost(QStringLiteral("evil-evwsports.com")));
     ASSERT_TRUE(!evw::isProtectedPortalHost(QStringLiteral("fakekiswe.com")));
     ASSERT_TRUE(!evw::isProtectedPortalHost(QStringLiteral("notstripe.com")));
+    ASSERT_TRUE(!evw::isProtectedPortalHost(QStringLiteral("google.com")));
+    ASSERT_TRUE(!evw::isProtectedPortalHost(QStringLiteral("evilaccounts.google.com")));
     ASSERT_TRUE(!evw::isProtectedPortalHost(QString()));
 
     // 3. isTrustedMediaPermissionHost: only EVW + Kiswe (not Stripe or third parties)
@@ -129,8 +133,12 @@ int main() {
     ASSERT_TRUE(scrapers.contains(QLatin1String("const docs = allDocs();")));
     ASSERT_TRUE(scrapers.contains(QLatin1String("getTheoPlayer(docs)")));
     ASSERT_TRUE(scrapers.contains(QLatin1String("getTimelineInfo(v, tp, docs)")));
+    ASSERT_TRUE(!scrapers.contains(QLatin1String("img.loading = 'eager'")));
+    ASSERT_TRUE(scrapers.contains(QLatin1String("expandedReadMoreBtns")));
     ASSERT_TRUE(bridge.contains(QLatin1String("const target = getTheoPlayer() || v;")));
     ASSERT_TRUE(bridge.contains(QLatin1String("target.playbackRate")));
+    ASSERT_TRUE(bridge.contains(QLatin1String("playerStateKey(")));
+    ASSERT_TRUE(bridge.contains(QLatin1String("ensurePlayerDirtyHooks(")));
 
     std::cout << "All EVWLite desktop tracker filter & player script tests passed!\n";
     return 0;

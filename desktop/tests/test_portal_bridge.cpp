@@ -155,7 +155,22 @@ int main() {
 
     ASSERT_TRUE(evw::athleteInitials(QStringLiteral("« Devon » Larratt")) == QLatin1String("DL"));
     ASSERT_TRUE(evw::athleteInitials(QStringLiteral("A")) == QLatin1String("A"));
+    ASSERT_TRUE(evw::athleteInitials(QStringLiteral("Devon \"No Limits\" Larratt")) == QLatin1String("DL"));
+    ASSERT_TRUE(evw::athleteInitials(QStringLiteral("Levan")) == QLatin1String("LE"));
+    ASSERT_TRUE(evw::athleteInitials(QStringLiteral("   ")) == QLatin1String("?"));
     ASSERT_TRUE(evw::formatDivisionWithWeight(QStringLiteral("Femme Middleweight")) == QStringLiteral("Femme Middleweight · 70 kg"));
+    ASSERT_TRUE(evw::formatDivisionWithWeight(QStringLiteral("Super Heavyweight")) == QStringLiteral("Super Heavyweight · 115+ kg"));
+    ASSERT_TRUE(evw::formatDivisionWithWeight(QStringLiteral("95 kg Right")) == QStringLiteral("95 kg Right"));
+
+    // cleanDateSubtitle edge cases
+    ASSERT_TRUE(evw::cleanDateSubtitle(QStringLiteral("  · Dec 19, 2026 17:00Z UTC ·  ")) == QStringLiteral("Dec 19, 2026 17:00"));
+    ASSERT_TRUE(evw::cleanDateSubtitle(QStringLiteral("Dec 19, 2026 17:00:00 UTC · · Istanbul")) == QStringLiteral("Dec 19, 2026 17:00:00 · Istanbul"));
+    ASSERT_TRUE(evw::cleanDateSubtitle(QStringLiteral("Dec 19, 2026 17:00 GMT")) == QStringLiteral("Dec 19, 2026 17:00"));
+    ASSERT_TRUE(evw::cleanDateSubtitle(QStringLiteral("· | •")) == QString());
+
+    // normalizeAthleteName ASCII + Unicode fast/slow paths
+    ASSERT_TRUE(evw::normalizeAthleteName(QStringLiteral("  Devon   Larratt!  ")) == QStringLiteral("devon larratt"));
+    ASSERT_TRUE(evw::normalizeAthleteName(QStringLiteral("Barbora Bajčiová")) == QStringLiteral("barbora bajciova"));
 
     std::cout << "All EVWLite desktop portal bridge & formatter tests passed!\n";
     return 0;
