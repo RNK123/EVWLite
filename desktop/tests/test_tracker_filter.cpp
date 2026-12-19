@@ -126,6 +126,11 @@ int main() {
     ASSERT_TRUE(combined.contains(QLatin1String("playerSnapshotIfChanged()")));
     ASSERT_TRUE(combined.contains(QLatin1String("resetSnapshotCache()")));
     ASSERT_TRUE(combined.contains(QLatin1String("evwlite-player-only")));
+    ASSERT_TRUE(scrapers.contains(QLatin1String("const docs = allDocs();")));
+    ASSERT_TRUE(scrapers.contains(QLatin1String("getTheoPlayer(docs)")));
+    ASSERT_TRUE(scrapers.contains(QLatin1String("getTimelineInfo(v, tp, docs)")));
+    ASSERT_TRUE(bridge.contains(QLatin1String("const target = getTheoPlayer() || v;")));
+    ASSERT_TRUE(bridge.contains(QLatin1String("target.playbackRate")));
 
     std::cout << "All EVWLite desktop tracker filter & player script tests passed!\n";
     return 0;

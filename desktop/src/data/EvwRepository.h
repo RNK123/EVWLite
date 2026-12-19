@@ -48,9 +48,14 @@ private:
                   const QString& context,
                   const std::function<void()>& onFinished = nullptr);
 
+    struct CachedPixmap {
+        QPixmap pixmap;
+        int maxDim = 0;
+    };
+
     QNetworkAccessManager m_nam;
     CacheStore m_cache;
-    QCache<QString, QPixmap> m_pixmapCache;
+    QCache<QString, CachedPixmap> m_pixmapCache;
     QCache<QString, QPixmap> m_scaledCache;
     QSet<QString> m_inFlightImages;
     QSet<QString> m_inFlightFetches;

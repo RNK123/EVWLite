@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -148,6 +149,17 @@ inline bool isTrustedReleaseUrl(const QUrl& url) {
         || host.endsWith(QLatin1String(".githubusercontent.com"));
 }
 
+inline bool isSafeReleaseAssetName(const QString& name) {
+    if (name.isEmpty() || name == QLatin1String(".")) return false;
+    if (name.contains(QLatin1Char('/'))
+        || name.contains(QLatin1Char('\\'))
+        || name.contains(QStringLiteral(".."))
+        || name.contains(QLatin1Char('\0'))) {
+        return false;
+    }
+    return QFileInfo(name).fileName() == name;
+}
+
 inline ReleaseInfo parseGitHubReleaseJson(const QByteArray& json) {
     ReleaseInfo info;
     QJsonParseError err{};
@@ -172,7 +184,7 @@ inline ReleaseInfo parseGitHubReleaseJson(const QByteArray& json) {
         asset.name = aObj.value(QStringLiteral("name")).toString().trimmed();
         asset.downloadUrl = aObj.value(QStringLiteral("browser_download_url")).toString().trimmed();
         asset.size = static_cast<qint64>(aObj.value(QStringLiteral("size")).toDouble(0));
-        if (!asset.name.isEmpty() && isTrustedReleaseUrl(QUrl(asset.downloadUrl))) {
+        if (isSafeReleaseAssetName(asset.name) && isTrustedReleaseUrl(QUrl(asset.downloadUrl))) {
             info.assets.push_back(std::move(asset));
         }
     }

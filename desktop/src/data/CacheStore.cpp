@@ -25,6 +25,14 @@ CacheStore::CacheStore(const QString& baseDir) {
 QString CacheStore::jsonPathFor(const QString& key) const {
     QString safe = key;
     safe.replace(QLatin1Char('/'), QLatin1Char('_'));
+    safe.replace(QLatin1Char('\\'), QLatin1Char('_'));
+    safe.replace(QStringLiteral(".."), QStringLiteral("_"));
+    for (QChar& ch : safe) {
+        const ushort u = ch.unicode();
+        if (u < 0x20 || u == 0x7f) {
+            ch = QLatin1Char('_');
+        }
+    }
     return m_jsonDir + QLatin1Char('/') + safe + QStringLiteral(".cache");
 }
 

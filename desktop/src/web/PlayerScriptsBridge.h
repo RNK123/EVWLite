@@ -364,16 +364,17 @@ inline QString playerEnhancerBridgeJs() {
     const v = activeVideo();
     const key = e.key;
     if (!v) return;
+    const target = getTheoPlayer() || v;
     if (key === ' ' || key === 'k' || key === 'K') {
       e.preventDefault(); e.stopPropagation();
-      const wasPaused = v.paused;
+      const wasPaused = target.paused;
       window.__evwBridge.playPause();
       showOsd(wasPaused ? 'Lecture' : 'Pause');
     } else if (key === 'm' || key === 'M') {
       e.preventDefault(); e.stopPropagation();
-      const wasMuted = !!v.muted || v.volume <= 0.005;
+      const wasMuted = !!target.muted || target.volume <= 0.005;
       window.__evwBridge.toggleMute();
-      showOsd(!wasMuted ? 'Muet' : ('Son ' + Math.round((window.__evwPreferredVol || v.volume || 1) * 100) + '%'));
+      showOsd(!wasMuted ? 'Muet' : ('Son ' + Math.round((window.__evwPreferredVol || target.volume || 1) * 100) + '%'));
     } else if (key === 'f' || key === 'F') {
       e.preventDefault(); e.stopPropagation();
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -382,11 +383,11 @@ inline QString playerEnhancerBridgeJs() {
     else if (key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); window.__evwBridge.seekBy(5); showOsd('+5s'); }
     else if (key === 'j' || key === 'J') { e.preventDefault(); e.stopPropagation(); window.__evwBridge.seekBy(-10); showOsd('-10s'); }
     else if (key === 'l' || key === 'L') { e.preventDefault(); e.stopPropagation(); window.__evwBridge.seekBy(10); showOsd('+10s'); }
-    else if (key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); const baseVol = v.muted ? 0 : v.volume; const nv = Math.min(1, baseVol + 0.05); window.__evwBridge.setVolume(nv); showOsd('Volume ' + Math.round(nv * 100) + '%'); }
-    else if (key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); const baseVol = v.muted ? 0 : v.volume; const nv = Math.max(0, baseVol - 0.05); window.__evwBridge.setVolume(nv); showOsd('Volume ' + Math.round(nv * 100) + '%'); }
+    else if (key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); const baseVol = target.muted ? 0 : target.volume; const nv = Math.min(1, baseVol + 0.05); window.__evwBridge.setVolume(nv); showOsd('Volume ' + Math.round(nv * 100) + '%'); }
+    else if (key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); const baseVol = target.muted ? 0 : target.volume; const nv = Math.max(0, baseVol - 0.05); window.__evwBridge.setVolume(nv); showOsd('Volume ' + Math.round(nv * 100) + '%'); }
     else if (key === '>' || key === '<') {
       e.preventDefault(); e.stopPropagation();
-      const next = Math.max(0.5, Math.min(2.0, v.playbackRate + (key === '>' ? 0.25 : -0.25)));
+      const next = Math.max(0.5, Math.min(2.0, target.playbackRate + (key === '>' ? 0.25 : -0.25)));
       window.__evwBridge.setRate(next);
     } else if (key >= '0' && key <= '9') {
       const info = getTimelineInfo(v);

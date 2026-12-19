@@ -33,6 +33,20 @@ int pixmapCostKb(const QPixmap& px) {
     return static_cast<int>(std::max<qint64>(1, (bytes + 1023) / 1024));
 }
 
+template <typename Map>
+void evictOldestIfFull(Map& map, qsizetype maxSize = 30) {
+    if (map.size() < maxSize) return;
+    auto oldest = map.begin();
+    for (auto it = map.begin(); it != map.end(); ++it) {
+        if (it.value().first < oldest.value().first) {
+            oldest = it;
+        }
+    }
+    if (oldest != map.end()) {
+        map.erase(oldest);
+    }
+}
+
 QNetworkRequest makeRequest(const QString& url) {
     QNetworkRequest req{QUrl(url)};
     req.setHeader(QNetworkRequest::UserAgentHeader,
@@ -188,7 +202,9 @@ void EvwRepository::fetchEventDetail(int eventId, bool forceRefresh) {
                     if (!self) return;
                     self->m_inFlightFetches.remove(key);
                     if (parsed.id > 0) {
-                        if (self->m_eventDetailsMem.size() >= 30) self->m_eventDetailsMem.clear();
+                        if (!self->m_eventDetailsMem.contains(eventId)) {
+                            evictOldestIfFull(self->m_eventDetailsMem, 30);
+                        }
                         self->m_eventDetailsMem.insert(eventId, {QDateTime::currentMSecsSinceEpoch(), parsed});
                     }
                     emit self->eventDetailReady(parsed, false);
@@ -213,7 +229,9 @@ void EvwRepository::fetchEventDetail(int eventId, bool forceRefresh) {
         QMetaObject::invokeMethod(self, [self, key, eventId, stale, parsed, startNetworkFetch]() {
             if (!self) return;
             if (parsed.id > 0) {
-                if (self->m_eventDetailsMem.size() >= 30) self->m_eventDetailsMem.clear();
+                if (!self->m_eventDetailsMem.contains(eventId)) {
+                    evictOldestIfFull(self->m_eventDetailsMem, 30);
+                }
                 self->m_eventDetailsMem.insert(eventId, {QDateTime::currentMSecsSinceEpoch(), parsed});
                 emit self->eventDetailReady(parsed, true);
                 if (!stale) {
@@ -407,8 +425,8 @@ void EvwRepository::fetchAthleteMedia(bool forceRefresh) {
 
 QPixmap EvwRepository::cachedPixmap(const QString& url) const {
     if (url.isEmpty()) return {};
-    if (auto* px = m_pixmapCache.object(url)) {
-        return *px;
+    if (auto* entry = m_pixmapCache.object(url)) {
+        return entry->pixmap;
     }
     return {};
 }
@@ -454,9 +472,9 @@ QPixmap EvwRepository::cachedCircularAvatar(const QString& url, int diameter, co
 
 void EvwRepository::requestImage(const QString& url, int maxDim) {
     if (url.isEmpty()) return;
-    const QPixmap existing = cachedPixmap(url);
-    if (!existing.isNull()) {
-        emit imageReady(url, existing);
+    if (auto* entry = m_pixmapCache.object(url);
+        entry && !entry->pixmap.isNull() && entry->maxDim >= maxDim) {
+        emit imageReady(url, entry->pixmap);
         return;
     }
     if (m_inFlightImages.contains(url)) return;
@@ -469,11 +487,14 @@ void EvwRepository::requestImage(const QString& url, int maxDim) {
         if (!disk.isEmpty()) {
             const QImage img = decodeScaledImage(disk, maxDim);
             if (!img.isNull()) {
-                QMetaObject::invokeMethod(self, [self, url, img]() {
+                QMetaObject::invokeMethod(self, [self, url, maxDim, img]() {
                     if (!self) return;
                     self->m_inFlightImages.remove(url);
                     const QPixmap px = QPixmap::fromImage(img, Qt::NoFormatConversion);
-                    self->m_pixmapCache.insert(url, new QPixmap(px), pixmapCostKb(px));
+                    const auto* existing = self->m_pixmapCache.object(url);
+                    if (!existing || existing->maxDim <= maxDim) {
+                        self->m_pixmapCache.insert(url, new CachedPixmap{px, maxDim}, pixmapCostKb(px));
+                    }
                     emit self->imageReady(url, px);
                 }, Qt::QueuedConnection);
                 return;
@@ -496,12 +517,15 @@ void EvwRepository::requestImage(const QString& url, int maxDim) {
                     if (!img.isNull()) {
                         cache.saveImage(url, bytes);
                     }
-                    QMetaObject::invokeMethod(self, [self, url, img]() {
+                    QMetaObject::invokeMethod(self, [self, url, maxDim, img]() {
                         if (!self) return;
                         self->m_inFlightImages.remove(url);
                         if (!img.isNull()) {
                             const QPixmap px = QPixmap::fromImage(img, Qt::NoFormatConversion);
-                            self->m_pixmapCache.insert(url, new QPixmap(px), pixmapCostKb(px));
+                            const auto* existing = self->m_pixmapCache.object(url);
+                            if (!existing || existing->maxDim <= maxDim) {
+                                self->m_pixmapCache.insert(url, new CachedPixmap{px, maxDim}, pixmapCostKb(px));
+                            }
                             emit self->imageReady(url, px);
                         }
                     }, Qt::QueuedConnection);

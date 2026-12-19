@@ -18,6 +18,7 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace evw {
 
@@ -605,12 +606,12 @@ void PlayerControlBar::updateState(const PlayerState& st) {
     }
 
     {
+        static constexpr double kRates[] = {0.5, 0.75, 1.0, 1.25, 1.5, 2.0};
+        const int count = std::min(m_speedCombo->count(), static_cast<int>(std::size(kRates)));
         int bestIdx = 2;
         double bestDiff = 99.0;
-        for (int i = 0; i < m_speedCombo->count(); ++i) {
-            QString t = m_speedCombo->itemText(i);
-            t.remove(QLatin1Char('x'));
-            const double diff = std::abs(t.toDouble() - st.playbackRate);
+        for (int i = 0; i < count; ++i) {
+            const double diff = std::abs(kRates[i] - st.playbackRate);
             if (diff < bestDiff) {
                 bestDiff = diff;
                 bestIdx = i;

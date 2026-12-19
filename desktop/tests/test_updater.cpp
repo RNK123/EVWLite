@@ -64,6 +64,21 @@ int main() {
                 "name": "untrusted.AppImage",
                 "browser_download_url": "https://attacker.invalid/untrusted.AppImage",
                 "size": 100
+            },
+            {
+                "name": "../evil.AppImage",
+                "browser_download_url": "https://github.com/RNK123/EVWLite/releases/download/v1.2.0/evil.AppImage",
+                "size": 100
+            },
+            {
+                "name": "sub/evil.pkg.tar.zst",
+                "browser_download_url": "https://github.com/RNK123/EVWLite/releases/download/v1.2.0/evil.pkg.tar.zst",
+                "size": 100
+            },
+            {
+                "name": "bad\\evil.AppImage",
+                "browser_download_url": "https://github.com/RNK123/EVWLite/releases/download/v1.2.0/bad.AppImage",
+                "size": 100
             }
         ]
     })JSON";
@@ -71,7 +86,7 @@ int main() {
     const evw::ReleaseInfo rel = evw::parseGitHubReleaseJson(sampleJson);
     CHECK(rel.valid());
     CHECK(rel.version == QStringLiteral("1.2.0"));
-    CHECK(rel.assets.size() == 4); // untrusted URL filtered out
+    CHECK(rel.assets.size() == 4); // untrusted URL and traversal names filtered out
 
     const auto appImg = evw::selectDesktopAsset(rel, evw::InstallKind::AppImage);
     CHECK(appImg.has_value());
@@ -91,6 +106,32 @@ int main() {
 
     const auto shaAsset = evw::findSha256SumsAsset(rel);
     CHECK(shaAsset.has_value());
+
+    // 3b. Direct asset-name safety & fail-closed missing SHA256SUMS.txt checks
+    CHECK(evw::isSafeReleaseAssetName(QStringLiteral("EVWLite-1.2.0-x86_64.AppImage")));
+    CHECK(!evw::isSafeReleaseAssetName(QString()));
+    CHECK(!evw::isSafeReleaseAssetName(QStringLiteral(".")));
+    CHECK(!evw::isSafeReleaseAssetName(QStringLiteral("../evil.AppImage")));
+    CHECK(!evw::isSafeReleaseAssetName(QStringLiteral("sub/evil.pkg.tar.zst")));
+    CHECK(!evw::isSafeReleaseAssetName(QStringLiteral("sub\\evil.AppImage")));
+    CHECK(!evw::isSafeReleaseAssetName(QStringLiteral("a..b.AppImage")));
+
+    const QByteArray noSumsJson = R"JSON({
+        "tag_name": "v1.2.1",
+        "draft": false,
+        "prerelease": false,
+        "assets": [
+            {
+                "name": "EVWLite-1.2.1-x86_64.AppImage",
+                "browser_download_url": "https://github.com/RNK123/EVWLite/releases/download/v1.2.1/EVWLite-1.2.1-x86_64.AppImage",
+                "size": 95000000
+            }
+        ]
+    })JSON";
+    const evw::ReleaseInfo noSumsRel = evw::parseGitHubReleaseJson(noSumsJson);
+    CHECK(noSumsRel.valid());
+    CHECK(noSumsRel.assets.size() == 1);
+    CHECK(!evw::findSha256SumsAsset(noSumsRel).has_value());
 
     // 4. SHA256SUMS.txt parsing
     const QString sums = QStringLiteral(

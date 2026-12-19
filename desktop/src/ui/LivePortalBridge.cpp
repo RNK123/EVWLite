@@ -7,6 +7,7 @@
 #include "ui/UiUtils.h"
 
 #include <QDateTime>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -14,12 +15,14 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 #include <QWebEngineCookieStore>
 #include <QWebEnginePage>
 #include <QWebEngineProfile>
 #include <QWebEngineView>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -308,8 +311,15 @@ void LivePortalView::refreshPortal() {
 }
 
 void LivePortalView::clearCache() {
-    ensureInitialized();
-    if (m_profile) m_profile->clearHttpCache();
+    if (m_profile) {
+        m_profile->clearHttpCache();
+        return;
+    }
+    const QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+        + QStringLiteral("/webcache");
+    (void)QtConcurrent::run([cacheRoot]() {
+        QDir(cacheRoot).removeRecursively();
+    });
 }
 
 void LivePortalView::signOut() {

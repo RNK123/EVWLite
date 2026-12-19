@@ -1,11 +1,10 @@
 #pragma once
 
 #include <QString>
-#include <QStringList>
 
 namespace evw {
 
-inline bool matchesHostOrSubdomain(const QString& lowerHost, const QLatin1String& domain) {
+inline bool matchesHostOrSubdomain(const QString& lowerHost, QLatin1StringView domain) {
     return lowerHost == domain ||
            (lowerHost.size() > domain.size() &&
             lowerHost.endsWith(domain) &&
@@ -16,52 +15,52 @@ inline bool matchesHostOrSubdomain(const QString& lowerHost, const QLatin1String
 inline bool isProtectedPortalHost(const QString& rawHost) {
     const QString host = rawHost.trimmed().toLower();
     if (host.isEmpty()) return false;
-    return matchesHostOrSubdomain(host, QLatin1String("evwsports.com")) ||
-           matchesHostOrSubdomain(host, QLatin1String("kiswe.com")) ||
-           matchesHostOrSubdomain(host, QLatin1String("stripe.com"));
+    return matchesHostOrSubdomain(host, QLatin1StringView("evwsports.com")) ||
+           matchesHostOrSubdomain(host, QLatin1StringView("kiswe.com")) ||
+           matchesHostOrSubdomain(host, QLatin1StringView("stripe.com"));
 }
 
 inline bool isTrustedMediaPermissionHost(const QString& rawHost) {
     const QString host = rawHost.trimmed().toLower();
     if (host.isEmpty()) return false;
-    return matchesHostOrSubdomain(host, QLatin1String("evwsports.com")) ||
-           matchesHostOrSubdomain(host, QLatin1String("kiswe.com"));
+    return matchesHostOrSubdomain(host, QLatin1StringView("evwsports.com")) ||
+           matchesHostOrSubdomain(host, QLatin1StringView("kiswe.com"));
 }
 
 inline bool isGoogleOAuthHost(const QString& rawHost) {
     const QString host = rawHost.trimmed().toLower();
-    return matchesHostOrSubdomain(host, QLatin1String("accounts.google.com"));
+    return matchesHostOrSubdomain(host, QLatin1StringView("accounts.google.com"));
 }
 
 inline bool shouldBlockTrackerHost(const QString& rawHost) {
     const QString host = rawHost.trimmed().toLower();
     if (host.isEmpty() || isProtectedPortalHost(host)) return false;
 
-    static const QStringList kBlockedHosts = {
-        QStringLiteral("tidio.co"),
-        QStringLiteral("google-analytics.com"),
-        QStringLiteral("googletagmanager.com"),
-        QStringLiteral("doubleclick.net"),
-        QStringLiteral("connect.facebook.net"),
-        QStringLiteral("hotjar.com"),
-        QStringLiteral("clarity.ms"),
-        QStringLiteral("zendesk.com"),
-        QStringLiteral("zdassets.com"),
-        QStringLiteral("zopim.com"),
-        QStringLiteral("cookie-script.com"),
-        QStringLiteral("sentry.io"),
-        QStringLiteral("intercom.io"),
-        QStringLiteral("segment.io"),
-        QStringLiteral("mixpanel.com"),
-        QStringLiteral("amplitude.com"),
-        QStringLiteral("hubspot.com"),
-        QStringLiteral("onesignal.com"),
-        QStringLiteral("fullstory.com"),
-        QStringLiteral("newrelic.com"),
+    static constexpr QLatin1StringView kBlockedHosts[] = {
+        QLatin1StringView("tidio.co"),
+        QLatin1StringView("google-analytics.com"),
+        QLatin1StringView("googletagmanager.com"),
+        QLatin1StringView("doubleclick.net"),
+        QLatin1StringView("connect.facebook.net"),
+        QLatin1StringView("hotjar.com"),
+        QLatin1StringView("clarity.ms"),
+        QLatin1StringView("zendesk.com"),
+        QLatin1StringView("zdassets.com"),
+        QLatin1StringView("zopim.com"),
+        QLatin1StringView("cookie-script.com"),
+        QLatin1StringView("sentry.io"),
+        QLatin1StringView("intercom.io"),
+        QLatin1StringView("segment.io"),
+        QLatin1StringView("mixpanel.com"),
+        QLatin1StringView("amplitude.com"),
+        QLatin1StringView("hubspot.com"),
+        QLatin1StringView("onesignal.com"),
+        QLatin1StringView("fullstory.com"),
+        QLatin1StringView("newrelic.com"),
     };
 
-    for (const QString& blocked : kBlockedHosts) {
-        if (host == blocked || host.endsWith(QLatin1Char('.') + blocked)) {
+    for (const QLatin1StringView blocked : kBlockedHosts) {
+        if (matchesHostOrSubdomain(host, blocked)) {
             return true;
         }
     }

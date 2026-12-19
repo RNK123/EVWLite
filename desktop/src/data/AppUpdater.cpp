@@ -4,14 +4,17 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QMetaObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QPointer>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <cstdio>
 #include <unistd.h>
@@ -191,39 +194,45 @@ void AppUpdater::downloadAndInstall() {
     }
 
     m_progressPercent = 0;
-    if (m_shaAsset.has_value()) {
-        setState(State::Downloading, QStringLiteral("Récupération des empreintes SHA-256…"));
-        const QNetworkRequest req = makeGitHubRequest(
-            QUrl(m_shaAsset->downloadUrl), currentVersion(), false);
-        QNetworkReply* reply = m_nam->get(req);
-        m_activeReply = reply;
-
-        connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-            if (m_activeReply == reply) m_activeReply = nullptr;
-            reply->deleteLater();
-            if (reply->error() != QNetworkReply::NoError) {
-                setState(State::Error,
-                         QStringLiteral("Échec du téléchargement de SHA256SUMS.txt (%1).")
-                             .arg(reply->errorString()));
-                return;
-            }
-            const QString sumsText = QString::fromUtf8(reply->readAll());
-            const QString expected = parseSha256ForAsset(sumsText, m_selectedAsset->name);
-            if (expected.isEmpty()) {
-                setState(State::Error,
-                         QStringLiteral("Empreinte SHA-256 introuvable pour %1.")
-                             .arg(m_selectedAsset->name));
-                return;
-            }
-            startAssetDownload(expected);
-        });
-    } else {
-        startAssetDownload(QString());
+    if (!m_shaAsset.has_value() || !isTrustedReleaseUrl(QUrl(m_shaAsset->downloadUrl))) {
+        setState(State::Error,
+                 QStringLiteral("Empreintes SHA-256 manquantes ou non fiables pour cette release."));
+        return;
     }
+
+    setState(State::Downloading, QStringLiteral("Récupération des empreintes SHA-256…"));
+    const QNetworkRequest req = makeGitHubRequest(
+        QUrl(m_shaAsset->downloadUrl), currentVersion(), false);
+    QNetworkReply* reply = m_nam->get(req);
+    m_activeReply = reply;
+
+    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        if (m_activeReply == reply) m_activeReply = nullptr;
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            setState(State::Error,
+                     QStringLiteral("Échec du téléchargement de SHA256SUMS.txt (%1).")
+                         .arg(reply->errorString()));
+            return;
+        }
+        const QString sumsText = QString::fromUtf8(reply->readAll());
+        const QString expected = parseSha256ForAsset(sumsText, m_selectedAsset->name);
+        if (expected.isEmpty()) {
+            setState(State::Error,
+                     QStringLiteral("Empreinte SHA-256 introuvable pour %1.")
+                         .arg(m_selectedAsset->name));
+            return;
+        }
+        startAssetDownload(expected);
+    });
 }
 
 void AppUpdater::startAssetDownload(const QString& expectedSha256) {
     const ReleaseAsset& asset = *m_selectedAsset;
+    if (!isSafeReleaseAssetName(asset.name)) {
+        setState(State::Error, QStringLiteral("Nom de fichier de mise à jour invalide."));
+        return;
+    }
     const QUrl url(asset.downloadUrl);
     if (!isTrustedReleaseUrl(url)) {
         setState(State::Error, QStringLiteral("URL de téléchargement non autorisée."));
@@ -260,7 +269,19 @@ void AppUpdater::startAssetDownload(const QString& expectedSha256) {
         if (!m_downloadFile || !m_hasher) return;
         const QByteArray chunk = reply->readAll();
         if (!chunk.isEmpty()) {
-            m_downloadFile->write(chunk);
+            const qint64 written = m_downloadFile->write(chunk);
+            if (written != chunk.size()) {
+                if (m_activeReply == reply) m_activeReply = nullptr;
+                reply->disconnect(this);
+                reply->abort();
+                m_downloadFile->close();
+                m_downloadFile.reset();
+                m_hasher.reset();
+                QFile::remove(m_downloadPartPath);
+                m_downloadPartPath.clear();
+                setState(State::Error, QStringLiteral("Erreur d'écriture disque pendant le téléchargement."));
+                return;
+            }
             m_hasher->addData(chunk);
         }
     });
@@ -279,16 +300,33 @@ void AppUpdater::startAssetDownload(const QString& expectedSha256) {
 
     connect(reply, &QNetworkReply::finished, this, [this, reply, expectedSha256]() {
         if (m_activeReply == reply) m_activeReply = nullptr;
+        bool writeError = false;
         if (m_downloadFile && m_hasher) {
             const QByteArray rem = reply->readAll();
             if (!rem.isEmpty()) {
-                m_downloadFile->write(rem);
-                m_hasher->addData(rem);
+                const qint64 written = m_downloadFile->write(rem);
+                if (written != rem.size()) {
+                    writeError = true;
+                } else {
+                    m_hasher->addData(rem);
+                }
             }
         }
         const QNetworkReply::NetworkError netErr = reply->error();
         const QString errStr = reply->errorString();
         reply->deleteLater();
+
+        if (writeError) {
+            if (m_downloadFile) {
+                m_downloadFile->close();
+                m_downloadFile.reset();
+            }
+            m_hasher.reset();
+            QFile::remove(m_downloadPartPath);
+            m_downloadPartPath.clear();
+            setState(State::Error, QStringLiteral("Erreur d'écriture disque pendant le téléchargement."));
+            return;
+        }
 
         if (netErr != QNetworkReply::NoError) {
             if (m_downloadFile) {
@@ -328,9 +366,9 @@ void AppUpdater::finalizeDownload(const QString& expectedSha256) {
         return;
     }
 
-    if (!expectedSha256.isEmpty() && actualSha != expectedSha256.toLower()) {
+    if (expectedSha256.isEmpty() || actualSha != expectedSha256.toLower()) {
         DiagnosticLogger::record(QStringLiteral("ERROR"), QStringLiteral("updater"),
-                                 QStringLiteral("SHA-256 mismatch: expected=%1 actual=%2")
+                                 QStringLiteral("SHA-256 verification failed: expected=%1 actual=%2")
                                      .arg(expectedSha256, actualSha));
         QFile::remove(m_downloadPartPath);
         setState(State::Error,
@@ -373,31 +411,46 @@ void AppUpdater::installAppImage(const QString& downloadedPath) {
     setState(State::Installing, QStringLiteral("Application de la mise à jour AppImage…"));
 
     const QFileInfo targetInfo(targetPath);
-    const QString stagedPath = QDir(targetInfo.absolutePath())
+    const QString targetDir = targetInfo.absolutePath();
+    const QString stagedPath = QDir(targetDir)
         .filePath(QStringLiteral(".evwlite-update-%1.AppImage").arg(m_release.version));
 
-    if (!copyFileWithOverwrite(downloadedPath, stagedPath)) {
-        setState(State::Error,
-                 QStringLiteral("Impossible d'écrire dans %1 (vérifie les permissions).")
-                     .arg(targetInfo.absolutePath()));
-        return;
-    }
-
-    QFile::setPermissions(stagedPath,
-                          QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
-                              | QFileDevice::ReadGroup | QFileDevice::ExeGroup
-                              | QFileDevice::ReadOther | QFileDevice::ExeOther);
-
-    const QByteArray srcBytes = QFile::encodeName(stagedPath);
-    const QByteArray dstBytes = QFile::encodeName(targetPath);
-    if (::rename(srcBytes.constData(), dstBytes.constData()) != 0) {
-        QFile::remove(stagedPath);
-        setState(State::Error,
-                 QStringLiteral("Impossible de remplacer l'AppImage %1.").arg(targetPath));
-        return;
-    }
-    QFile::remove(downloadedPath);
-    relaunchAndQuit(targetPath, true);
+    QPointer<AppUpdater> self(this);
+    (void)QtConcurrent::run([self, downloadedPath, stagedPath, targetPath, targetDir]() {
+        const bool copyOk = copyFileWithOverwrite(downloadedPath, stagedPath);
+        if (copyOk) {
+            QFile::setPermissions(stagedPath,
+                                  QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
+                                      | QFileDevice::ReadGroup | QFileDevice::ExeGroup
+                                      | QFileDevice::ReadOther | QFileDevice::ExeOther);
+        }
+        if (!self) {
+            if (copyOk) QFile::remove(stagedPath);
+            return;
+        }
+        QMetaObject::invokeMethod(self, [self, copyOk, downloadedPath, stagedPath, targetPath, targetDir]() {
+            if (!self) {
+                if (copyOk) QFile::remove(stagedPath);
+                return;
+            }
+            if (!copyOk) {
+                self->setState(State::Error,
+                               QStringLiteral("Impossible d'écrire dans %1 (vérifie les permissions).")
+                                   .arg(targetDir));
+                return;
+            }
+            const QByteArray srcBytes = QFile::encodeName(stagedPath);
+            const QByteArray dstBytes = QFile::encodeName(targetPath);
+            if (::rename(srcBytes.constData(), dstBytes.constData()) != 0) {
+                QFile::remove(stagedPath);
+                self->setState(State::Error,
+                               QStringLiteral("Impossible de remplacer l'AppImage %1.").arg(targetPath));
+                return;
+            }
+            QFile::remove(downloadedPath);
+            self->relaunchAndQuit(targetPath, true);
+        }, Qt::QueuedConnection);
+    });
 }
 
 void AppUpdater::installPacmanPackage(const QString& pkgPath) {
@@ -450,17 +503,27 @@ void AppUpdater::installStandaloneAppImage(const QString& downloadedPath) {
     if (destDir.isEmpty()) destDir = QDir::homePath();
     QDir().mkpath(destDir);
     const QString destPath = QDir(destDir).filePath(QFileInfo(downloadedPath).fileName());
-    if (!copyFileWithOverwrite(downloadedPath, destPath)) {
-        setState(State::Error,
-                 QStringLiteral("Impossible de copier l'AppImage vers %1.").arg(destDir));
-        return;
-    }
-    QFile::setPermissions(destPath,
-                          QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
-                              | QFileDevice::ReadGroup | QFileDevice::ExeGroup
-                              | QFileDevice::ReadOther | QFileDevice::ExeOther);
-    QFile::remove(downloadedPath);
-    relaunchAndQuit(destPath, true);
+    QPointer<AppUpdater> self(this);
+    (void)QtConcurrent::run([self, downloadedPath, destPath, destDir]() {
+        const bool copyOk = copyFileWithOverwrite(downloadedPath, destPath);
+        if (copyOk) {
+            QFile::setPermissions(destPath,
+                                  QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
+                                      | QFileDevice::ReadGroup | QFileDevice::ExeGroup
+                                      | QFileDevice::ReadOther | QFileDevice::ExeOther);
+        }
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, copyOk, downloadedPath, destPath, destDir]() {
+            if (!self) return;
+            if (!copyOk) {
+                self->setState(State::Error,
+                               QStringLiteral("Impossible de copier l'AppImage vers %1.").arg(destDir));
+                return;
+            }
+            QFile::remove(downloadedPath);
+            self->relaunchAndQuit(destPath, true);
+        }, Qt::QueuedConnection);
+    });
 }
 
 void AppUpdater::relaunchAndQuit(const QString& executablePath, bool stripAppImageEnv) {

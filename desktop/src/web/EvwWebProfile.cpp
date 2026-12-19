@@ -3,6 +3,7 @@
 #include "web/TrackerFilter.h"
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
@@ -156,10 +157,27 @@ void EvwWebPage::javaScriptConsoleMessage(JavaScriptConsoleMessageLevel level,
                                           int lineNumber,
                                           const QString& sourceID) {
     if (level == QWebEnginePage::ErrorMessageLevel) {
-        evw::DiagnosticLogger::record(
-            QStringLiteral("ERROR"),
-            QStringLiteral("webengine-js"),
-            QStringLiteral("%1:%2 %3").arg(sourceID).arg(lineNumber).arg(message));
+        static QString s_lastMsg;
+        static qint64 s_lastMsgMs = 0;
+        static qint64 s_windowStartMs = 0;
+        static int s_countInWindow = 0;
+
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        const QString formatted = QStringLiteral("%1:%2 %3").arg(sourceID).arg(lineNumber).arg(message);
+        const bool isConsecutiveDup = (formatted == s_lastMsg && (nowMs - s_lastMsgMs) < 5000);
+        if (nowMs - s_windowStartMs >= 1000) {
+            s_windowStartMs = nowMs;
+            s_countInWindow = 0;
+        }
+        if (!isConsecutiveDup && s_countInWindow < 5) {
+            s_lastMsg = formatted;
+            s_lastMsgMs = nowMs;
+            ++s_countInWindow;
+            evw::DiagnosticLogger::record(
+                QStringLiteral("ERROR"),
+                QStringLiteral("webengine-js"),
+                formatted);
+        }
     }
     QWebEnginePage::javaScriptConsoleMessage(level, message, lineNumber, sourceID);
 }
@@ -179,14 +197,20 @@ QWebEnginePage* EvwWebPage::createWindow(WebWindowType) {
     lay->addWidget(view);
 
     connect(page, &QWebEnginePage::windowCloseRequested, dlg, &QDialog::close);
+    connect(this, &QObject::destroyed, dlg, &QDialog::close);
+    QPointer<EvwWebPage> self(this);
     auto handledGoogle = std::make_shared<bool>(false);
-    connect(page, &QWebEnginePage::urlChanged, dlg, [this, dlg, handledGoogle](const QUrl& u) {
+    connect(page, &QWebEnginePage::urlChanged, dlg, [self, dlg, handledGoogle](const QUrl& u) {
+        if (!self) {
+            dlg->close();
+            return;
+        }
         if (*handledGoogle) return;
         if (isGoogleOAuthHost(u.host())) {
             *handledGoogle = true;
-            const QString targetUrl = url().isValid() ? url().toString() : QStringLiteral("https://live.evwsports.com/");
+            const QString targetUrl = self->url().isValid() ? self->url().toString() : QStringLiteral("https://live.evwsports.com/");
             dlg->close();
-            emit googleOAuthBlocked(targetUrl);
+            emit self->googleOAuthBlocked(targetUrl);
         }
     });
     connect(dlg, &QObject::destroyed, this, [parentWin]() {

@@ -9,8 +9,10 @@
 #include <QtGlobal>
 
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <mutex>
+#include <unistd.h>
 
 namespace evw::DiagnosticLogger {
 namespace {
@@ -21,6 +23,19 @@ qint64 g_maxBytes = 128 * 1024;
 QtMessageHandler g_prevQtHandler = nullptr;
 std::terminate_handler g_prevTerminate = nullptr;
 bool g_installed = false;
+thread_local bool g_inQtMessageHandler = false;
+
+struct ReentrancyGuard {
+    bool active = false;
+    ReentrancyGuard() : active(!g_inQtMessageHandler) {
+        if (active) g_inQtMessageHandler = true;
+    }
+    ~ReentrancyGuard() {
+        if (active) g_inQtMessageHandler = false;
+    }
+    ReentrancyGuard(const ReentrancyGuard&) = delete;
+    ReentrancyGuard& operator=(const ReentrancyGuard&) = delete;
+};
 
 void writeLineLocked(const QString& path, qint64 maxBytes, const QString& level, const QString& tag, const QString& msg) {
     if (path.isEmpty()) return;
@@ -47,6 +62,9 @@ void writeLineLocked(const QString& path, qint64 maxBytes, const QString& level,
 }
 
 void qtMessageHandler(QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
+    ReentrancyGuard guard;
+    if (!guard.active) return;
+
     if (type == QtWarningMsg || type == QtCriticalMsg || type == QtFatalMsg) {
         const QString level = (type == QtWarningMsg)
             ? QStringLiteral("WARN")
@@ -76,8 +94,14 @@ void terminateHandler() {
         }
     }
     {
-        std::lock_guard<std::mutex> lock(g_mutex);
-        writeLineLocked(g_logPath, g_maxBytes, QStringLiteral("FATAL"), QStringLiteral("terminate"), detail);
+        std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+        if (lock.owns_lock()) {
+            writeLineLocked(g_logPath, g_maxBytes, QStringLiteral("FATAL"), QStringLiteral("terminate"), detail);
+        } else {
+            static constexpr char kPrefix[] = "FATAL [terminate] std::terminate (logger mutex busy)\n";
+            const auto ignored = ::write(STDERR_FILENO, kPrefix, sizeof(kPrefix) - 1);
+            (void)ignored;
+        }
     }
     if (g_prevTerminate) {
         g_prevTerminate();

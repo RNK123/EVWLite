@@ -117,14 +117,12 @@ inline QString playerEnhancerScrapersJs() {
     osdTimer = setTimeout(() => { el.style.opacity = '0'; }, 1100);
   }
 
-  function collectVideos() {
-    const vids = Array.from(document.querySelectorAll('video')).map(v => ({ v, hostFrame: null }));
-    for (const fr of document.querySelectorAll('iframe')) {
-      try {
-        if (fr.contentDocument) {
-          fr.contentDocument.querySelectorAll('video').forEach(v => vids.push({ v, hostFrame: fr }));
-        }
-      } catch (e) {}
+  function collectVideos(docs) {
+    const docList = docs || allDocs();
+    const vids = [];
+    for (const doc of docList) {
+      const hostFrame = (doc === document) ? null : (doc.defaultView ? doc.defaultView.frameElement : null);
+      doc.querySelectorAll('video').forEach(v => vids.push({ v, hostFrame }));
     }
     return vids;
   }
@@ -134,13 +132,13 @@ inline QString playerEnhancerScrapersJs() {
   }
 
   let cachedVideoEntry = null;
-  function activeVideoEntry() {
+  function activeVideoEntry(docs) {
     if (cachedVideoEntry && cachedVideoEntry.v && cachedVideoEntry.v.isConnected && hasMedia(cachedVideoEntry.v)) {
       if (!cachedVideoEntry.v.paused || document.getElementsByTagName('video').length <= 1) {
         return cachedVideoEntry;
       }
     }
-    const entries = collectVideos();
+    const entries = collectVideos(docs);
     if (!entries.length) {
       cachedVideoEntry = null;
       return null;
@@ -151,8 +149,8 @@ inline QString playerEnhancerScrapersJs() {
     return cachedVideoEntry;
   }
 
-  function activeVideo() {
-    const e = activeVideoEntry();
+  function activeVideo(docs) {
+    const e = activeVideoEntry(docs);
     return e ? e.v : null;
   }
 
@@ -236,16 +234,16 @@ inline QString playerEnhancerScrapersJs() {
     return docs;
   }
 
-  function queryAllDocs(selector) {
-    for (const doc of allDocs()) {
+  function queryAllDocs(selector, docs) {
+    for (const doc of (docs || allDocs())) {
       const el = doc.querySelector(selector);
       if (el) return { el, doc, win: doc.defaultView || window };
     }
     return null;
   }
 
-  function getTheoPlayer() {
-    for (const doc of allDocs()) {
+  function getTheoPlayer(docs) {
+    for (const doc of (docs || allDocs())) {
       const win = doc.defaultView || window;
       if (win && win.THEOplayer && Array.isArray(win.THEOplayer.players) && win.THEOplayer.players.length > 0) {
         return win.THEOplayer.players[0];
@@ -267,7 +265,7 @@ inline QString playerEnhancerScrapersJs() {
   }
 
   let cachedKisweTimeNodes = null;
-  function readKisweTimes() {
+  function readKisweTimes(docs) {
     if (cachedKisweTimeNodes && cachedKisweTimeNodes.length >= 2 &&
         cachedKisweTimeNodes.every(n => n && n.isConnected)) {
       const valid = [];
@@ -283,7 +281,7 @@ inline QString playerEnhancerScrapersJs() {
       }
     }
     cachedKisweTimeNodes = null;
-    for (const doc of allDocs()) {
+    for (const doc of (docs || allDocs())) {
       const nodes = Array.from(doc.querySelectorAll('.player-controls .time-text'));
       const valid = [];
       for (const n of nodes) {
@@ -310,8 +308,8 @@ inline QString playerEnhancerScrapersJs() {
     return { dragger: hit.el, wrapper, track, doc: hit.doc, win: hit.win };
   }
 
-  function getTimelineInfo(v) {
-    const tp = getTheoPlayer();
+  function getTimelineInfo(v, tpArg, docs) {
+    const tp = tpArg !== undefined ? tpArg : getTheoPlayer(docs);
     if (tp) {
       const dur = isFinite(tp.duration) && tp.duration > 0 ? tp.duration : 0;
       const isLive = !isFinite(tp.duration) || tp.duration === 0;
@@ -327,7 +325,7 @@ inline QString playerEnhancerScrapersJs() {
     const vIsLive = !isFinite(v.duration) || v.duration === 0;
     const vCur = Math.max(0, (isFinite(v.currentTime) ? v.currentTime : 0) - range.start);
     const vDur = Math.max(0, range.end - range.start);
-    const kiswe = readKisweTimes();
+    const kiswe = readKisweTimes(docs);
     if (kiswe && kiswe.dur > 0) {
       if (vIsLive || Math.abs(vDur - kiswe.dur) > 5) {
         return { currentTime: Math.max(0, kiswe.cur), duration: kiswe.dur, isLive: false, rangeStart: range.start };
@@ -370,12 +368,13 @@ inline QString playerEnhancerScrapersJs() {
   }
 
   function scrapePlayerState() {
-    const v = activeVideo();
+    const docs = allDocs();
+    const v = activeVideo(docs);
     if (!v) {
       return { hasVideo: false, paused: true, buffering: false, currentTime: 0, duration: 0, isLive: false, muted: false, volume: 1, playbackRate: 1, videoWidth: 0, videoHeight: 0, title: document.title || '', errorMessage: '' };
     }
-    const tp = getTheoPlayer();
-    const info = getTimelineInfo(v);
+    const tp = getTheoPlayer(docs);
+    const info = getTimelineInfo(v, tp, docs);
     let cur = info.currentTime;
     const rawBuffering = (v.readyState < 3 && !v.paused) || !!v.seeking;
     let buffering = rawBuffering;

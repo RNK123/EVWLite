@@ -2,6 +2,7 @@
 #include "data/EvwParsers.h"
 #include "ui/UiUtils.h"
 
+#include <QDir>
 #include <QTemporaryDir>
 #include <iostream>
 
@@ -106,7 +107,7 @@ int main() {
     ASSERT_TRUE(media.value(QStringLiteral("barborab")) == QLatin1String("https://evwsports.com/barbora.webp"));
     ASSERT_TRUE(!media.contains(QStringLiteral("evw28 main banner")));
 
-    // 6. Test CacheStore
+    // 6. Test CacheStore (including path sanitization for traversal, backslashes, control chars)
     QTemporaryDir tmpDir;
     evw::CacheStore cache(tmpDir.path());
     cache.saveJson(QStringLiteral("test_key"), QByteArray("hello"));
@@ -114,6 +115,18 @@ int main() {
     const QByteArray loaded = cache.loadJson(QStringLiteral("test_key"), 60, &stale);
     ASSERT_TRUE(loaded == QByteArray("hello"));
     ASSERT_TRUE(!stale);
+
+    const QString badKey = QStringLiteral("../dir\\sub\r\nkey");
+    cache.saveJson(badKey, QByteArray("safe"));
+    ASSERT_TRUE(cache.loadJson(badKey, 60) == QByteArray("safe"));
+    const QStringList jsonFiles = QDir(tmpDir.path() + QStringLiteral("/json")).entryList(QDir::Files);
+    ASSERT_TRUE(jsonFiles.size() == 2);
+    for (const QString& fname : jsonFiles) {
+        ASSERT_TRUE(!fname.contains(QLatin1String("..")));
+        ASSERT_TRUE(!fname.contains(QLatin1Char('\\')));
+        ASSERT_TRUE(!fname.contains(QLatin1Char('\r')));
+        ASSERT_TRUE(!fname.contains(QLatin1Char('\n')));
+    }
 
     // 7. Test formatPlaybackTime
     ASSERT_TRUE(evw::formatPlaybackTime(19100.0) == QLatin1String("5:18:20"));
