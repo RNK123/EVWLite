@@ -21,8 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -201,7 +199,7 @@ internal fun NativePlayerHudOverlay(
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
                 Icon(
-                    imageVector = if (isForward) Icons.Rounded.Forward10 else Icons.Rounded.Replay10,
+                    imageVector = if (isForward) AppIcons.Forward10 else AppIcons.Replay10,
                     contentDescription = label,
                     tint = Color.White,
                     modifier = Modifier.size(22.dp)

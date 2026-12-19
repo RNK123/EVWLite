@@ -7,6 +7,8 @@ import android.os.Build
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import com.evwlite.app.data.AppUpdater
 import com.evwlite.app.data.EvwRepository
 import com.evwlite.app.data.InstallLaunchResult
@@ -24,7 +26,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@Immutable
 data class AthletePhotoIndex(
     val byKey: Map<String, String> = emptyMap(),
     val byLastInit: Map<String, String> = emptyMap()
@@ -42,17 +43,21 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
     private var updateCheckJob: Job? = null
     private var updateDownloadJob: Job? = null
 
-    private fun installedVersionName(): String = runCatching {
-        val ctx = getApplication<Application>()
-        val pm = ctx.packageManager
-        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getPackageInfo(ctx.packageName, PackageManager.PackageInfoFlags.of(0))
-        } else {
-            @Suppress("DEPRECATION")
-            pm.getPackageInfo(ctx.packageName, 0)
-        }
-        info.versionName.orEmpty().ifEmpty { "1.0.0" }
-    }.getOrDefault("1.0.0")
+    private val cachedVersionName: String by lazy {
+        runCatching {
+            val ctx = getApplication<Application>()
+            val pm = ctx.packageManager
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(ctx.packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(ctx.packageName, 0)
+            }
+            info.versionName.orEmpty().ifEmpty { "1.0.0" }
+        }.getOrDefault("1.0.0")
+    }
+
+    private fun installedVersionName(): String = cachedVersionName
 
     fun checkForUpdates(userInitiated: Boolean) {
         if (updateCheckJob?.isActive == true) return
@@ -138,39 +143,36 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
     private val _resultsLoading = MutableStateFlow(false)
     val resultsLoading: StateFlow<Boolean> = _resultsLoading.asStateFlow()
 
-    private var eventsLoaded = false
-    private var rankingsLoaded = false
-    private var resultsLoaded = false
-    private var prefetchedSecondary = false
-    private var selectEventJob: Job? = null
+    private val eventsLoaded = AtomicBoolean(false)
+    private val rankingsLoaded = AtomicBoolean(false)
+    private val resultsLoaded = AtomicBoolean(false)
+    private val prefetchedSecondary = AtomicBoolean(false)
+    @Volatile private var selectEventJob: Job? = null
+    @Volatile private var rebuildIndicesJob: Job? = null
     @Volatile private var selectedEventId: Int? = null
-    private var activeResultsLoads = 0
+    private val activeResultsLoads = AtomicInteger(0)
 
     fun prefetchSecondaryTabs() {
-        if (prefetchedSecondary) return
-        prefetchedSecondary = true
+        if (!prefetchedSecondary.compareAndSet(false, true)) return
         ensureEventsLoaded()
         ensureRankingsLoaded()
         ensureResultsLoaded()
     }
 
     fun ensureEventsLoaded() {
-        if (!eventsLoaded) {
-            eventsLoaded = true
+        if (eventsLoaded.compareAndSet(false, true)) {
             loadEvents()
         }
     }
 
     fun ensureRankingsLoaded() {
-        if (!rankingsLoaded) {
-            rankingsLoaded = true
+        if (rankingsLoaded.compareAndSet(false, true)) {
             loadRankings()
         }
     }
 
     fun ensureResultsLoaded() {
-        if (!resultsLoaded) {
-            resultsLoaded = true
+        if (resultsLoaded.compareAndSet(false, true)) {
             loadResults("EVW")
             loadResults("KOTT")
             viewModelScope.launch {
@@ -180,41 +182,44 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun rebuildPhotoAndWeightIndices() = viewModelScope.launch {
-        val divs = _rankings.value
-        val media = athleteMedia
-        val (idx, weights) = withContext(Dispatchers.Default) {
-            val photos = LinkedHashMap<String, String>()
-            val byLast = HashMap<String, String>()
-            val divWeights = HashMap<String, String>()
-            fun addPhoto(key: String, url: String) {
-                if (key.isEmpty() || url.isEmpty()) return
-                photos.putIfAbsent(key, url)
-                val parts = key.split(' ').filter { it.isNotEmpty() }
-                if (parts.size >= 2 && parts.last().length >= 4) {
-                    byLast.putIfAbsent("${parts.first().first()}_${parts.last()}", url)
-                }
-            }
-            for (div in divs) {
-                if (div.title.isNotEmpty() && div.weightSubtitle.isNotEmpty()) {
-                    divWeights.putIfAbsent(div.title.lowercase().trim(), div.weightSubtitle)
-                }
-                if (div.champion.name.isNotEmpty() && div.champion.photoUrl.isNotEmpty()) {
-                    addPhoto(normalizeAthleteNameKey(div.champion.name), div.champion.photoUrl)
-                }
-                for (a in div.athletes) {
-                    if (a.name.isNotEmpty() && a.photoUrl.isNotEmpty()) {
-                        addPhoto(normalizeAthleteNameKey(a.name), a.photoUrl)
+    private fun rebuildPhotoAndWeightIndices() {
+        rebuildIndicesJob?.cancel()
+        rebuildIndicesJob = viewModelScope.launch {
+            val divs = _rankings.value
+            val media = athleteMedia
+            val (idx, weights) = withContext(Dispatchers.Default) {
+                val photos = LinkedHashMap<String, String>()
+                val byLast = HashMap<String, String>()
+                val divWeights = HashMap<String, String>()
+                fun addPhoto(key: String, url: String) {
+                    if (key.isEmpty() || url.isEmpty()) return
+                    photos.putIfAbsent(key, url)
+                    val parts = key.split(' ').filter { it.isNotEmpty() }
+                    if (parts.size >= 2 && parts.last().length >= 4) {
+                        byLast.putIfAbsent("${parts.first().first()}_${parts.last()}", url)
                     }
                 }
+                for (div in divs) {
+                    if (div.title.isNotEmpty() && div.weightSubtitle.isNotEmpty()) {
+                        divWeights.putIfAbsent(div.title.lowercase().trim(), div.weightSubtitle)
+                    }
+                    if (div.champion.name.isNotEmpty() && div.champion.photoUrl.isNotEmpty()) {
+                        addPhoto(normalizeAthleteNameKey(div.champion.name), div.champion.photoUrl)
+                    }
+                    for (a in div.athletes) {
+                        if (a.name.isNotEmpty() && a.photoUrl.isNotEmpty()) {
+                            addPhoto(normalizeAthleteNameKey(a.name), a.photoUrl)
+                        }
+                    }
+                }
+                for ((k, v) in media) {
+                    addPhoto(k, v)
+                }
+                AthletePhotoIndex(photos, byLast) to divWeights
             }
-            for ((k, v) in media) {
-                addPhoto(k, v)
-            }
-            AthletePhotoIndex(photos, byLast) to divWeights
+            _athletePhotoIndex.value = idx
+            _divisionWeights.value = weights
         }
-        _athletePhotoIndex.value = idx
-        _divisionWeights.value = weights
     }
 
     fun loadEvents(force: Boolean = false) = viewModelScope.launch {
@@ -262,15 +267,20 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
     fun loadRankings(force: Boolean = false) = viewModelScope.launch {
         _rankingsLoading.value = true
         try {
+            var rebuilt = false
             val res = repo.getRankings(force) { cached ->
                 if (_rankings.value.isEmpty()) {
                     _rankings.value = cached
+                    rebuilt = true
                     rebuildPhotoAndWeightIndices()
                 }
             }
             if (res.isNotEmpty()) {
+                val changed = res != _rankings.value
                 _rankings.value = res
-                rebuildPhotoAndWeightIndices()
+                if (changed || !rebuilt) {
+                    rebuildPhotoAndWeightIndices()
+                }
             }
         } finally {
             _rankingsLoading.value = false
@@ -278,7 +288,7 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadResults(promo: String, force: Boolean = false) = viewModelScope.launch {
-        activeResultsLoads++
+        activeResultsLoads.incrementAndGet()
         _resultsLoading.value = true
         try {
             val res = repo.getResults(promo, force) { cached ->
@@ -289,8 +299,8 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
                 if (promo == "KOTT") _kottResults.value = res else _evwResults.value = res
             }
         } finally {
-            activeResultsLoads = (activeResultsLoads - 1).coerceAtLeast(0)
-            _resultsLoading.value = activeResultsLoads > 0
+            val remaining = activeResultsLoads.decrementAndGet().coerceAtLeast(0)
+            _resultsLoading.value = remaining > 0
         }
     }
 }

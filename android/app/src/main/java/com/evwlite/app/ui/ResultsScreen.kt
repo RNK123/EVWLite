@@ -29,13 +29,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SearchOff
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
@@ -79,6 +73,8 @@ private fun matchRevealKey(eventTitle: String, match: MatchResult): String =
 
 private val PROMOS = listOf("EVW" to "East vs West", "KOTT" to "King of the Table")
 private val PROMO_LABELS = PROMOS.map { it.second }
+private val SpoilerBadgeStyle = EvwBadgeTextStyle.copy(fontSize = 11.sp)
+private val ResultEventHeaderStyle = EvwSectionTitleStyle.copy(fontSize = 14.sp)
 private val WinnerCardBrush = Brush.horizontalGradient(
     listOf(EvwColors.Gold.copy(alpha = 0.08f), EvwColors.Surface, EvwColors.Surface)
 )
@@ -185,7 +181,7 @@ fun ResultsScreen(
                 ResultsSkeletonContent()
             } else {
                 EvwStateCard(
-                    icon = Icons.Rounded.CloudOff,
+                    icon = AppIcons.CloudOff,
                     title = "Résultats indisponibles",
                     message = "Impossible de charger les résultats officiels. Vérifie ta connexion puis réessaie.",
                     actionLabel = "Réessayer",
@@ -195,7 +191,7 @@ fun ResultsScreen(
             }
         } else if (filteredEvents.isEmpty()) {
             EvwStateCard(
-                icon = Icons.Rounded.SearchOff,
+                icon = AppIcons.SearchOff,
                 title = "Aucun résultat trouvé",
                 message = "Aucun combat ou événement ne correspond à « ${query.trim()} ».",
                 actionLabel = "Effacer la recherche",
@@ -281,7 +277,7 @@ private fun AntiSpoilerToggle(
             .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
     ) {
         Icon(
-            imageVector = if (enabled) Icons.Rounded.Shield else Icons.Rounded.Visibility,
+            imageVector = if (enabled) AppIcons.Shield else AppIcons.Visibility,
             contentDescription = null,
             tint = if (enabled) EvwColors.SuccessBright else EvwColors.Muted,
             modifier = Modifier.size(18.dp)
@@ -290,7 +286,7 @@ private fun AntiSpoilerToggle(
         Column(Modifier.weight(1f)) {
             Text(
                 text = "ANTI-SPOILER",
-                style = EvwBadgeTextStyle.copy(fontSize = 11.sp),
+                style = SpoilerBadgeStyle,
                 color = if (enabled) EvwColors.SuccessBright else EvwColors.TextSecondary
             )
             Text(
@@ -342,7 +338,7 @@ private fun EventResultHeader(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = event.title.uppercase(),
-                    style = EvwSectionTitleStyle.copy(fontSize = 14.sp),
+                    style = ResultEventHeaderStyle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
@@ -372,7 +368,7 @@ private fun EventResultHeader(
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
                 Icon(
-                    imageVector = if (allRevealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                    imageVector = if (allRevealed) AppIcons.VisibilityOff else AppIcons.Visibility,
                     contentDescription = null,
                     tint = EvwColors.GoldSoft,
                     modifier = Modifier.size(15.dp)
@@ -458,7 +454,7 @@ private fun MatchResultCard(
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         Icon(
-                            imageVector = if (isShown) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            imageVector = if (isShown) AppIcons.VisibilityOff else AppIcons.Visibility,
                             contentDescription = null,
                             tint = if (isShown) EvwColors.Muted else EvwColors.EastBright,
                             modifier = Modifier.size(14.dp)
@@ -515,7 +511,7 @@ private fun RevealedMatchBody(
                     text = "Vainqueur",
                     container = EvwColors.Gold,
                     content = EvwColors.OnGold,
-                    leadingIcon = Icons.Rounded.EmojiEvents
+                    leadingIcon = AppIcons.EmojiEvents
                 )
             }
         }

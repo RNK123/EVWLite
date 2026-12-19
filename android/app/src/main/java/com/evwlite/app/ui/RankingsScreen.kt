@@ -21,10 +21,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SearchOff
-import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -203,7 +200,7 @@ fun RankingsScreen(
                 RankingsSkeletonContent()
             } else {
                 EvwStateCard(
-                    icon = Icons.Rounded.CloudOff,
+                    icon = AppIcons.CloudOff,
                     title = "Classements indisponibles",
                     message = "Impossible de charger les classements mondiaux. Vérifie ta connexion puis réessaie.",
                     actionLabel = "Réessayer",
@@ -213,7 +210,7 @@ fun RankingsScreen(
             }
         } else if (filtered.isEmpty()) {
             EvwStateCard(
-                icon = Icons.Rounded.SearchOff,
+                icon = AppIcons.SearchOff,
                 title = "Aucun athlète trouvé",
                 message = "Aucun résultat ne correspond aux filtres actuels.",
                 actionLabel = "Réinitialiser les filtres",
@@ -330,7 +327,7 @@ private fun ChampionBanner(
                         .border(2.dp, EvwColors.Surface, CircleShape)
                 ) {
                     Icon(
-                        Icons.Rounded.WorkspacePremium,
+                        AppIcons.WorkspacePremium,
                         contentDescription = null,
                         tint = EvwColors.OnGold,
                         modifier = Modifier.size(12.dp)

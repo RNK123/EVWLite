@@ -60,9 +60,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -79,6 +81,11 @@ import com.evwlite.app.data.EvwRepository
 import com.evwlite.app.model.MatchTier
 
 private val ShimmerColors = listOf(EvwColors.Surface, EvwColors.SurfaceHi, EvwColors.Surface)
+private val ShimmerBrush = Brush.linearGradient(
+    colors = ShimmerColors,
+    start = Offset.Zero,
+    end = Offset(320f, 180f)
+)
 
 // ───────────────────────── Controls ─────────────────────────
 
@@ -330,13 +337,14 @@ fun EvwSkeletonBox(
             .clip(shape)
             .drawBehind {
                 val x = translateState.value
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = ShimmerColors,
-                        start = Offset(x, 0f),
-                        end = Offset(x + 320f, 180f)
+                drawRect(color = EvwColors.Surface)
+                translate(left = x) {
+                    drawRect(
+                        brush = ShimmerBrush,
+                        topLeft = Offset.Zero,
+                        size = Size(320f, size.height)
                     )
-                )
+                }
             }
     )
 }

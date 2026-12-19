@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -91,7 +90,7 @@ fun UpdateBanner(
                     .background(EvwColors.East.copy(alpha = 0.22f))
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.SystemUpdate,
+                    imageVector = AppIcons.SystemUpdate,
                     contentDescription = null,
                     tint = EvwColors.EastBright,
                     modifier = Modifier.size(18.dp)

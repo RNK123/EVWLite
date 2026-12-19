@@ -21,11 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
-import androidx.compose.material.icons.rounded.ConfirmationNumber
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -224,7 +220,7 @@ internal fun NativeEventDetailOverlay(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Schedule,
+                                    imageVector = AppIcons.Schedule,
                                     contentDescription = null,
                                     tint = EvwColors.Gold,
                                     modifier = Modifier.size(20.dp)
@@ -242,7 +238,7 @@ internal fun NativeEventDetailOverlay(
                     dialogState.actions.forEach { act ->
                         val btnLabel = localizePortalActionLabel(act.label, act.kind)
                         val icon = when (act.kind) {
-                            "buy" -> Icons.Rounded.ConfirmationNumber
+                            "buy" -> AppIcons.ConfirmationNumber
                             "watch" -> Icons.Rounded.PlayArrow
                             "signin" -> Icons.Rounded.AccountCircle
                             else -> null
@@ -380,7 +376,7 @@ private fun ExpandableDescriptionCard(description: String) {
                     )
                     Spacer(Modifier.width(2.dp))
                     Icon(
-                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        imageVector = if (expanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
                         contentDescription = null,
                         tint = EvwColors.EastBright,
                         modifier = Modifier.size(16.dp)

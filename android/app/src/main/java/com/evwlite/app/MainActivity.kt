@@ -34,9 +34,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -66,12 +64,14 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import kotlinx.coroutines.CoroutineScope
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.evwlite.app.data.UpdateState
 import com.evwlite.app.ui.AccountScreen
+import com.evwlite.app.ui.AppIcons
+import com.evwlite.app.ui.Leaderboard
 import com.evwlite.app.ui.EventsScreen
 import com.evwlite.app.ui.EvwColors
 import com.evwlite.app.ui.EvwGradientBar
@@ -93,8 +93,8 @@ private data class NavDestination(
 
 private val NAV_ITEMS = listOf(
     NavDestination("Accueil", Icons.Rounded.Home, 0),
-    NavDestination("Classements", Icons.Rounded.Leaderboard, 1),
-    NavDestination("Résultats", Icons.Rounded.EmojiEvents, 2),
+    NavDestination("Classements", AppIcons.Leaderboard, 1),
+    NavDestination("Résultats", AppIcons.EmojiEvents, 2),
     NavDestination("Compte", Icons.Rounded.Person, 3)
 )
 
@@ -193,10 +193,11 @@ class MainActivity : ComponentActivity() {
                 val kottResultsListState = rememberLazyListState()
 
                 LaunchedEffect(Unit) {
-                    delay(600)
+                    // Defer secondary tab prefetch so cold-start Home/portal rendering stays uncontested.
+                    delay(2000)
                     vm.prefetchSecondaryTabs()
                     if (vm.prefs.autoUpdateCheck.value) {
-                        delay(1900)
+                        delay(1500)
                         vm.checkForUpdates(userInitiated = false)
                     }
                 }
@@ -439,7 +440,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        CoroutineScope(Dispatchers.IO).launch {
+        lifecycleScope.launch(Dispatchers.IO) {
             runCatching { CookieManager.getInstance().flush() }
         }
     }

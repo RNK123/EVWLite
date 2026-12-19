@@ -28,11 +28,8 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +59,7 @@ import com.evwlite.app.model.MatchTier
 import com.evwlite.app.model.Matchup
 import com.evwlite.app.model.tier
 
+private val ZoomDialogTitleStyle = EvwSectionTitleStyle.copy(fontSize = 13.sp)
 private val MatchupPosterTopScrim = Brush.verticalGradient(
     colorStops = arrayOf(
         0.0f to Color(0x9906080C),
@@ -126,7 +124,7 @@ fun EventsScreen(
                     EventsSkeletonContent()
                 } else {
                     EvwStateCard(
-                        icon = Icons.Rounded.CloudOff,
+                        icon = AppIcons.CloudOff,
                         title = "Événements indisponibles",
                         message = "Impossible de charger la carte officielle. Vérifie ta connexion puis réessaie.",
                         actionLabel = "Réessayer",
@@ -154,7 +152,7 @@ fun EventsScreen(
                     item(key = "empty_${currentDetail.id}", span = { GridItemSpan(maxLineSpan) }, contentType = "empty_state") {
                         Box(Modifier.padding(top = 24.dp)) {
                             EvwStateCard(
-                                icon = Icons.Rounded.EventBusy,
+                                icon = AppIcons.EventBusy,
                                 title = "Aucune affiche",
                                 message = "Les affiches officielles de cet événement n'ont pas encore été publiées.",
                                 actionLabel = "Actualiser",
@@ -258,7 +256,7 @@ private fun EventHeroCard(detail: EventDetail, onOpenLive: () -> Unit) {
             if (detail.timings.isNotEmpty()) {
                 val timingsText = remember(detail.timings) { detail.timings.joinToString(" · ") }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Icon(Icons.Rounded.Schedule, contentDescription = null, tint = EvwColors.Muted, modifier = Modifier.size(14.dp))
+                    Icon(AppIcons.Schedule, contentDescription = null, tint = EvwColors.Muted, modifier = Modifier.size(14.dp))
                     Text(
                         text = timingsText,
                         style = MaterialTheme.typography.bodySmall,
@@ -372,7 +370,7 @@ internal fun MatchupZoomDialog(
                     EvwTierBadge(matchup.tier)
                     Text(
                         text = matchup.title.uppercase(),
-                        style = EvwSectionTitleStyle.copy(fontSize = 13.sp),
+                        style = ZoomDialogTitleStyle,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )

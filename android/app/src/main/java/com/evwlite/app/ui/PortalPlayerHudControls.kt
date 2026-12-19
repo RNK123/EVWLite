@@ -24,17 +24,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -109,6 +100,11 @@ internal val HudGlassBg = Color(0x990A0D13)
 internal val HudGlassBorder = Color.White.copy(alpha = 0.16f)
 internal val HudSecondaryBg = Color.White.copy(alpha = 0.10f)
 private val SeekGradientColors = listOf(EvwColors.East, EvwColors.West)
+private val SeekGradientBrush = Brush.horizontalGradient(colors = SeekGradientColors)
+private val TimeTotalSpanStyle = SpanStyle(
+    color = Color.White.copy(alpha = 0.60f),
+    fontWeight = FontWeight.Medium
+)
 private val SEEK_BAR_INSET = 8.dp
 
 /** Glass meta pill (resolution, speed…). */
@@ -194,11 +190,7 @@ internal fun GradientSeekBar(
         val px = startX + (endX - startX) * value.coerceIn(0f, 1f)
         if (px > startX) {
             drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    colors = SeekGradientColors,
-                    startX = startX,
-                    endX = px.coerceAtLeast(startX + 1f)
-                ),
+                brush = SeekGradientBrush,
                 topLeft = Offset(startX, cy - th / 2f),
                 size = Size(px - startX, th),
                 cornerRadius = radius
@@ -371,7 +363,7 @@ internal fun PlayerTopBar(
                     .border(1.dp, HudGlassBorder, CircleShape)
             ) {
                 Icon(
-                    Icons.Rounded.LockOpen,
+                    AppIcons.LockOpen,
                     contentDescription = "Verrouiller l'écran",
                     tint = Color.White,
                     modifier = Modifier.size(19.dp)
@@ -402,7 +394,7 @@ internal fun PlayerCenterTransport(
                 .border(1.dp, HudGlassBorder, CircleShape)
         ) {
             Icon(
-                Icons.Rounded.Replay10,
+                AppIcons.Replay10,
                 contentDescription = "Reculer de 10 secondes",
                 tint = Color.White,
                 modifier = Modifier.size(26.dp)
@@ -434,7 +426,7 @@ internal fun PlayerCenterTransport(
                     .border(2.dp, EvwColors.WestBright.copy(alpha = 0.55f), CircleShape)
             ) {
                 Icon(
-                    imageVector = if (state.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                    imageVector = if (state.paused) Icons.Rounded.PlayArrow else AppIcons.Pause,
                     contentDescription = if (state.paused) "Lecture" else "Pause",
                     tint = Color.White,
                     modifier = Modifier.size(38.dp)
@@ -451,7 +443,7 @@ internal fun PlayerCenterTransport(
                 .border(1.dp, HudGlassBorder, CircleShape)
         ) {
             Icon(
-                Icons.Rounded.Forward10,
+                AppIcons.Forward10,
                 contentDescription = "Avancer de 10 secondes",
                 tint = Color.White,
                 modifier = Modifier.size(26.dp)
@@ -541,20 +533,20 @@ internal fun PlayerBottomBar(
                     }
                 } else if (state.duration > 0) {
                     val shownTime = if (isScrubbing) scrubVal * state.duration else state.currentTime
-                    Text(
-                        text = buildAnnotatedString {
+                    val shownSec = shownTime.toLong()
+                    val durationSec = state.duration.toLong()
+                    val timeText = remember(shownSec, durationSec) {
+                        buildAnnotatedString {
                             withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
-                                append(formatPlaybackTime(shownTime))
+                                append(formatPlaybackTime(shownSec.toDouble()))
                             }
-                            withStyle(
-                                SpanStyle(
-                                    color = Color.White.copy(alpha = 0.60f),
-                                    fontWeight = FontWeight.Medium
-                                )
-                            ) {
-                                append(" / ${formatPlaybackTime(state.duration)}")
+                            withStyle(TimeTotalSpanStyle) {
+                                append(" / ${formatPlaybackTime(durationSec.toDouble())}")
                             }
-                        },
+                        }
+                    }
+                    Text(
+                        text = timeText,
                         fontSize = 12.sp
                     )
                 }
@@ -567,9 +559,9 @@ internal fun PlayerBottomBar(
                 IconButton(onClick = onToggleMute) {
                     Icon(
                         imageVector = if (state.muted) {
-                            Icons.AutoMirrored.Rounded.VolumeOff
+                            AppIcons.VolumeOff
                         } else {
-                            Icons.AutoMirrored.Rounded.VolumeUp
+                            AppIcons.VolumeUp
                         },
                         contentDescription = if (state.muted) "Activer le son" else "Couper le son",
                         tint = if (state.muted) EvwColors.WestBright else Color.White
@@ -605,7 +597,7 @@ internal fun PlayerBottomBar(
                 }
                 IconButton(onClick = onToggleFitCover) {
                     Icon(
-                        imageVector = Icons.Rounded.AspectRatio,
+                        imageVector = AppIcons.AspectRatio,
                         contentDescription = "Format d'image",
                         tint = if (fitCover) EvwColors.GoldSoft else Color.White
                     )
@@ -613,9 +605,9 @@ internal fun PlayerBottomBar(
                 IconButton(onClick = onToggleFullscreen) {
                     Icon(
                         imageVector = if (isFullscreen) {
-                            Icons.Rounded.FullscreenExit
+                            AppIcons.FullscreenExit
                         } else {
-                            Icons.Rounded.Fullscreen
+                            AppIcons.Fullscreen
                         },
                         contentDescription = if (isFullscreen) "Quitter le plein écran" else "Plein écran",
                         tint = Color.White

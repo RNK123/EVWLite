@@ -24,15 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Login
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -62,6 +55,7 @@ import com.evwlite.app.data.UpdateState
 import com.evwlite.app.model.PortalCatalog
 import kotlin.math.roundToInt
 
+private val ProgressTrackColor = Color.White.copy(alpha = 0.12f)
 private val ProfileCardBrush = Brush.linearGradient(
     listOf(EvwColors.East.copy(alpha = 0.22f), EvwColors.Surface, EvwColors.West.copy(alpha = 0.22f))
 )
@@ -115,7 +109,7 @@ fun AccountScreen(
 
         SettingsGroup(title = "Préférences") {
             SettingsRow(
-                icon = Icons.Rounded.Shield,
+                icon = AppIcons.Shield,
                 iconTint = EvwColors.SuccessBright,
                 title = "Anti-spoiler par défaut",
                 subtitle = "Masquer les vainqueurs à l'ouverture de Résultats",
@@ -130,7 +124,7 @@ fun AccountScreen(
             )
             EvwDivider(Modifier.padding(start = 56.dp))
             SettingsRow(
-                icon = Icons.Rounded.SystemUpdate,
+                icon = AppIcons.SystemUpdate,
                 iconTint = EvwColors.EastBright,
                 title = "Mises à jour automatiques",
                 subtitle = "Vérifier automatiquement les nouvelles versions sur GitHub",
@@ -193,7 +187,7 @@ fun AccountScreen(
                 )
             }
             SettingsRow(
-                icon = Icons.Rounded.SystemUpdate,
+                icon = AppIcons.SystemUpdate,
                 iconTint = if (updateState is UpdateState.Available || updateState is UpdateState.ReadyToInstall) {
                     EvwColors.SuccessBright
                 } else {
@@ -204,26 +198,23 @@ fun AccountScreen(
                 onClick = updClick
             )
             if (updateState is UpdateState.Downloading || updateState is UpdateState.Verifying) {
+                val barMod = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 56.dp, end = 14.dp, bottom = 12.dp)
+                    .height(4.dp)
+                    .clip(EvwPillShape)
                 if (updateState is UpdateState.Downloading) {
                     LinearProgressIndicator(
                         progress = { updateState.progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 56.dp, end = 14.dp, bottom = 12.dp)
-                            .height(4.dp)
-                            .clip(EvwPillShape),
+                        modifier = barMod,
                         color = EvwColors.EastBright,
-                        trackColor = Color.White.copy(alpha = 0.12f)
+                        trackColor = ProgressTrackColor
                     )
                 } else {
                     LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 56.dp, end = 14.dp, bottom = 12.dp)
-                            .height(4.dp)
-                            .clip(EvwPillShape),
+                        modifier = barMod,
                         color = EvwColors.EastBright,
-                        trackColor = Color.White.copy(alpha = 0.12f)
+                        trackColor = ProgressTrackColor
                     )
                 }
             }
@@ -231,7 +222,7 @@ fun AccountScreen(
 
         SettingsGroup(title = "Maintenance") {
             SettingsRow(
-                icon = Icons.Rounded.DeleteSweep,
+                icon = AppIcons.DeleteSweep,
                 iconTint = EvwColors.EastBright,
                 title = "Vider le cache",
                 subtitle = "Libère de l'espace — la connexion est conservée",
@@ -243,7 +234,7 @@ fun AccountScreen(
             if (catalog.loggedIn) {
                 EvwDivider(Modifier.padding(start = 56.dp))
                 SettingsRow(
-                    icon = Icons.AutoMirrored.Rounded.Logout,
+                    icon = AppIcons.Logout,
                     iconTint = EvwColors.WestBright,
                     title = "Déconnexion complète",
                     titleColor = EvwColors.WestBright,
@@ -263,7 +254,7 @@ fun AccountScreen(
             )
             EvwDivider(Modifier.padding(start = 56.dp))
             SettingsRow(
-                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                icon = AppIcons.OpenInNew,
                 iconTint = EvwColors.TextSecondary,
                 title = "Site officiel EVW Sports",
                 subtitle = "evwsports.com",
@@ -271,7 +262,7 @@ fun AccountScreen(
             )
             EvwDivider(Modifier.padding(start = 56.dp))
             SettingsRow(
-                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                icon = AppIcons.OpenInNew,
                 iconTint = EvwColors.TextSecondary,
                 title = "EVW Sports (PPV)",
                 subtitle = "live.evwsports.com",
@@ -374,14 +365,14 @@ private fun ProfileCard(
         if (catalog.loggedIn) {
             EvwGlassButton(
                 text = "Se déconnecter",
-                icon = Icons.AutoMirrored.Rounded.Logout,
+                icon = AppIcons.Logout,
                 onClick = onSignOut,
                 modifier = Modifier.fillMaxWidth()
             )
         } else {
             EvwPrimaryButton(
                 text = "Se connecter",
-                icon = Icons.AutoMirrored.Rounded.Login,
+                icon = AppIcons.Login,
                 onClick = onSignIn,
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(vertical = 12.dp)
@@ -445,7 +436,7 @@ private fun SettingsRow(
         } else if (onClick != null) {
             Spacer(Modifier.width(8.dp))
             Icon(
-                imageVector = Icons.Rounded.ChevronRight,
+                imageVector = AppIcons.ChevronRight,
                 contentDescription = null,
                 tint = EvwColors.MutedDim,
                 modifier = Modifier.size(18.dp)
