@@ -146,7 +146,7 @@ AccountView::AccountView(AppUpdater* updater, QWidget* parent)
 
     auto* info = new QVBoxLayout();
     info->setSpacing(5);
-    m_statusBadge = makeCompactPill(QString(), QStringLiteral("CountPill"), profile, 22);
+    m_statusBadge = makeCompactPill(QString(), QStringLiteral("AccountStatusBadge"), profile, 22);
     m_statusTitle = new QLabel(profile);
     m_statusTitle->setObjectName(QStringLiteral("HeroTitle"));
     m_statusDesc = new QLabel(profile);
@@ -290,7 +290,7 @@ AccountView::AccountView(AppUpdater* updater, QWidget* parent)
     cw->setContentsMargins(0, 0, 0, 0);
     cw->setSpacing(10);
     m_cacheFeedback = new QLabel(QStringLiteral("Cache vidé ✓"), cacheWrap);
-    m_cacheFeedback->setStyleSheet(QStringLiteral("color: #4ADE80; font-size: 12px; font-weight: 800;"));
+    m_cacheFeedback->setObjectName(QStringLiteral("CacheFeedback"));
     m_cacheFeedback->setVisible(false);
     auto* cacheBtn = new QPushButton(QStringLiteral("Vider le cache"), cacheWrap);
     cacheBtn->setObjectName(QStringLiteral("SecondaryBtn"));
@@ -347,9 +347,9 @@ AccountView::AccountView(AppUpdater* updater, QWidget* parent)
         "<b>EVWLite %1</b> — client natif rapide et léger pour East vs West &amp; King of the Table.<br>"
         "<span style='color:#8A94A6;'>Application non officielle. Les vidéos et données proviennent de "
         "live.evwsports.com et evwsports.com.</span>").arg(QApplication::applicationVersion()), about);
+    aboutLbl->setObjectName(QStringLiteral("BodyText"));
     aboutLbl->setWordWrap(true);
     aboutLbl->setTextFormat(Qt::RichText);
-    aboutLbl->setStyleSheet(QStringLiteral("font-size: 13px; color: #C3CAD6;"));
     aboutBody->addWidget(aboutLbl);
     col->addWidget(about);
     col->addStretch(1);
@@ -360,20 +360,19 @@ AccountView::AccountView(AppUpdater* updater, QWidget* parent)
 void AccountView::setAuthState(bool known, bool loggedIn) {
     const bool connected = known && loggedIn;
     m_avatar->setPixmap(profileAvatar(connected));
+    const bool prevConnected = m_statusBadge->property("connected").toBool();
     if (connected) {
         m_statusBadge->setText(QStringLiteral("● CONNECTÉ"));
-        m_statusBadge->setStyleSheet(QStringLiteral(
-            "color: #4ADE80; background-color: rgba(34,197,94,0.14); border: 1px solid rgba(34,197,94,0.42);"
-            "border-radius: 4px; padding: 1px 8px; font-size: 10px; font-weight: 900; font-style: italic;"));
         m_statusTitle->setText(QStringLiteral("Compte EVW Sports"));
         m_statusDesc->setText(QStringLiteral("Tes PPV et replays achetés sont accessibles depuis l'Accueil."));
     } else {
         m_statusBadge->setText(known ? QStringLiteral("NON CONNECTÉ") : QStringLiteral("VÉRIFICATION…"));
-        m_statusBadge->setStyleSheet(QStringLiteral(
-            "color: #FF7A88; background-color: rgba(232,17,45,0.14); border: 1px solid rgba(232,17,45,0.42);"
-            "border-radius: 4px; padding: 1px 8px; font-size: 10px; font-weight: 900; font-style: italic;"));
         m_statusTitle->setText(QStringLiteral("Connecte-toi"));
         m_statusDesc->setText(QStringLiteral("Utilise ton compte live.evwsports.com pour regarder les directs PPV et replays."));
+    }
+    if (!m_statusBadge->property("connected").isValid() || prevConnected != connected) {
+        m_statusBadge->setProperty("connected", connected);
+        repolishWidget(m_statusBadge);
     }
     m_signInBtn->setVisible(!connected);
     m_signOutBtn->setVisible(connected);

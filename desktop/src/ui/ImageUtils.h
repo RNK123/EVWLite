@@ -45,9 +45,11 @@ inline QPixmap roundedRectPixmap(const QPixmap& src, const QSize& target, int ra
                          std::max(1, static_cast<int>(std::lround(target.height() * dpr))));
     // Crop in source space first so SmoothTransformation only scales visible pixels.
     const QRect srcCrop = computeAspectCropRect(src.size(), hiTarget, 0.5);
-    QPixmap cropped = (srcCrop.size() == src.size())
-        ? src.scaled(hiTarget, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
-        : src.copy(srcCrop).scaled(hiTarget, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    QPixmap cropped = (srcCrop.size() == src.size() && src.size() == hiTarget)
+        ? src
+        : ((srcCrop.size() == src.size())
+            ? src.scaled(hiTarget, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+            : src.copy(srcCrop).scaled(hiTarget, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
 
     if (radius <= 0) {
         cropped.setDevicePixelRatio(dpr);
@@ -77,10 +79,13 @@ inline QPixmap circularAvatarPixmap(const QPixmap& src, int diameter, const QCol
     const int innerHi = std::max(2, static_cast<int>(std::lround((diameter - borderWidth) * dpr)));
 
     // Top-biased vertical crop (0.2) so athlete heads/faces are never clipped.
-    const QRect srcCrop = computeAspectCropRect(src.size(), QSize(innerHi, innerHi), 0.2);
-    const QPixmap cropped = (srcCrop.size() == src.size())
-        ? src.scaled(QSize(innerHi, innerHi), Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
-        : src.copy(srcCrop).scaled(QSize(innerHi, innerHi), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    const QSize innerTarget(innerHi, innerHi);
+    const QRect srcCrop = computeAspectCropRect(src.size(), innerTarget, 0.2);
+    const QPixmap cropped = (srcCrop.size() == src.size() && src.size() == innerTarget)
+        ? src
+        : ((srcCrop.size() == src.size())
+            ? src.scaled(innerTarget, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+            : src.copy(srcCrop).scaled(innerTarget, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
 
     QPixmap out(hiSize, hiSize);
     out.setDevicePixelRatio(dpr);
@@ -107,18 +112,35 @@ inline QPixmap circularAvatarPixmap(const QPixmap& src, int diameter, const QCol
     return out;
 }
 
+namespace detail {
+struct InitialsKey {
+    QString initials;
+    int diameter;
+    QRgb borderRgba;
+    int borderWidth10;
+    QRgb textRgba;
+    int opacityPct;
+    int dprPct;
+    bool operator==(const InitialsKey& o) const {
+        return diameter == o.diameter && borderRgba == o.borderRgba &&
+               borderWidth10 == o.borderWidth10 && textRgba == o.textRgba &&
+               opacityPct == o.opacityPct && dprPct == o.dprPct &&
+               initials == o.initials;
+    }
+    friend size_t qHash(const InitialsKey& k, size_t seed = 0) noexcept {
+        return qHashMulti(seed, k.initials, k.diameter, k.borderRgba,
+                          k.borderWidth10, k.textRgba, k.opacityPct, k.dprPct);
+    }
+};
+} // namespace detail
+
 inline QPixmap circularInitialsPixmap(const QString& initials, int diameter, const QColor& borderColor, qreal borderWidth, const QColor& textColor, qreal opacity = 1.0) {
     if (diameter <= 0) return {};
     const qreal dpr = effectivePixmapDpr();
-    static QHash<QString, QPixmap> s_cache;
-    const QString key = QStringLiteral("%1|%2|%3|%4|%5|%6|%7")
-        .arg(initials)
-        .arg(diameter)
-        .arg(borderColor.rgba(), 0, 16)
-        .arg(static_cast<int>(borderWidth * 10))
-        .arg(textColor.rgba(), 0, 16)
-        .arg(static_cast<int>(opacity * 100))
-        .arg(static_cast<int>(std::lround(dpr * 100)));
+    static QHash<detail::InitialsKey, QPixmap> s_cache;
+    const detail::InitialsKey key{initials, diameter, borderColor.rgba(), static_cast<int>(borderWidth * 10),
+                                  textColor.rgba(), static_cast<int>(opacity * 100),
+                                  static_cast<int>(std::lround(dpr * 100))};
     if (auto it = s_cache.constFind(key); it != s_cache.constEnd()) {
         return it.value();
     }

@@ -129,6 +129,7 @@ QVector<Matchup> PortalCatalogWidget::matchesForTile(const PortalTile& tile, Mat
     const int evNo = eventNumberIn(m_homeEvent.title.isEmpty() ? m_homeEvent.slug : m_homeEvent.title);
     if (tileNo < 0 || tileNo != evNo) return {};
     QVector<Matchup> out;
+    out.reserve(m_homeEvent.matchups.size());
     for (const auto& mu : m_homeEvent.matchups) {
         if (matchTierFromText(mu.section) == tier) out.append(mu);
     }
@@ -216,8 +217,7 @@ QWidget* PortalCatalogWidget::buildHero(const PortalTile& tile, const QString& s
     const QString sub = cleanDateSubtitle(tile.subtitle);
     if (!sub.isEmpty()) {
         auto* s = new QLabel(sub, hero);
-        s->setObjectName(QStringLiteral("GoldLabel"));
-        s->setStyleSheet(QStringLiteral("font-size: 14px;"));
+        s->setObjectName(QStringLiteral("GoldLabelLg"));
         s->setWordWrap(true);
         s->setMaximumWidth(textMaxW);
         v->addWidget(s);
@@ -227,24 +227,25 @@ QWidget* PortalCatalogWidget::buildHero(const PortalTile& tile, const QString& s
     const QVector<Matchup> included = matchesForTile(tile, &heroTier);
     if (!included.isEmpty()) {
         QStringList names;
+        names.reserve(std::min<qsizetype>(included.size(), 4));
         for (int i = 0; i < included.size() && i < 4; ++i) names << included[i].title;
         QString list = names.join(QStringLiteral(" · "));
         if (included.size() > 4) list += QStringLiteral(" · +%1 autres").arg(included.size() - 4);
         const int boxW = std::min(textMaxW, 640);
+        const QLatin1String tierProp(tierPropertyValue(heroTier));
         auto* inc = new QFrame(hero);
         inc->setObjectName(QStringLiteral("HeroIncluded"));
-        inc->setStyleSheet(QStringLiteral("QFrame#HeroIncluded { background: rgba(6,8,12,165); border-radius: 8px;"
-                                          " border-left: 3px solid %1; }").arg(tierColor(heroTier).name()));
+        inc->setProperty("tier", tierProp);
         inc->setFixedWidth(boxW);
         auto* il = new QVBoxLayout(inc);
         il->setContentsMargins(12, 8, 12, 9);
         il->setSpacing(3);
         auto* ih = new QLabel(QStringLiteral("%1 · %2 COMBATS INCLUS").arg(matchTierLabel(heroTier).toUpper()).arg(included.size()), inc);
-        ih->setStyleSheet(QStringLiteral("font-size: 12px; font-weight: 900; font-style: italic; letter-spacing: 0.6px; color: %1;")
-                              .arg(tierColor(heroTier).lighter(125).name()));
+        ih->setObjectName(QStringLiteral("HeroIncludedHead"));
+        ih->setProperty("tier", tierProp);
         auto* ilist = new QLabel(list, inc);
+        ilist->setObjectName(QStringLiteral("HeroIncludedList"));
         ilist->setWordWrap(true);
-        ilist->setStyleSheet(QStringLiteral("font-size: 13px; color: #E6EAF0;"));
         ilist->setFixedWidth(boxW - 27);
         ilist->setMinimumHeight(ilist->heightForWidth(boxW - 27));
         il->addWidget(ih);
@@ -348,8 +349,10 @@ QWidget* PortalCatalogWidget::buildTileCard(QWidget* parent, const PortalTile& t
     const QVector<Matchup> inc = matchesForTile(tile, &tileTier);
     if (!inc.isEmpty()) {
         auto* incLbl = new QLabel(QStringLiteral("%1 · %2 combats inclus").arg(matchTierLabel(tileTier)).arg(inc.size()), card);
-        incLbl->setStyleSheet(QStringLiteral("font-size: 12px; font-weight: 800; color: %1;").arg(tierTextColorHex(tileTier)));
+        incLbl->setObjectName(QStringLiteral("TileIncludedLabel"));
+        incLbl->setProperty("tier", QLatin1String(tierPropertyValue(tileTier)));
         QStringList tip;
+        tip.reserve(inc.size());
         for (const auto& mu : inc) tip << QStringLiteral("• ") + mu.title;
         card->setToolTip(QStringLiteral("%1\n\n%2 :\n%3").arg(tile.title, matchTierAccess(tileTier), tip.join(QLatin1Char('\n'))));
         cl->addWidget(incLbl);
@@ -357,8 +360,7 @@ QWidget* PortalCatalogWidget::buildTileCard(QWidget* parent, const PortalTile& t
     const QString sub = cleanDateSubtitle(tile.subtitle);
     if (!sub.isEmpty()) {
         auto* s = new QLabel(sub, card);
-        s->setObjectName(QStringLiteral("MutedLabel"));
-        s->setStyleSheet(QStringLiteral("font-size: 12px;"));
+        s->setObjectName(QStringLiteral("MutedLabelSm"));
         s->setWordWrap(true);
         s->setMaximumHeight(34);
         cl->addWidget(s);
@@ -375,9 +377,9 @@ QWidget* PortalCatalogWidget::buildLoginBanner(QWidget* parent) {
     bl->setSpacing(16);
 
     auto* iconLbl = new QLabel(banner);
+    iconLbl->setObjectName(QStringLiteral("LoginBannerIcon"));
     iconLbl->setFixedSize(42, 42);
     iconLbl->setAlignment(Qt::AlignCenter);
-    iconLbl->setStyleSheet(QStringLiteral("background-color: rgba(255,255,255,0.08); border-radius: 21px;"));
     iconLbl->setPixmap(renderVectorIconPixmap(UiIcon::User, Qt::white, 20));
 
     auto* textCol = new QVBoxLayout();
@@ -441,13 +443,12 @@ void PortalCatalogWidget::rebuildMatchupsRow() {
         meta->setContentsMargins(20, 0, 0, 0);
         meta->setSpacing(8);
         auto* evLbl = new QLabel(evTitle, metaW);
-        evLbl->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: 800; color: #C3CAD6;"));
+        evLbl->setObjectName(QStringLiteral("BodyTextBold"));
         meta->addWidget(evLbl);
         const QString date = cleanDateSubtitle(m_homeEvent.dateLine);
         if (!date.isEmpty()) {
             auto* d = new QLabel(QStringLiteral("·  %1").arg(date), metaW);
-            d->setObjectName(QStringLiteral("GoldLabel"));
-            d->setStyleSheet(QStringLiteral("font-size: 13px;"));
+            d->setObjectName(QStringLiteral("GoldLabelMd"));
             meta->addWidget(d);
         }
         meta->addStretch(1);
@@ -466,26 +467,24 @@ void PortalCatalogWidget::rebuildMatchupsRow() {
         if (tiered && static_cast<int>(tier) != lastTier) {
             lastTier = static_cast<int>(tier);
             // Separator card announcing the tier and how to watch it
+            const QLatin1String tierProp(tierPropertyValue(tier));
             auto* sep = new QFrame(row->contentParent());
             sep->setObjectName(QStringLiteral("TierSep"));
+            sep->setProperty("tier", tierProp);
             sep->setFixedSize(150, posterSize.height() + 16);
-            const QColor c = tierColor(tier);
-            sep->setStyleSheet(QStringLiteral(
-                "QFrame#TierSep { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(%1,%2,%3,46), stop:1 #0D1118);"
-                " border: 1px solid rgba(%1,%2,%3,120); border-top: 4px solid rgb(%1,%2,%3); border-radius: 12px; }")
-                .arg(c.red()).arg(c.green()).arg(c.blue()));
             auto* sv = new QVBoxLayout(sep);
             sv->setContentsMargins(14, 16, 14, 14);
             sv->setSpacing(6);
             auto* tl = new QLabel(matchTierLabel(tier).toUpper(), sep);
+            tl->setObjectName(QStringLiteral("TierSepTitle"));
             tl->setWordWrap(true);
-            tl->setStyleSheet(QStringLiteral("font-size: 17px; font-weight: 900; font-style: italic; color: #FFFFFF;"));
             const int tierCount = tierCounts.value(static_cast<int>(tier));
             auto* nl = new QLabel(QStringLiteral("%1 %2").arg(tierCount).arg(tierCount > 1 ? QStringLiteral("combats") : QStringLiteral("combat")), sep);
-            nl->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: 800; color: %1;").arg(c.lighter(130).name()));
+            nl->setObjectName(QStringLiteral("TierSepCount"));
+            nl->setProperty("tier", tierProp);
             auto* al = new QLabel(matchTierAccess(tier), sep);
+            al->setObjectName(QStringLiteral("TierSepAccess"));
             al->setWordWrap(true);
-            al->setStyleSheet(QStringLiteral("font-size: 12px; color: #C3CAD6;"));
             sv->addWidget(tl);
             sv->addWidget(nl);
             sv->addStretch(1);
@@ -506,10 +505,10 @@ void PortalCatalogWidget::rebuildMatchupsRow() {
         if (tiered) addTierOverlay(poster, tier);
         card->setToolTip(QStringLiteral("%1 — %2").arg(mu.title, matchTierLabel(tier)));
         auto* t = new QLabel(mu.title, card);
+        t->setObjectName(QStringLiteral("MatchCardNameSm"));
         t->setWordWrap(true);
         t->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
         t->setMaximumHeight(36);
-        t->setStyleSheet(QStringLiteral("font-size: 12px; font-weight: 800; color: #F5F7FA;"));
         cl->addWidget(poster);
         cl->addWidget(t);
         cl->addStretch(1);
@@ -539,6 +538,9 @@ void PortalCatalogWidget::render() {
     // ── Search mode: flat responsive grid of matches ──
     if (!m_query.isEmpty()) {
         QVector<QPair<PortalTile, QString>> hits;
+        qsizetype totalTiles = 0;
+        for (const auto& sec : m_catalog.sections) totalTiles += sec.tiles.size();
+        hits.reserve(totalTiles);
         for (const auto& sec : m_catalog.sections) {
             for (const auto& t : sec.tiles) {
                 if (t.title.contains(m_query, Qt::CaseInsensitive) || t.subtitle.contains(m_query, Qt::CaseInsensitive)) {
@@ -599,8 +601,7 @@ void PortalCatalogWidget::render() {
         add(buildHero(*featured, featuredSection, availW));
     } else if (m_catalog.loading) {
         auto* sk = new QFrame(m_container);
-        sk->setObjectName(QStringLiteral("SkeletonBlock"));
-        sk->setStyleSheet(QStringLiteral("border-radius: 16px;"));
+        sk->setObjectName(QStringLiteral("SkeletonHero"));
         sk->setFixedHeight(std::clamp(static_cast<int>(availW * 0.36), 300, 460));
         add(sk);
     }

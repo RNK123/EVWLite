@@ -149,13 +149,11 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
     heroTopRow->addWidget(m_heroMatchPill, 0, Qt::AlignVCenter);
 
     m_heroDate = new QLabel(hero);
-    m_heroDate->setObjectName(QStringLiteral("GoldLabel"));
-    m_heroDate->setStyleSheet(QStringLiteral("font-size: 14px;"));
+    m_heroDate->setObjectName(QStringLiteral("GoldLabelLg"));
     m_heroDate->setWordWrap(true);
 
     m_heroTimings = new QLabel(hero);
-    m_heroTimings->setObjectName(QStringLiteral("MutedLabel"));
-    m_heroTimings->setStyleSheet(QStringLiteral("font-size: 12px;"));
+    m_heroTimings->setObjectName(QStringLiteral("MutedLabelSm"));
     m_heroTimings->setWordWrap(true);
     m_heroTimings->setVisible(false);
 
@@ -327,11 +325,10 @@ void EventsView::openPosterZoomDialog(const QString& title, const QString& image
     if (px.isNull()) return;
 
     auto* dlg = new QDialog(window());
+    dlg->setObjectName(QStringLiteral("PosterZoomDialog"));
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     dlg->setWindowTitle(title);
     dlg->setModal(true);
-    dlg->setStyleSheet(QStringLiteral(
-        "QDialog { background-color: #06080C; border: 1px solid #232A37; }"));
 
     auto* lay = new QVBoxLayout(dlg);
     lay->setContentsMargins(18, 14, 18, 16);
@@ -340,9 +337,8 @@ void EventsView::openPosterZoomDialog(const QString& title, const QString& image
     auto* topRow = new QHBoxLayout();
     topRow->setSpacing(12);
     auto* titleLbl = new QLabel(title, dlg);
+    titleLbl->setObjectName(QStringLiteral("PosterZoomTitle"));
     titleLbl->setWordWrap(true);
-    titleLbl->setStyleSheet(QStringLiteral(
-        "font-size: 16px; font-weight: 900; font-style: italic; color: #FFFFFF; background: transparent; border: none;"));
 
     auto* closeBtn = new QPushButton(QStringLiteral("Fermer"), dlg);
     closeBtn->setObjectName(QStringLiteral("SecondaryBtn"));
@@ -361,15 +357,14 @@ void EventsView::openPosterZoomDialog(const QString& title, const QString& image
     const QSize scaledSize = px.size().scaled(maxW, maxH, Qt::KeepAspectRatio);
 
     auto* img = new DismissibleImageLabel(dlg, dlg);
+    img->setObjectName(QStringLiteral("AvatarLabel"));
     img->setPixmap(roundedRectPixmap(px, scaledSize, 12));
     img->setAlignment(Qt::AlignCenter);
-    img->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
     lay->addWidget(img, 1, Qt::AlignCenter);
 
     auto* hintLbl = new QLabel(QStringLiteral("Clique sur l'affiche ou appuie sur Échap pour fermer"), dlg);
-    hintLbl->setObjectName(QStringLiteral("DimLabel"));
+    hintLbl->setObjectName(QStringLiteral("DimLabelSm"));
     hintLbl->setAlignment(Qt::AlignCenter);
-    hintLbl->setStyleSheet(QStringLiteral("font-size: 11px; color: #5C6678; background: transparent;"));
     lay->addWidget(hintLbl);
 
     dlg->adjustSize();
@@ -437,11 +432,17 @@ void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
 
     // Group matchups by tier (page order preserved: Main Card → Extended Pass → Preliminaries)
     QVector<MatchTier> order;
+    order.reserve(4);
     QHash<int, QVector<int>> groups;
+    groups.reserve(4);
     for (int i = 0; i < detail.matchups.size(); ++i) {
         const MatchTier t = matchTierFromText(detail.matchups[i].section);
-        if (!groups.contains(static_cast<int>(t))) order.append(t);
-        groups[static_cast<int>(t)].append(i);
+        auto it = groups.find(static_cast<int>(t));
+        if (it == groups.end()) {
+            order.append(t);
+            it = groups.insert(static_cast<int>(t), {});
+        }
+        it.value().append(i);
     }
     const bool showHeaders = order.size() > 1 || (order.size() == 1 && order.first() != MatchTier::Other);
 
@@ -482,10 +483,10 @@ void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
             if (showHeaders) addTierOverlay(poster, tier);
 
             auto* lbl = new QLabel(mu.title, card);
+            lbl->setObjectName(QStringLiteral("MatchCardName"));
             lbl->setWordWrap(true);
             lbl->setAlignment(Qt::AlignCenter | Qt::AlignTop);
             lbl->setMinimumHeight(36);
-            lbl->setStyleSheet(QStringLiteral("font-weight: 800; font-size: 13px; color: #F5F7FA; background: transparent;"));
 
             cl->addWidget(poster, 0, Qt::AlignHCenter);
             cl->addWidget(lbl);

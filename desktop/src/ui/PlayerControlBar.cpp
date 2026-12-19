@@ -289,12 +289,11 @@ PlayerControlBar::PlayerControlBar(QWidget* parent) : QWidget(parent) {
     erl->setContentsMargins(18, 7, 18, 7);
     erl->setSpacing(8);
     auto* errIcon = new QLabel(m_errorRow);
+    errIcon->setObjectName(QStringLiteral("AvatarLabel"));
     errIcon->setFixedSize(16, 16);
-    errIcon->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
     errIcon->setPixmap(renderVectorIconPixmap(UiIcon::ErrorCircle, QColor(0xFF, 0x8A, 0x96), 16));
     m_errorLabel = new QLabel(m_errorRow);
-    m_errorLabel->setStyleSheet(QStringLiteral(
-        "color: #FFB3BC; font-size: 12px; font-weight: 700; border: none; background: transparent;"));
+    m_errorLabel->setObjectName(QStringLiteral("ErrorBannerText"));
     erl->addWidget(errIcon);
     erl->addWidget(m_errorLabel, 1);
     m_errorRow->setVisible(false);
@@ -498,10 +497,10 @@ void PlayerControlBar::resizeEvent(QResizeEvent* event) {
     const int w = event->size().width();
     const bool show30 = (w >= 820);
     const bool show10 = (w >= 640);
-    if (m_rew30Btn) m_rew30Btn->setVisible(show30);
-    if (m_fwd30Btn) m_fwd30Btn->setVisible(show30);
-    if (m_rew10Btn) m_rew10Btn->setVisible(show10);
-    if (m_fwd10Btn) m_fwd10Btn->setVisible(show10);
+    if (m_rew30Btn && m_rew30Btn->isVisible() != show30) m_rew30Btn->setVisible(show30);
+    if (m_fwd30Btn && m_fwd30Btn->isVisible() != show30) m_fwd30Btn->setVisible(show30);
+    if (m_rew10Btn && m_rew10Btn->isVisible() != show10) m_rew10Btn->setVisible(show10);
+    if (m_fwd10Btn && m_fwd10Btn->isVisible() != show10) m_fwd10Btn->setVisible(show10);
 }
 
 void PlayerControlBar::updateTimeLabels(double currentSec, double durationSec, bool isLive) {
@@ -568,8 +567,9 @@ void PlayerControlBar::updateState(const PlayerState& st) {
     m_duration = st.duration;
     m_seekSlider->setDurationSeconds(st.duration);
 
-    m_errorRow->setVisible(!st.errorMessage.isEmpty());
-    if (!st.errorMessage.isEmpty()) m_errorLabel->setText(st.errorMessage);
+    const bool hasErr = !st.errorMessage.isEmpty();
+    if (m_errorRow->isVisible() != hasErr) m_errorRow->setVisible(hasErr);
+    if (hasErr && m_errorLabel->text() != st.errorMessage) m_errorLabel->setText(st.errorMessage);
 
     if (st.paused != m_lastPaused) {
         m_lastPaused = st.paused;
@@ -578,10 +578,10 @@ void PlayerControlBar::updateState(const PlayerState& st) {
             QColor(0xFF, 0xFF, 0xFF), 19));
     }
 
-    m_jumpLiveBtn->setVisible(st.isLive);
+    if (m_jumpLiveBtn->isVisible() != st.isLive) m_jumpLiveBtn->setVisible(st.isLive);
     const bool showSeek = !st.isLive && st.duration > 0.0;
-    m_seekSlider->setVisible(showSeek);
-    if (!showSeek && m_hoverTimePill) {
+    if (m_seekSlider->isVisible() != showSeek) m_seekSlider->setVisible(showSeek);
+    if (!showSeek && m_hoverTimePill && m_hoverTimePill->isVisible()) {
         m_hoverTimePill->setVisible(false);
     }
 
@@ -593,7 +593,7 @@ void PlayerControlBar::updateState(const PlayerState& st) {
         m_muteBtn->setToolTip(st.muted ? QStringLiteral("Activer le son (M)") : QStringLiteral("Muet (M)"));
     }
 
-    m_bufferingBadge->setVisible(st.buffering);
+    if (m_bufferingBadge->isVisible() != st.buffering) m_bufferingBadge->setVisible(st.buffering);
 
     if (m_volSlider && !m_volSlider->isDragging()) {
         const int volPct = st.muted ? 0 : std::clamp(static_cast<int>(std::lround(st.volume * 100.0)), 0, 100);

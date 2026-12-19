@@ -228,7 +228,6 @@ public:
         setWidgetResizable(true);
         viewport()->setAutoFillBackground(false);
         setObjectName(QStringLiteral("CarouselScroll"));
-        setStyleSheet(QStringLiteral("QScrollArea#CarouselScroll { background: transparent; border: none; }"));
     }
 
 protected:
@@ -275,7 +274,6 @@ public:
         m_content = new QWidget(m_scroll);
         m_content->setAutoFillBackground(false);
         m_content->setObjectName(QStringLiteral("CarouselContent"));
-        m_content->setStyleSheet(QStringLiteral("QWidget#CarouselContent { background: transparent; }"));
         m_row = new QHBoxLayout(m_content);
         m_row->setContentsMargins(0, 0, 0, 2);
         m_row->setSpacing(14);
@@ -433,25 +431,18 @@ inline QHBoxLayout* makeSectionHeader(const QString& title, const QString& count
 }
 
 // ── Fight-card tier helpers (Main Card / Extended Pass / Preliminaries) ──
-inline QColor tierColor(MatchTier t) {
+inline const char* tierPropertyValue(MatchTier t) {
     switch (t) {
-    case MatchTier::Main: return pal::west();
-    case MatchTier::Extended: return pal::gold();
-    case MatchTier::Prelim: return pal::east();
-    default: return pal::borderStrong();
-    }
-}
-
-inline QString tierTextColorHex(MatchTier t) {
-    switch (t) {
-    case MatchTier::Main: return QStringLiteral("#FF6B7A");
-    case MatchTier::Extended: return QStringLiteral("#FFD15C");
-    default: return QStringLiteral("#7FB0FF");
+    case MatchTier::Main: return "main";
+    case MatchTier::Extended: return "extended";
+    case MatchTier::Prelim: return "prelim";
+    default: return "other";
     }
 }
 
 // Group header used on the fight card page: bar + tier title + access badge + count, access line below.
 inline QWidget* makeTierHeader(MatchTier tier, int count, QWidget* parent) {
+    const char* tierProp = tierPropertyValue(tier);
     auto* w = new QWidget(parent);
     auto* v = new QVBoxLayout(w);
     v->setContentsMargins(0, 14, 0, 4);
@@ -459,11 +450,11 @@ inline QWidget* makeTierHeader(MatchTier tier, int count, QWidget* parent) {
     auto* h = new QHBoxLayout();
     h->setSpacing(10);
     auto* bar = new QFrame(w);
+    bar->setObjectName(QStringLiteral("TierBar"));
+    bar->setProperty("tier", QLatin1String(tierProp));
     bar->setFixedSize(5, 22);
-    bar->setStyleSheet(QStringLiteral("background-color: %1; border: none; border-radius: 2px;").arg(tierColor(tier).name()));
     auto* t = new QLabel(matchTierLabel(tier).toUpper(), w);
-    t->setObjectName(QStringLiteral("SectionTitle"));
-    t->setStyleSheet(QStringLiteral("font-size: 17px;"));
+    t->setObjectName(QStringLiteral("TierHeaderTitle"));
     h->addWidget(bar, 0, Qt::AlignVCenter);
     h->addWidget(t, 0, Qt::AlignVCenter);
     h->addWidget(makeCompactPill(QStringLiteral("%1 %2").arg(count).arg(count > 1 ? QStringLiteral("combats") : QStringLiteral("combat")),
@@ -473,8 +464,8 @@ inline QWidget* makeTierHeader(MatchTier tier, int count, QWidget* parent) {
     const QString access = matchTierAccess(tier);
     if (!access.isEmpty()) {
         auto* a = new QLabel(access, w);
-        a->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: 700; color: %1; padding-left: 15px;")
-                             .arg(tierTextColorHex(tier)));
+        a->setObjectName(QStringLiteral("TierHeaderAccess"));
+        a->setProperty("tier", QLatin1String(tierProp));
         v->addWidget(a);
     }
     return w;

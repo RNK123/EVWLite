@@ -82,13 +82,12 @@ inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size
 
     switch (icon) {
     case UiIcon::LiveTv: {
+        static const QPolygonF kTri{QPointF(10.0, 9.6), QPointF(10.0, 15.4), QPointF(15.2, 12.5)};
         p.drawRoundedRect(QRectF(2.5, 6.0, 19.0, 13.0), 2.8, 2.8);
         p.drawLine(QPointF(8.0, 21.5), QPointF(16.0, 21.5));
-        QPolygonF tri;
-        tri << QPointF(10.0, 9.6) << QPointF(10.0, 15.4) << QPointF(15.2, 12.5);
         p.setPen(Qt::NoPen);
         p.setBrush(color);
-        p.drawPolygon(tri);
+        p.drawPolygon(kTri);
         break;
     }
     case UiIcon::Calendar: {
@@ -111,20 +110,18 @@ inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size
         break;
     }
     case UiIcon::Refresh: {
+        static const QPolygonF kHead{QPointF(17.2, 3.8), QPointF(20.6, 7.4), QPointF(15.6, 8.4)};
         p.drawArc(QRectF(4.0, 4.0, 16.0, 16.0), 40 * 16, 285 * 16);
-        QPolygonF head;
-        head << QPointF(17.2, 3.8) << QPointF(20.6, 7.4) << QPointF(15.6, 8.4);
         p.setPen(Qt::NoPen);
         p.setBrush(color);
-        p.drawPolygon(head);
+        p.drawPolygon(kHead);
         break;
     }
     case UiIcon::Play: {
-        QPolygonF tri;
-        tri << QPointF(7.2, 4.8) << QPointF(7.2, 19.2) << QPointF(19.2, 12.0);
+        static const QPolygonF kTri{QPointF(7.2, 4.8), QPointF(7.2, 19.2), QPointF(19.2, 12.0)};
         p.setPen(Qt::NoPen);
         p.setBrush(color);
-        p.drawPolygon(tri);
+        p.drawPolygon(kTri);
         break;
     }
     case UiIcon::Pause: {
@@ -140,30 +137,29 @@ inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size
         break;
     }
     case UiIcon::Shield: {
-        QPainterPath sh;
-        sh.moveTo(12.0, 2.8);
-        sh.lineTo(19.5, 5.8);
-        sh.lineTo(19.5, 11.8);
-        sh.cubicTo(19.5, 16.5, 16.2, 19.8, 12.0, 21.4);
-        sh.cubicTo(7.8, 19.8, 4.5, 16.5, 4.5, 11.8);
-        sh.lineTo(4.5, 5.8);
-        sh.closeSubpath();
-        p.drawPath(sh);
+        static const QPainterPath kShield = []() {
+            QPainterPath sh;
+            sh.moveTo(12.0, 2.8);
+            sh.lineTo(19.5, 5.8);
+            sh.lineTo(19.5, 11.8);
+            sh.cubicTo(19.5, 16.5, 16.2, 19.8, 12.0, 21.4);
+            sh.cubicTo(7.8, 19.8, 4.5, 16.5, 4.5, 11.8);
+            sh.lineTo(4.5, 5.8);
+            sh.closeSubpath();
+            return sh;
+        }();
+        p.drawPath(kShield);
         p.drawLine(QPointF(8.8, 12.2), QPointF(11.0, 14.4));
         p.drawLine(QPointF(11.0, 14.4), QPointF(15.6, 9.6));
         break;
     }
     case UiIcon::Crown: {
-        QPolygonF cr;
-        cr << QPointF(3.0, 17.5)
-           << QPointF(4.8, 7.5)
-           << QPointF(9.2, 12.0)
-           << QPointF(12.0, 5.5)
-           << QPointF(14.8, 12.0)
-           << QPointF(19.2, 7.5)
-           << QPointF(21.0, 17.5);
+        static const QPolygonF kCrown{
+            QPointF(3.0, 17.5), QPointF(4.8, 7.5), QPointF(9.2, 12.0),
+            QPointF(12.0, 5.5), QPointF(14.8, 12.0), QPointF(19.2, 7.5), QPointF(21.0, 17.5)
+        };
         p.setBrush(QColor(color.red(), color.green(), color.blue(), 48));
-        p.drawPolygon(cr);
+        p.drawPolygon(kCrown);
         p.drawLine(QPointF(3.5, 20.0), QPointF(20.5, 20.0));
         break;
     }
@@ -173,22 +169,24 @@ inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size
         break;
     }
     case UiIcon::VolumeOn: {
-        QPolygonF spk;
-        spk << QPointF(4.0, 9.5) << QPointF(8.0, 9.5) << QPointF(12.8, 5.5)
-            << QPointF(12.8, 18.5) << QPointF(8.0, 14.5) << QPointF(4.0, 14.5);
+        static const QPolygonF kSpeaker{
+            QPointF(4.0, 9.5), QPointF(8.0, 9.5), QPointF(12.8, 5.5),
+            QPointF(12.8, 18.5), QPointF(8.0, 14.5), QPointF(4.0, 14.5)
+        };
         p.setBrush(color);
-        p.drawPolygon(spk);
+        p.drawPolygon(kSpeaker);
         p.setBrush(Qt::NoBrush);
         p.drawArc(QRectF(13.0, 8.2, 4.8, 7.6), -52 * 16, 104 * 16);
         p.drawArc(QRectF(14.2, 5.4, 7.2, 13.2), -52 * 16, 104 * 16);
         break;
     }
     case UiIcon::VolumeOff: {
-        QPolygonF spk;
-        spk << QPointF(4.0, 9.5) << QPointF(8.0, 9.5) << QPointF(12.8, 5.5)
-            << QPointF(12.8, 18.5) << QPointF(8.0, 14.5) << QPointF(4.0, 14.5);
+        static const QPolygonF kSpeaker{
+            QPointF(4.0, 9.5), QPointF(8.0, 9.5), QPointF(12.8, 5.5),
+            QPointF(12.8, 18.5), QPointF(8.0, 14.5), QPointF(4.0, 14.5)
+        };
         p.setBrush(color);
-        p.drawPolygon(spk);
+        p.drawPolygon(kSpeaker);
         p.setBrush(Qt::NoBrush);
         p.drawLine(QPointF(16.0, 9.0), QPointF(21.0, 15.0));
         p.drawLine(QPointF(21.0, 9.0), QPointF(16.0, 15.0));
@@ -223,12 +221,15 @@ inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size
         break;
     }
     case UiIcon::User: {
+        static const QPainterPath kBody = []() {
+            QPainterPath body;
+            body.moveTo(4.8, 20.0);
+            body.cubicTo(4.8, 15.8, 8.0, 14.0, 12.0, 14.0);
+            body.cubicTo(16.0, 14.0, 19.2, 15.8, 19.2, 20.0);
+            return body;
+        }();
         p.drawEllipse(QPointF(12.0, 8.2), 3.8, 3.8);
-        QPainterPath body;
-        body.moveTo(4.8, 20.0);
-        body.cubicTo(4.8, 15.8, 8.0, 14.0, 12.0, 14.0);
-        body.cubicTo(16.0, 14.0, 19.2, 15.8, 19.2, 20.0);
-        p.drawPath(body);
+        p.drawPath(kBody);
         break;
     }
     case UiIcon::ErrorCircle: {
@@ -240,11 +241,19 @@ inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size
         break;
     }
     case UiIcon::Settings: {
+        static const QPointF kRays[8][2] = {
+            {QPointF(18.4, 12.0), QPointF(20.8, 12.0)},
+            {QPointF(16.5255, 16.5255), QPointF(18.2225, 18.2225)},
+            {QPointF(12.0, 18.4), QPointF(12.0, 20.8)},
+            {QPointF(7.4745, 16.5255), QPointF(5.7775, 18.2225)},
+            {QPointF(5.6, 12.0), QPointF(3.2, 12.0)},
+            {QPointF(7.4745, 7.4745), QPointF(5.7775, 5.7775)},
+            {QPointF(12.0, 5.6), QPointF(12.0, 3.2)},
+            {QPointF(16.5255, 7.4745), QPointF(18.2225, 5.7775)},
+        };
         p.drawEllipse(QPointF(12.0, 12.0), 3.2, 3.2);
-        for (int i = 0; i < 8; ++i) {
-            const double a = i * 3.14159265358979323846 / 4.0;
-            p.drawLine(QPointF(12.0 + std::cos(a) * 6.4, 12.0 + std::sin(a) * 6.4),
-                       QPointF(12.0 + std::cos(a) * 8.8, 12.0 + std::sin(a) * 8.8));
+        for (const auto& ray : kRays) {
+            p.drawLine(ray[0], ray[1]);
         }
         p.drawEllipse(QPointF(12.0, 12.0), 6.4, 6.4);
         break;
@@ -260,28 +269,34 @@ inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size
         break;
     }
     case UiIcon::LogOut: {
-        QPainterPath door;
-        door.moveTo(10.0, 4.0);
-        door.lineTo(5.0, 4.0);
-        door.lineTo(5.0, 20.0);
-        door.lineTo(10.0, 20.0);
-        p.drawPath(door);
+        static const QPainterPath kDoor = []() {
+            QPainterPath door;
+            door.moveTo(10.0, 4.0);
+            door.lineTo(5.0, 4.0);
+            door.lineTo(5.0, 20.0);
+            door.lineTo(10.0, 20.0);
+            return door;
+        }();
+        p.drawPath(kDoor);
         p.drawLine(QPointF(10.0, 12.0), QPointF(20.0, 12.0));
         p.drawLine(QPointF(16.0, 8.0), QPointF(20.0, 12.0));
         p.drawLine(QPointF(16.0, 16.0), QPointF(20.0, 12.0));
         break;
     }
     case UiIcon::Trash: {
+        static const QPainterPath kBin = []() {
+            QPainterPath bin;
+            bin.moveTo(6.0, 6.5);
+            bin.lineTo(7.2, 20.0);
+            bin.lineTo(16.8, 20.0);
+            bin.lineTo(18.0, 6.5);
+            return bin;
+        }();
         p.drawLine(QPointF(4.0, 6.5), QPointF(20.0, 6.5));
         p.drawLine(QPointF(9.5, 6.5), QPointF(9.5, 4.0));
         p.drawLine(QPointF(9.5, 4.0), QPointF(14.5, 4.0));
         p.drawLine(QPointF(14.5, 4.0), QPointF(14.5, 6.5));
-        QPainterPath bin;
-        bin.moveTo(6.0, 6.5);
-        bin.lineTo(7.2, 20.0);
-        bin.lineTo(16.8, 20.0);
-        bin.lineTo(18.0, 6.5);
-        p.drawPath(bin);
+        p.drawPath(kBin);
         p.drawLine(QPointF(10.2, 10.0), QPointF(10.5, 16.5));
         p.drawLine(QPointF(13.8, 10.0), QPointF(13.5, 16.5));
         break;
@@ -305,15 +320,18 @@ inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size
         break;
     }
     case UiIcon::Download: {
+        static const QPainterPath kTray = []() {
+            QPainterPath tray;
+            tray.moveTo(4.5, 16.5);
+            tray.lineTo(4.5, 19.5);
+            tray.lineTo(19.5, 19.5);
+            tray.lineTo(19.5, 16.5);
+            return tray;
+        }();
         p.drawLine(QPointF(12.0, 4.0), QPointF(12.0, 15.0));
         p.drawLine(QPointF(7.5, 11.0), QPointF(12.0, 15.5));
         p.drawLine(QPointF(16.5, 11.0), QPointF(12.0, 15.5));
-        QPainterPath tray;
-        tray.moveTo(4.5, 16.5);
-        tray.lineTo(4.5, 19.5);
-        tray.lineTo(19.5, 19.5);
-        tray.lineTo(19.5, 16.5);
-        p.drawPath(tray);
+        p.drawPath(kTray);
         break;
     }
     }
@@ -327,13 +345,27 @@ inline QIcon makeVectorIcon(UiIcon icon, const QColor& color, int size = 18) {
 
 // ── Gradient EVW Monogram Placeholder (no plain black boxes or "...") ──
 
+namespace detail {
+struct PlaceholderKey {
+    int w;
+    int h;
+    int radius;
+    int dprPct;
+    QString label;
+    bool operator==(const PlaceholderKey& o) const {
+        return w == o.w && h == o.h && radius == o.radius && dprPct == o.dprPct && label == o.label;
+    }
+    friend size_t qHash(const PlaceholderKey& k, size_t seed = 0) noexcept {
+        return qHashMulti(seed, k.w, k.h, k.radius, k.dprPct, k.label);
+    }
+};
+} // namespace detail
+
 inline QPixmap createEvwPlaceholderPixmap(const QSize& target, int radius = 10, const QString& label = QStringLiteral("EVW")) {
     if (target.isEmpty()) return {};
     const qreal dpr = std::clamp(qGuiApp ? qGuiApp->devicePixelRatio() : 1.0, 1.0, 2.0);
-    static QHash<QString, QPixmap> s_placeholderCache;
-    const QString key = QStringLiteral("%1x%2|%3|%4|%5")
-        .arg(target.width()).arg(target.height()).arg(radius).arg(label)
-        .arg(static_cast<int>(std::lround(dpr * 100)));
+    static QHash<detail::PlaceholderKey, QPixmap> s_placeholderCache;
+    const detail::PlaceholderKey key{target.width(), target.height(), radius, static_cast<int>(std::lround(dpr * 100)), label};
     if (auto it = s_placeholderCache.constFind(key); it != s_placeholderCache.constEnd()) {
         return it.value();
     }

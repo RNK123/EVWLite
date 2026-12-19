@@ -65,7 +65,7 @@ EventNativeWidget::EventNativeWidget(EvwRepository* repo, QWidget* parent)
     backBtn->setFixedHeight(34);
 
     m_topTitle = new QLabel(QStringLiteral("Événement"), topBar);
-    m_topTitle->setStyleSheet(QStringLiteral("font-size: 15px; font-weight: 900; font-style: italic; color: #FFFFFF; background: transparent;"));
+    m_topTitle->setObjectName(QStringLiteral("StageTopTitleItalic"));
 
     tb->addWidget(backBtn);
     tb->addWidget(m_topTitle, 1);
@@ -118,10 +118,9 @@ EventNativeWidget::EventNativeWidget(EvwRepository* repo, QWidget* parent)
     m_title->setMinimumWidth(0);
 
     m_subtitle = new QLabel(metaWrap);
-    m_subtitle->setObjectName(QStringLiteral("GoldLabel"));
+    m_subtitle->setObjectName(QStringLiteral("GoldLabelLg"));
     m_subtitle->setWordWrap(true);
     m_subtitle->setMinimumWidth(0);
-    m_subtitle->setStyleSheet(QStringLiteral("font-size: 14px;"));
 
     // Action buttons always stay visible above description
     m_actionsWidget = new QWidget(metaWrap);
@@ -145,15 +144,13 @@ EventNativeWidget::EventNativeWidget(EvwRepository* repo, QWidget* parent)
     m_descDivider->setVisible(false);
 
     m_descHeader = new QLabel(QStringLiteral("À PROPOS DE L'ÉVÉNEMENT"), m_card);
-    m_descHeader->setStyleSheet(QStringLiteral(
-        "font-size: 11px; font-weight: 900; font-style: italic; letter-spacing: 1.4px; color: #4C8DFF; background: transparent;"));
+    m_descHeader->setObjectName(QStringLiteral("Kicker"));
     m_descHeader->setVisible(false);
 
     m_desc = new QLabel(m_card);
-    m_desc->setObjectName(QStringLiteral("MutedLabel"));
+    m_desc->setObjectName(QStringLiteral("BodyText"));
     m_desc->setWordWrap(true);
     m_desc->setMinimumWidth(0);
-    m_desc->setStyleSheet(QStringLiteral("font-size: 13px; color: #C3CAD6; background: transparent;"));
     m_desc->setVisible(false);
 
     m_descToggleBtn = new QPushButton(QStringLiteral("Lire plus"), m_card);
@@ -316,10 +313,10 @@ void EventNativeWidget::setState(const PortalTile& tile, const PortalDialogState
         pl->setSpacing(8);
 
         auto* heading = new QLabel(QStringLiteral("Lancement du lecteur natif…"), panel);
-        heading->setStyleSheet(QStringLiteral("font-size: 14px; font-weight: 900; color: #FFFFFF; background: transparent;"));
+        heading->setObjectName(QStringLiteral("LaunchHeading"));
         auto* sub = new QLabel(QStringLiteral("Vérification de l'accès et préparation du flux vidéo."), panel);
+        sub->setObjectName(QStringLiteral("MutedLabelSm"));
         sub->setWordWrap(true);
-        sub->setStyleSheet(QStringLiteral("font-size: 12px; color: #8A94A6; background: transparent;"));
 
         auto* bar = new QProgressBar(panel);
         bar->setObjectName(QStringLiteral("LaunchProgress"));
@@ -340,9 +337,8 @@ void EventNativeWidget::setState(const PortalTile& tile, const PortalDialogState
         auto* sl = new QVBoxLayout(soonPanel);
         sl->setContentsMargins(14, 12, 14, 12);
         auto* soonLbl = new QLabel(QStringLiteral("Cet événement n'a pas encore commencé."), soonPanel);
-        soonLbl->setObjectName(QStringLiteral("MutedLabel"));
+        soonLbl->setObjectName(QStringLiteral("MutedLabelMd"));
         soonLbl->setWordWrap(true);
-        soonLbl->setStyleSheet(QStringLiteral("font-size: 13px; color: #8A94A6; background: transparent;"));
         sl->addWidget(soonLbl);
         m_actionsLayout->addWidget(soonPanel);
     }
@@ -399,8 +395,7 @@ void EventNativeWidget::setIncludedMatches(MatchTier tier, const QVector<Matchup
     div->setObjectName(QStringLiteral("Divider"));
     v->addWidget(div);
     auto* head = new QLabel(QStringLiteral("COMBATS INCLUS"), m_includedBox);
-    head->setStyleSheet(QStringLiteral(
-        "font-size: 11px; font-weight: 900; font-style: italic; letter-spacing: 1.4px; color: #4C8DFF; background: transparent;"));
+    head->setObjectName(QStringLiteral("Kicker"));
     v->addWidget(head);
     v->addWidget(makeTierHeader(tier, static_cast<int>(matches.size()), m_includedBox));
 
@@ -431,8 +426,8 @@ void EventNativeWidget::setIncludedMatches(MatchTier tier, const QVector<Matchup
             }
         }
         auto* name = new QLabel(mu.title, rowW);
+        name->setObjectName(QStringLiteral("MatchCardName"));
         name->setWordWrap(true);
-        name->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: 800; color: #F5F7FA; background: transparent;"));
         h->addWidget(img);
         h->addWidget(name, 1);
         grid->addWidget(rowW, i / cols, i % cols);

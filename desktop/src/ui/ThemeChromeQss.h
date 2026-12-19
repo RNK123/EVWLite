@@ -143,11 +143,74 @@ QLabel#HeroTitleXL {
 QLabel#MutedLabel {
     color: #8A94A6;
 }
+QLabel#MutedLabelSm {
+    color: #8A94A6;
+    font-size: 12px;
+}
+QLabel#MutedLabelMd {
+    color: #8A94A6;
+    font-size: 13px;
+}
 QLabel#DimLabel {
     color: #5C6678;
 }
+QLabel#DimLabelSm {
+    color: #5C6678;
+    font-size: 11px;
+}
+QLabel#BodyText {
+    color: #C3CAD6;
+    font-size: 13px;
+}
+QLabel#BodyTextBold {
+    color: #C3CAD6;
+    font-size: 13px;
+    font-weight: 800;
+}
 QLabel#GoldLabel {
     color: #FFB81C;
+    font-weight: 800;
+}
+QLabel#GoldLabelMd {
+    color: #FFB81C;
+    font-size: 13px;
+    font-weight: 800;
+}
+QLabel#GoldLabelLg {
+    color: #FFB81C;
+    font-size: 14px;
+    font-weight: 800;
+}
+QLabel#ResultEventDate {
+    color: #FFB81C;
+    font-size: 13px;
+    font-weight: 800;
+    padding-left: 20px;
+}
+QLabel#StageTopTitle {
+    color: #FFFFFF;
+    font-size: 16px;
+    font-weight: 900;
+}
+QLabel#StageTopTitleItalic {
+    color: #FFFFFF;
+    font-size: 15px;
+    font-weight: 900;
+    font-style: italic;
+}
+QLabel#LaunchHeading {
+    color: #FFFFFF;
+    font-size: 14px;
+    font-weight: 900;
+}
+QLabel#MatchCardName {
+    color: #F5F7FA;
+    font-size: 13px;
+    font-weight: 800;
+}
+QLabel#MatchCardNameSm {
+    color: #F5F7FA;
+    font-size: 12px;
     font-weight: 800;
 }
 QLabel#Kicker {
@@ -279,10 +342,21 @@ QWidget#ErrorBanner {
     background-color: rgba(60, 8, 16, 236);
     border-bottom: 1px solid rgba(232, 17, 45, 0.6);
 }
+QLabel#ErrorBannerText {
+    color: #FFB3BC;
+    font-size: 12px;
+    font-weight: 700;
+    border: none;
+    background: transparent;
+}
 QFrame#LoginBanner {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0D1A33, stop:0.5 #10141C, stop:1 #2A0A12);
     border: 1px solid #333D4F;
     border-radius: 14px;
+}
+QLabel#LoginBannerIcon {
+    background-color: rgba(255, 255, 255, 0.08);
+    border-radius: 21px;
 }
 
 /* ── Buttons ── */
@@ -494,6 +568,99 @@ QPushButton#BackBtn:pressed {
 }
 QPushButton#BackBtn:focus {
     border: 1px solid #1E6BFF;
+}
+
+/* ── Fight-card tier widgets (property selectors avoid inline QSS parsing) ── */
+QFrame#TierBar {
+    background-color: #333D4F;
+    border: none;
+    border-radius: 2px;
+}
+QFrame#TierBar[tier="main"] { background-color: #E8112D; }
+QFrame#TierBar[tier="extended"] { background-color: #FFB81C; }
+QFrame#TierBar[tier="prelim"] { background-color: #1E6BFF; }
+QLabel#TierHeaderTitle {
+    color: #FFFFFF;
+    font-size: 17px;
+    font-weight: 900;
+    font-style: italic;
+    letter-spacing: 0.9px;
+}
+QLabel#TierHeaderAccess {
+    color: #7FB0FF;
+    font-size: 13px;
+    font-weight: 700;
+    padding-left: 15px;
+}
+QLabel#TierHeaderAccess[tier="main"] { color: #FF6B7A; }
+QLabel#TierHeaderAccess[tier="extended"] { color: #FFD15C; }
+QFrame#HeroIncluded {
+    background: rgba(6, 8, 12, 165);
+    border-radius: 8px;
+    border-left: 3px solid #333D4F;
+}
+QFrame#HeroIncluded[tier="main"] { border-left: 3px solid #E8112D; }
+QFrame#HeroIncluded[tier="extended"] { border-left: 3px solid #FFB81C; }
+QFrame#HeroIncluded[tier="prelim"] { border-left: 3px solid #1E6BFF; }
+QLabel#HeroIncludedHead {
+    color: #A3ACBB;
+    font-size: 12px;
+    font-weight: 900;
+    font-style: italic;
+    letter-spacing: 0.6px;
+}
+QLabel#HeroIncludedHead[tier="main"] { color: #FF4C63; }
+QLabel#HeroIncludedHead[tier="extended"] { color: #FFD05E; }
+QLabel#HeroIncludedHead[tier="prelim"] { color: #5E97FF; }
+QLabel#HeroIncludedList {
+    font-size: 13px;
+    color: #E6EAF0;
+}
+QLabel#TileIncludedLabel {
+    color: #7FB0FF;
+    font-size: 12px;
+    font-weight: 800;
+}
+QLabel#TileIncludedLabel[tier="main"] { color: #FF6B7A; }
+QLabel#TileIncludedLabel[tier="extended"] { color: #FFD15C; }
+QFrame#TierSep {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(51, 61, 79, 46), stop:1 #0D1118);
+    border: 1px solid rgba(51, 61, 79, 120);
+    border-top: 4px solid rgb(51, 61, 79);
+    border-radius: 12px;
+}
+QFrame#TierSep[tier="main"] {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(232, 17, 45, 46), stop:1 #0D1118);
+    border: 1px solid rgba(232, 17, 45, 120);
+    border-top: 4px solid rgb(232, 17, 45);
+}
+QFrame#TierSep[tier="extended"] {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255, 184, 28, 46), stop:1 #0D1118);
+    border: 1px solid rgba(255, 184, 28, 120);
+    border-top: 4px solid rgb(255, 184, 28);
+}
+QFrame#TierSep[tier="prelim"] {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(30, 107, 255, 46), stop:1 #0D1118);
+    border: 1px solid rgba(30, 107, 255, 120);
+    border-top: 4px solid rgb(30, 107, 255);
+}
+QLabel#TierSepTitle {
+    font-size: 17px;
+    font-weight: 900;
+    font-style: italic;
+    color: #FFFFFF;
+}
+QLabel#TierSepCount {
+    font-size: 13px;
+    font-weight: 800;
+    color: #A3ACBB;
+}
+QLabel#TierSepCount[tier="main"] { color: #FF596E; }
+QLabel#TierSepCount[tier="extended"] { color: #FFD466; }
+QLabel#TierSepCount[tier="prelim"] { color: #6AA0FF; }
+QLabel#TierSepAccess {
+    font-size: 12px;
+    color: #C3CAD6;
 }
 )QSS");
 }

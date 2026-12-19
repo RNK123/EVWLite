@@ -306,8 +306,12 @@ void MainWindow::showPage(Page page, bool animate) {
 
     const int activeTab = tabForPage(page);
     for (int i = 0; i < m_tabs.size(); ++i) {
-        m_tabs[i]->setProperty("active", i == activeTab);
-        repolishWidget(m_tabs[i]);
+        const bool isActive = (i == activeTab);
+        const QVariant prev = m_tabs[i]->property("active");
+        if (!prev.isValid() || prev.toBool() != isActive) {
+            m_tabs[i]->setProperty("active", isActive);
+            repolishWidget(m_tabs[i]);
+        }
     }
     moveIndicator(animate);
     m_search->setVisible(page == PageHome);
@@ -341,13 +345,16 @@ void MainWindow::moveIndicator(bool animate) {
 
 void MainWindow::updateAccountChip(bool known, bool loggedIn) {
     const bool connected = known && loggedIn;
-    m_accountChip->setProperty("connected", connected);
+    const QVariant prev = m_accountChip->property("connected");
     m_accountChip->setText(connected ? QStringLiteral("Mon compte") : QStringLiteral("Se connecter"));
     m_accountChip->setIcon(makeVectorIcon(UiIcon::User, connected ? pal::successBright() : pal::westBright(), 15));
     m_accountChip->setToolTip(connected
         ? QStringLiteral("Connecté à EVW Sports — ouvrir le compte")
         : QStringLiteral("Se connecter à ton compte EVW Sports"));
-    repolishWidget(m_accountChip);
+    if (!prev.isValid() || prev.toBool() != connected) {
+        m_accountChip->setProperty("connected", connected);
+        repolishWidget(m_accountChip);
+    }
 }
 
 void MainWindow::syncUpdateBanner() {
@@ -377,6 +384,7 @@ void MainWindow::syncUpdateBanner() {
     m_updateBannerProgress->setVisible(inProgress);
     m_updateBannerDismiss->setVisible(!inProgress);
 
+    const QString prevActionObj = m_updateBannerAction->objectName();
     if (st == AppUpdater::State::UpdateAvailable) {
         m_updateBannerText->setText(
             QStringLiteral("Nouvelle version EVWLite v%1 disponible (actuelle : v%2)")
@@ -408,7 +416,9 @@ void MainWindow::syncUpdateBanner() {
         m_updateBannerAction->setText(QStringLiteral("Réessayer"));
         m_updateBannerAction->setObjectName(QStringLiteral("PrimaryBtn"));
     }
-    repolishWidget(m_updateBannerAction);
+    if (m_updateBannerAction->objectName() != prevActionObj) {
+        repolishWidget(m_updateBannerAction);
+    }
 }
 
 void MainWindow::resizeEvent(QResizeEvent* event) {

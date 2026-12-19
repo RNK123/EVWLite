@@ -16,6 +16,8 @@
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMetaObject>
+#include <QPointer>
 #include <QPushButton>
 #include <QShortcut>
 #include <QStackedWidget>
@@ -23,6 +25,7 @@
 #include <QVBoxLayout>
 #include <QWebEngineScriptCollection>
 #include <QWebEngineView>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 
 namespace evw {
@@ -70,7 +73,7 @@ LivePortalView::LivePortalView(EvwRepository* repo, QWidget* parent)
     backBtn->setCursor(Qt::PointingHandCursor);
     backBtn->setFocusPolicy(Qt::NoFocus);
     m_stageTitle = new QLabel(QStringLiteral("Lecteur PPV"), m_stageTopBar);
-    m_stageTitle->setStyleSheet(QStringLiteral("font-size: 16px; font-weight: 900; color: #FFFFFF; background: transparent;"));
+    m_stageTitle->setObjectName(QStringLiteral("StageTopTitle"));
     m_liveBadge = makeCompactPill(QStringLiteral("● EN DIRECT"), QStringLiteral("LiveOverlayBadge"), m_stageTopBar, 24);
     m_liveBadge->setVisible(false);
 
@@ -187,7 +190,10 @@ LivePortalView::LivePortalView(EvwRepository* repo, QWidget* parent)
         QTimer::singleShot(120, this, &LivePortalView::pollBridgeSnapshot);
         QTimer::singleShot(450, this, &LivePortalView::pollBridgeSnapshot);
     });
-    connect(m_playerBar, &PlayerControlBar::jumpLiveClicked, this, [this]() { runJs(QStringLiteral("window.__evwBridge && window.__evwBridge.jumpToLive();")); });
+    connect(m_playerBar, &PlayerControlBar::jumpLiveClicked, this, [this]() {
+        runJs(QStringLiteral("window.__evwBridge && window.__evwBridge.jumpToLive();"));
+        QTimer::singleShot(120, this, &LivePortalView::pollBridgeSnapshot);
+    });
     connect(m_playerBar, &PlayerControlBar::toggleMuteClicked, this, [this]() {
         const bool currentlyMuted = m_savedMuted || m_savedVolume <= 0.005;
         if (!currentlyMuted) {
@@ -227,6 +233,7 @@ LivePortalView::LivePortalView(EvwRepository* repo, QWidget* parent)
         m_playerState.playbackRate = r;
         m_playerBar->updateState(m_playerState);
         runJs(QStringLiteral("window.__evwBridge && window.__evwBridge.setRate(%1);").arg(r));
+        QTimer::singleShot(120, this, &LivePortalView::pollBridgeSnapshot);
     });
     connect(m_playerBar, &PlayerControlBar::fullscreenClicked, this, &LivePortalView::toggleFullscreen);
 
@@ -236,18 +243,25 @@ LivePortalView::LivePortalView(EvwRepository* repo, QWidget* parent)
             m_eventWidget->updateImage(url, px);
         });
 
-        // Load cached portal catalog immediately for instant startup
-        const QByteArray cachedCat = m_repo->cache().loadJson(QStringLiteral("portal_catalog"), 86400);
-        if (!cachedCat.isEmpty()) {
+        // Load cached portal catalog off the GUI thread so startup never blocks on disk I/O
+        const CacheStore cache = m_repo->cache();
+        QPointer<LivePortalView> self(this);
+        (void)QtConcurrent::run([cache, self]() {
+            const QByteArray cachedCat = cache.loadJson(QStringLiteral("portal_catalog"), 86400);
+            if (cachedCat.isEmpty()) return;
             const auto doc = QJsonDocument::fromJson(cachedCat);
-            if (doc.isObject()) {
-                m_catalog = parsePortalCatalogJson(doc.object(), false);
-                m_catalog.loading = false;
-                m_lastCatalogSignature = effectiveCatalogSignature(m_catalog);
-                m_catalogWidget->setCatalog(m_catalog);
-                QTimer::singleShot(0, this, &LivePortalView::publishAuthState);
-            }
-        }
+            if (!doc.isObject()) return;
+            PortalCatalog cat = parsePortalCatalogJson(doc.object(), false);
+            cat.loading = false;
+            const QString sig = effectiveCatalogSignature(cat);
+            QMetaObject::invokeMethod(qApp, [self, cat = std::move(cat), sig]() mutable {
+                if (!self || !self->m_catalog.sections.isEmpty()) return;
+                self->m_catalog = std::move(cat);
+                self->m_lastCatalogSignature = sig;
+                self->m_catalogWidget->setCatalog(self->m_catalog);
+                self->publishAuthState();
+            }, Qt::QueuedConnection);
+        });
     }
 
     m_saveAudioTimer = new QTimer(this);
@@ -313,16 +327,46 @@ void LivePortalView::ensureInitialized() {
 
     m_webView->setUrl(QUrl(QStringLiteral("https://live.evwsports.com/")));
     m_initTimestampMs = QDateTime::currentMSecsSinceEpoch();
-    m_pollTimer->setInterval(250);
-    m_pollTimer->start();
+    m_pollTimer->setInterval(300);
+    updatePollTimerState(false);
+}
+
+void LivePortalView::updatePollTimerState(bool immediateRefresh) {
+    if (!m_pollTimer) return;
+    const QWidget* win = window();
+    const bool windowShown = isVisible() && (!win || !win->isMinimized());
+    const bool shouldPoll = m_initialized && m_active && windowShown;
+    if (shouldPoll) {
+        if (!m_pollTimer->isActive()) {
+            m_pollTimer->start();
+            if (immediateRefresh && m_pageLoaded) {
+                QTimer::singleShot(0, this, &LivePortalView::pollBridgeSnapshot);
+            }
+        }
+    } else if (m_pollTimer->isActive()) {
+        m_pollTimer->stop();
+    }
 }
 
 void LivePortalView::setActive(bool active) {
-    if (!m_pollTimer) return;
-    if (active || m_mode == Mode::Player) {
-        if (m_initialized && !m_pollTimer->isActive()) m_pollTimer->start();
-    } else {
-        m_pollTimer->stop();
+    m_active = active;
+    updatePollTimerState(active);
+}
+
+void LivePortalView::showEvent(QShowEvent* event) {
+    QWidget::showEvent(event);
+    updatePollTimerState(true);
+}
+
+void LivePortalView::hideEvent(QHideEvent* event) {
+    QWidget::hideEvent(event);
+    updatePollTimerState(false);
+}
+
+void LivePortalView::changeEvent(QEvent* event) {
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange) {
+        updatePollTimerState(true);
     }
 }
 
@@ -444,7 +488,7 @@ void LivePortalView::setMode(Mode mode) {
         m_controlsVisible = true;
         m_stack->setCurrentWidget(m_eventWidget);
         m_eventWidget->setState(m_selectedTile, m_dialogState, m_catalog.loggedIn);
-        m_pollTimer->setInterval(120);
+        m_pollTimer->setInterval(300);
     } else {
         m_stack->setCurrentWidget(m_stagePage);
         if (m_webView) m_webView->setFocus();
@@ -468,8 +512,9 @@ void LivePortalView::setMode(Mode mode) {
         runJs(QStringLiteral("window.__evwBridge && window.__evwBridge.setPlayerOnly(%1);")
                   .arg(isPlayer && m_playerState.hasVideo ? QStringLiteral("true") : QStringLiteral("false")));
         layoutStageOverlays();
-        m_pollTimer->setInterval(isPlayer ? 200 : 750);
+        m_pollTimer->setInterval(isPlayer ? 450 : 750);
     }
+    updatePollTimerState(false);
 }
 
 } // namespace evw

@@ -270,6 +270,7 @@ void RankingsView::applyFilters() {
 
     m_activeQuery = m_searchEdit->text().trimmed();
     const QString selectedDiv = m_divCombo->currentIndex() > 0 ? m_divCombo->currentText() : QString();
+    m_filteredDivisions.reserve(m_divisions.size());
 
     for (const auto& div : m_divisions) {
         if (m_armFilter != QLatin1String("All") && div.arm != m_armFilter) continue;

@@ -44,6 +44,9 @@ signals:
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+    void changeEvent(QEvent* event) override;
 
 private slots:
     void handleFullScreenRequest(QWebEngineFullScreenRequest request);
@@ -59,6 +62,7 @@ private:
     void applyFullscreenState(bool enter);
     void setMode(Mode mode);
     void publishAuthState();
+    void updatePollTimerState(bool immediateRefresh = false);
     void layoutStageOverlays();
     void setGlobalPlayerFilter(bool enabled);
     void revealPlayerControls();
@@ -92,6 +96,7 @@ private:
     PortalDialogState m_dialogState;
     PlayerState m_playerState;
     bool m_initialized = false;
+    bool m_active = true;
     bool m_pageLoaded = false;
     bool m_hasPendingTile = false;
     PortalTile m_pendingTile;

@@ -148,27 +148,24 @@ inline QFrame* createStateCard(QWidget* parent,
     lay->setAlignment(Qt::AlignCenter);
 
     auto* iconBadge = new QLabel(card);
+    iconBadge->setObjectName(QStringLiteral("StateCardIcon"));
     iconBadge->setFixedSize(56, 56);
     iconBadge->setAlignment(Qt::AlignCenter);
-    iconBadge->setStyleSheet(QStringLiteral(
-        "background-color: #161B25; border: 1px solid #333D4F; border-radius: 28px;"));
     iconBadge->setPixmap(renderVectorIconPixmap(icon, iconColor, 24));
     lay->addWidget(iconBadge, 0, Qt::AlignCenter);
 
     auto* titleLbl = new QLabel(title, card);
+    titleLbl->setObjectName(QStringLiteral("StateCardTitle"));
     titleLbl->setAlignment(Qt::AlignCenter);
     titleLbl->setWordWrap(true);
-    titleLbl->setStyleSheet(QStringLiteral(
-        "font-size: 17px; font-weight: 800; color: #F5F7FA; background: transparent; border: none;"));
     lay->addWidget(titleLbl);
 
     if (!subtitle.isEmpty()) {
         auto* subLbl = new QLabel(subtitle, card);
-        subLbl->setObjectName(QStringLiteral("MutedLabel"));
+        subLbl->setObjectName(QStringLiteral("StateCardSub"));
         subLbl->setAlignment(Qt::AlignCenter);
         subLbl->setWordWrap(true);
         subLbl->setMaximumWidth(460);
-        subLbl->setStyleSheet(QStringLiteral("font-size: 13px; color: #8A94A6; background: transparent; border: none;"));
         lay->addWidget(subLbl, 0, Qt::AlignCenter);
     }
 

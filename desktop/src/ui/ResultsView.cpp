@@ -629,8 +629,7 @@ void ResultsView::appendNextBatch(int count) {
         const QString cleanLoc = cleanDateSubtitle(ev.dateLocation);
         if (!cleanLoc.isEmpty()) {
             auto* dateLbl = new QLabel(cleanLoc, card);
-            dateLbl->setObjectName(QStringLiteral("GoldLabel"));
-            dateLbl->setStyleSheet(QStringLiteral("font-size: 13px; padding-left: 20px;"));
+            dateLbl->setObjectName(QStringLiteral("ResultEventDate"));
             cl->addWidget(dateLbl);
         }
 
@@ -698,9 +697,11 @@ void ResultsView::renderResults() {
     }
 
     const QString query = m_searchEdit->text().trimmed();
+    m_filteredEvents.reserve(source.size());
     for (const auto& ev : source) {
         const bool eventMatches = query.isEmpty() || ev.title.contains(query, Qt::CaseInsensitive);
         QVector<MatchResult> filteredMatches;
+        filteredMatches.reserve(ev.matches.size());
         for (const auto& m : ev.matches) {
             if (eventMatches || m.winner.contains(query, Qt::CaseInsensitive) ||
                 m.loser.contains(query, Qt::CaseInsensitive) || m.division.contains(query, Qt::CaseInsensitive)) {

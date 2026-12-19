@@ -176,6 +176,68 @@ QFrame#SkeletonBlock {
     border: none;
     border-radius: 8px;
 }
+QFrame#SkeletonHero {
+    background-color: #171E2B;
+    border: none;
+    border-radius: 16px;
+}
+QLabel#StateCardIcon {
+    background-color: #161B25;
+    border: 1px solid #333D4F;
+    border-radius: 28px;
+}
+QLabel#StateCardTitle {
+    font-size: 17px;
+    font-weight: 800;
+    color: #F5F7FA;
+    background: transparent;
+    border: none;
+}
+QLabel#StateCardSub {
+    font-size: 13px;
+    color: #8A94A6;
+    background: transparent;
+    border: none;
+}
+QScrollArea#CarouselScroll {
+    background: transparent;
+    border: none;
+}
+QWidget#CarouselContent {
+    background: transparent;
+}
+QDialog#PosterZoomDialog {
+    background-color: #06080C;
+    border: 1px solid #232A37;
+}
+QLabel#PosterZoomTitle {
+    font-size: 16px;
+    font-weight: 900;
+    font-style: italic;
+    color: #FFFFFF;
+    background: transparent;
+    border: none;
+}
+QLabel#CacheFeedback {
+    color: #4ADE80;
+    font-size: 12px;
+    font-weight: 800;
+}
+QLabel#AccountStatusBadge {
+    color: #FF7A88;
+    background-color: rgba(232, 17, 45, 0.14);
+    border: 1px solid rgba(232, 17, 45, 0.42);
+    border-radius: 4px;
+    padding: 1px 8px;
+    font-size: 10px;
+    font-weight: 900;
+    font-style: italic;
+}
+QLabel#AccountStatusBadge[connected="true"] {
+    color: #4ADE80;
+    background-color: rgba(34, 197, 94, 0.14);
+    border: 1px solid rgba(34, 197, 94, 0.42);
+}
 QFrame#ChampCard {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2D2106, stop:0.58 #16140D, stop:1 #0D111A);
     border: 1px solid rgba(255, 184, 28, 0.58);
