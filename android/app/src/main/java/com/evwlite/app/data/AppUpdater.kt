@@ -20,12 +20,15 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
+import java.util.zip.GZIPInputStream
 import kotlin.coroutines.coroutineContext
 
 @Immutable
@@ -85,8 +88,36 @@ enum class InstallLaunchResult {
 object UpdateVersionUtils {
     const val LATEST_RELEASE_API_URL =
         "https://api.github.com/repos/RNK123/EVWLite/releases/latest"
+    internal const val MAX_SHA256SUMS_BYTES = 256 * 1024
+    private const val HEX_DIGITS = "0123456789abcdef"
 
     private val jsonParser = Json { ignoreUnknownKeys = true }
+
+    internal fun bytesToHex(bytes: ByteArray): String {
+        val chars = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            chars[i * 2] = HEX_DIGITS[v ushr 4]
+            chars[i * 2 + 1] = HEX_DIGITS[v and 0x0F]
+        }
+        return String(chars)
+    }
+
+    internal fun readTextCapped(input: InputStream, maxBytes: Int): String {
+        val out = ByteArrayOutputStream(minOf(4096, maxBytes.coerceAtLeast(1)))
+        val buf = ByteArray(4096)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) {
+                throw IllegalStateException("Réponse trop volumineuse (> $maxBytes octets).")
+            }
+            out.write(buf, 0, n)
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
 
     private data class ParsedVersion(
         val major: Int,
@@ -272,7 +303,7 @@ internal suspend fun runUpdateCheck(
             stateFlow.value = if (userInitiated) {
                 UpdateState.Error("Impossible de vérifier les mises à jour (HTTP $code).")
             } else {
-                UpdateState.Idle
+                if (previousState is UpdateState.Checking) UpdateState.Idle else previousState
             }
             return
         }
@@ -282,7 +313,7 @@ internal suspend fun runUpdateCheck(
             stateFlow.value = if (userInitiated) {
                 UpdateState.Error("Réponse GitHub Releases invalide.")
             } else {
-                UpdateState.Idle
+                if (previousState is UpdateState.Checking) UpdateState.Idle else previousState
             }
             return
         }
@@ -302,7 +333,7 @@ internal suspend fun runUpdateCheck(
         stateFlow.value = if (userInitiated) {
             UpdateState.Error("Erreur réseau : ${e.localizedMessage ?: "vérification impossible"}")
         } else {
-            UpdateState.Idle
+            if (previousState is UpdateState.Checking) UpdateState.Idle else previousState
         }
     }
 }
@@ -312,7 +343,12 @@ class AppUpdater(private val context: Context) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
 
-    private fun openGitHubConnection(url: String, appVersion: String, apiJson: Boolean): HttpURLConnection {
+    private fun openGitHubConnection(
+        url: String,
+        appVersion: String,
+        apiJson: Boolean,
+        acceptGzip: Boolean = apiJson
+    ): HttpURLConnection {
         var currentUrl = url
         val maxRedirects = 5
         for (hop in 0..maxRedirects) {
@@ -325,6 +361,9 @@ class AppUpdater(private val context: Context) {
                 connectTimeout = 15_000
                 readTimeout = if (apiJson) 15_000 else 120_000
                 setRequestProperty("User-Agent", "EVWLite/$appVersion (Android)")
+                if (acceptGzip) {
+                    setRequestProperty("Accept-Encoding", "gzip")
+                }
                 if (apiJson) {
                     setRequestProperty("Accept", "application/vnd.github+json")
                     setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
@@ -352,6 +391,17 @@ class AppUpdater(private val context: Context) {
         throw IllegalStateException("Trop de redirections HTTP.")
     }
 
+    private fun openDecodedStream(conn: HttpURLConnection, status: Int): InputStream? {
+        val raw = if (status in 200..299) conn.inputStream else conn.errorStream
+        raw ?: return null
+        val enc = conn.contentEncoding
+        return if (enc != null && enc.contains("gzip", ignoreCase = true)) {
+            GZIPInputStream(raw)
+        } else {
+            raw
+        }
+    }
+
     suspend fun checkForUpdates(currentVersion: String, userInitiated: Boolean) {
         runUpdateCheck(
             stateFlow = _state,
@@ -362,8 +412,8 @@ class AppUpdater(private val context: Context) {
                 val conn = openGitHubConnection(url, cleanCurrent, apiJson = true)
                 try {
                     val status = conn.responseCode
-                    val stream = if (status in 200..299) conn.inputStream else conn.errorStream
-                    val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    val stream = openDecodedStream(conn, status)
+                    val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
                     status to text
                 } finally {
                     conn.disconnect()
@@ -407,12 +457,17 @@ class AppUpdater(private val context: Context) {
         try {
             // 1. Fetch expected SHA-256 checksum (mandatory, fail closed).
             val expectedSha: String = withContext(Dispatchers.IO) {
-                val conn = openGitHubConnection(shaAsset.downloadUrl, cleanCurrent, apiJson = false)
+                val conn = openGitHubConnection(shaAsset.downloadUrl, cleanCurrent, apiJson = false, acceptGzip = true)
                 try {
-                    if (conn.responseCode !in 200..299) {
-                        throw IllegalStateException("Téléchargement de SHA256SUMS.txt échoué (HTTP ${conn.responseCode}).")
+                    val status = conn.responseCode
+                    if (status !in 200..299) {
+                        throw IllegalStateException("Téléchargement de SHA256SUMS.txt échoué (HTTP $status).")
                     }
-                    val sums = conn.inputStream.bufferedReader().use { it.readText() }
+                    val stream = openDecodedStream(conn, status)
+                        ?: throw IllegalStateException("Réponse SHA256SUMS.txt vide.")
+                    val sums = stream.use {
+                        UpdateVersionUtils.readTextCapped(it, UpdateVersionUtils.MAX_SHA256SUMS_BYTES)
+                    }
                     UpdateVersionUtils.parseSha256ForAsset(sums, apkAsset.name)
                         ?: throw IllegalStateException("Empreinte SHA-256 introuvable pour ${apkAsset.name}.")
                 } finally {
@@ -420,9 +475,15 @@ class AppUpdater(private val context: Context) {
                 }
             }
 
-            // 2. Clean older cached APKs and stream new APK while hashing.
+            // 2. Clean older cached APKs/partials and stream new APK while hashing.
             val actualSha = withContext(Dispatchers.IO) {
-                updatesDir.listFiles()?.forEach { it.delete() }
+                updatesDir.listFiles()?.forEach { file ->
+                    if (file.isFile && (file.name.endsWith(".apk", ignoreCase = true) ||
+                            file.name.endsWith(".part", ignoreCase = true))
+                    ) {
+                        file.delete()
+                    }
+                }
                 val conn = openGitHubConnection(apkAsset.downloadUrl, cleanCurrent, apiJson = false)
                 try {
                     if (conn.responseCode !in 200..299) {
@@ -458,7 +519,7 @@ class AppUpdater(private val context: Context) {
                             output.flush()
                         }
                     }
-                    digest.digest().joinToString("") { "%02x".format(it) }
+                    UpdateVersionUtils.bytesToHex(digest.digest())
                 } finally {
                     conn.disconnect()
                 }

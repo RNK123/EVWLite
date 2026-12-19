@@ -243,9 +243,6 @@ class EvwRepository(context: Context) {
         merged
     }
 
-    private fun calculateInSampleSize(options: BitmapFactory.Options, maxDim: Int): Int =
-        computeInSampleSize(options.outHeight, options.outWidth, maxDim)
-
     private inline fun decodeSampled(
         useRgb565: Boolean,
         maxDim: Int,
@@ -254,7 +251,7 @@ class EvwRepository(context: Context) {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         decode(opts)
         if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
-        opts.inSampleSize = calculateInSampleSize(opts, maxDim)
+        opts.inSampleSize = computeInSampleSize(opts.outHeight, opts.outWidth, maxDim)
         opts.inJustDecodeBounds = false
         if (useRgb565) opts.inPreferredConfig = Bitmap.Config.RGB_565
         return decode(opts)

@@ -182,4 +182,48 @@ class EvwParsersTest {
         assertEquals("No tags here", EvwParsers.stripHtmlTags("  No   tags  here "))
         assertEquals("Hello & world", EvwParsers.stripHtmlTags("<b>Hello</b> &amp; world<span"))
     }
+
+    @Test
+    fun parseResultsHandlesAdjacentMatchLinesWithoutDivision() {
+        val json = """
+            [{
+              "content": {
+                "rendered": "<h3 class='av-special-heading-tag'>EVW 28</h3><div class='avia_textblock'><p>Alice 3-0 Bob<br />Carol 3-1 Dave<br />Women Middleweight<br />Eve 4-2 Frank</p></div>"
+              }
+            }]
+        """.trimIndent()
+        val events = EvwParsers.parseResultsWpJson(json)
+        assertEquals(1, events.size)
+        val matches = events[0].matches
+        assertEquals(3, matches.size)
+        assertEquals("Alice", matches[0].winner)
+        assertEquals("", matches[0].division)
+        assertEquals("Carol", matches[1].winner)
+        assertEquals("Women Middleweight", matches[1].division)
+        assertEquals("Eve", matches[2].winner)
+        assertEquals("", matches[2].division)
+    }
+
+    @Test
+    fun parseRankingsHandlesMultipleDivisionsAndSingleQuotes() {
+        val html = """
+            <div class='evw-ranking-block'>
+              <div class='evw-champ-title'>Right Arm Heavyweight</div>
+              <h3 class='evw-champ-name'>Champ One</h3>
+              <div class='evw-ranking-item'><div class='evw-rank'>2</div><div class='evw-athlete-name'>Rank Two</div></div>
+              <div class='evw-ranking-item'><div class='evw-rank'>3</div><div class='evw-athlete-name'>Rank Three</div></div>
+            </div>
+            <div class='evw-ranking-block'>
+              <div class='evw-champ-title'>Left Arm Middleweight</div>
+              <h3 class='evw-champ-name'>Champ Two</h3>
+              <div class='evw-ranking-item'><div class='evw-rank'>2</div><div class='evw-athlete-name'>Left Two</div></div>
+            </div>
+        """.trimIndent()
+        val divs = EvwParsers.parseRankingsHtml(html)
+        assertEquals(2, divs.size)
+        assertEquals("Right", divs[0].arm)
+        assertEquals(2, divs[0].athletes.size)
+        assertEquals("Left", divs[1].arm)
+        assertEquals("Left Two", divs[1].athletes[0].name)
+    }
 }

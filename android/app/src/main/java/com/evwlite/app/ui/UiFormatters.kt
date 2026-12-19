@@ -17,22 +17,51 @@ fun cleanDateSubtitle(raw: String): String {
     text = INLINE_ISO_Z_REGEX.replace(text, "$1")
     text = text.replace(TRAILING_TZ_TOKEN_REGEX, "")
     text = text.replace(DUP_SEP_REGEX, " · ")
-    text = text.replace(EDGE_SEP_REGEX, "")
-    // Strip a second time in case a dangling separator preceded a trailing timezone token
-    text = text.replace(TRAILING_TZ_TOKEN_REGEX, "")
-    return text.replace(EDGE_SEP_REGEX, "").trim()
+    val stripped = text.replace(EDGE_SEP_REGEX, "")
+    // Strip a second time only if a trailing timezone token remains after removing a dangling separator
+    val withoutTz = stripped.replace(TRAILING_TZ_TOKEN_REGEX, "")
+    return if (withoutTz.length == stripped.length) stripped.trim() else withoutTz.replace(EDGE_SEP_REGEX, "").trim()
 }
 
 fun athleteInitials(name: String): String {
-    val cleaned = name.trim()
-    if (cleaned.isEmpty()) return "?"
-    val parts = cleaned.split(FMT_WS_REGEX).mapNotNull { token ->
-        val letters = token.filter { it.isLetterOrDigit() }
-        letters.takeIf { it.isNotEmpty() }
+    val n = name.length
+    var i = 0
+    var firstInitial = '\u0000'
+    var secondInitial = '\u0000'
+    var lastTokenFirst = '\u0000'
+    var tokenCount = 0
+
+    while (i < n) {
+        while (i < n && name[i].isWhitespace()) i++
+        if (i >= n) break
+        var tokFirst = '\u0000'
+        var tokSecond = '\u0000'
+        while (i < n && !name[i].isWhitespace()) {
+            val c = name[i++]
+            if (c.isLetterOrDigit()) {
+                if (tokFirst == '\u0000') tokFirst = c
+                else if (tokSecond == '\u0000') tokSecond = c
+            }
+        }
+        if (tokFirst != '\u0000') {
+            if (tokenCount == 0) {
+                firstInitial = tokFirst
+                secondInitial = tokSecond
+            }
+            lastTokenFirst = tokFirst
+            tokenCount++
+        }
     }
-    if (parts.isEmpty()) return "?"
-    if (parts.size == 1) return parts.first().take(2).uppercase()
-    return "${parts.first().first()}${parts.last().first()}".uppercase()
+
+    if (tokenCount == 0) return "?"
+    if (tokenCount == 1) {
+        return if (secondInitial != '\u0000') {
+            "${firstInitial.uppercaseChar()}${secondInitial.uppercaseChar()}"
+        } else {
+            firstInitial.uppercaseChar().toString()
+        }
+    }
+    return "${firstInitial.uppercaseChar()}${lastTokenFirst.uppercaseChar()}"
 }
 
 fun lookupAthletePhoto(

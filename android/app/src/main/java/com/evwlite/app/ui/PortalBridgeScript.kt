@@ -1,8 +1,17 @@
 package com.evwlite.app.ui
 
 internal const val PORTAL_BRIDGE_ACTIONS_JS = """
+  let openTileTimer = null;
+  let openSignInTimer = null;
+  function cancelRetryTimers() {
+    if (openTileTimer) { clearTimeout(openTileTimer); openTileTimer = null; }
+    if (openSignInTimer) { clearTimeout(openSignInTimer); openSignInTimer = null; }
+  }
+
   window.__evwBridge = {
     openTile(sIdx, tIdx, titleText) {
+      cancelRetryTimers();
+      cancelTransientObservers();
       resetSeekState();
       window.__evwUserMuted = false;
       window.__evwLaunching = true;
@@ -11,6 +20,7 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
 
       let attempts = 0;
       const tryOpen = () => {
+        openTileTimer = null;
         const carousels = Array.from(document.querySelectorAll('div.schedule-carousel'));
         if (!carousels.length) {
           if (attempts === 0) {
@@ -18,7 +28,7 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
             if (logo) logo.click();
           }
           attempts++;
-          if (attempts < 40) setTimeout(tryOpen, 80);
+          if (attempts < 40) openTileTimer = setTimeout(tryOpen, 80);
           return false;
         }
         let btn = null;
@@ -39,14 +49,16 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
           return true;
         }
         attempts++;
-        if (attempts < 40) setTimeout(tryOpen, 150);
+        if (attempts < 40) openTileTimer = setTimeout(tryOpen, 150);
         return false;
       };
       return tryOpen();
     },
     openSignIn() {
+      cancelRetryTimers();
       let attempts = 0;
       const tryClick = () => {
+        openSignInTimer = null;
         if (document.querySelector('[role="dialog"] input[type="email"], [role="dialog"] button.kiswe-button')) {
           return true;
         }
@@ -56,12 +68,14 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
           return true;
         }
         attempts++;
-        if (attempts < 20) setTimeout(tryClick, 300);
+        if (attempts < 20) openSignInTimer = setTimeout(tryClick, 300);
         return false;
       };
       return tryClick();
     },
     goHome() {
+      cancelRetryTimers();
+      cancelTransientObservers();
       resetSeekState();
       window.__evwUserMuted = false;
       window.__evwLaunching = false;
@@ -266,6 +280,8 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
       if (pollingPaused) {
         clearTimeout(pushTimer);
         pushTimer = null;
+        cancelRetryTimers();
+        cancelTransientObservers();
       } else {
         pushUpdates();
         scheduleNextPush();
@@ -275,30 +291,43 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
 
   let lastCat = '';
   let lastPl = '';
+  let lastPlKey = '';
   let lastDlg = '';
   let pollingPaused = false;
   let pushTimer = null;
+  function playerStateKey(ps) {
+    return (ps.hasVideo ? '1' : '0') + '|' + (ps.paused ? '1' : '0') + '|' + (ps.buffering ? '1' : '0') + '|' +
+      ps.currentTime + '|' + ps.duration + '|' + (ps.isLive ? '1' : '0') + '|' + (ps.muted ? '1' : '0') + '|' +
+      ps.playbackRate + '|' + ps.videoWidth + '|' + ps.videoHeight + '|' + ps.title;
+  }
   function pushUpdates() {
     if (!window.EvwNative) return;
-    if (document.body && !document.body.classList.contains('evwlite-player-only')) {
-      const cat = JSON.stringify(scrapeCatalog());
-      if (cat !== lastCat) {
-        lastCat = cat;
-        window.EvwNative.onCatalogJson(cat);
-      }
-      if (window.EvwNative.onDialogJson) {
-        const dlg = JSON.stringify(scrapeDialogState());
-        if (dlg !== lastDlg) {
-          lastDlg = dlg;
-          window.EvwNative.onDialogJson(dlg);
+    withTickDocs(() => {
+      if (document.body && !document.body.classList.contains('evwlite-player-only')) {
+        const cat = JSON.stringify(scrapeCatalog());
+        if (cat !== lastCat) {
+          lastCat = cat;
+          window.EvwNative.onCatalogJson(cat);
+        }
+        if (window.EvwNative.onDialogJson) {
+          const dlg = JSON.stringify(scrapeDialogState());
+          if (dlg !== lastDlg) {
+            lastDlg = dlg;
+            window.EvwNative.onDialogJson(dlg);
+          }
         }
       }
-    }
-    const pl = JSON.stringify(scrapePlayerState());
-    if (pl !== lastPl) {
-      lastPl = pl;
-      window.EvwNative.onPlayerJson(pl);
-    }
+      const ps = scrapePlayerState();
+      const plKey = playerStateKey(ps);
+      if (plKey !== lastPlKey) {
+        lastPlKey = plKey;
+        const pl = JSON.stringify(ps);
+        if (pl !== lastPl) {
+          lastPl = pl;
+          window.EvwNative.onPlayerJson(pl);
+        }
+      }
+    });
   }
 
   function scheduleNextPush() {
@@ -307,7 +336,7 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
     const isPlayer = document.body && document.body.classList.contains('evwlite-player-only');
     if (isPlayer) window.__evwLaunching = false;
     const isLaunching = !isPlayer && (window.__evwLaunching || location.pathname.indexOf('/event') === 0);
-    const delayMs = isPlayer ? 250 : (isLaunching ? 200 : 1200);
+    const delayMs = isPlayer ? 900 : (isLaunching ? 250 : 1200);
     pushTimer = setTimeout(() => {
       pushTimer = null;
       if (pollingPaused) return;

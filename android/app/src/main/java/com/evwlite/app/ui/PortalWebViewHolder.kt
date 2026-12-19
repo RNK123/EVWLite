@@ -27,13 +27,21 @@ import com.evwlite.app.model.PortalCatalog
 import com.evwlite.app.model.PortalDialogAction
 import com.evwlite.app.model.PortalDialogState
 import com.evwlite.app.model.PortalTile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 enum class PortalMode {
     CATALOG,
@@ -57,7 +65,7 @@ private fun openInCustomTab(context: Context, url: String) {
     runCatching { context.startActivity(intent) }
 }
 
-private val BLOCKED_HOSTS = listOf(
+private val BLOCKED_HOSTS = hashSetOf(
     "tidio.co",
     "google-analytics.com",
     "googletagmanager.com",
@@ -80,8 +88,46 @@ private val BLOCKED_HOSTS = listOf(
     "newrelic.com"
 )
 
+private val EMPTY_BYTES = ByteArray(0)
+
 internal fun matchesHostOrSubdomain(lowerHost: String, domain: String): Boolean =
     lowerHost == domain || (lowerHost.length > domain.length && lowerHost.endsWith(".$domain"))
+
+private fun matchesDomainSet(lowerHost: String, domains: Set<String>): Boolean {
+    var candidate = lowerHost
+    while (true) {
+        if (domains.contains(candidate)) return true
+        val dot = candidate.indexOf('.')
+        if (dot < 0 || dot + 1 >= candidate.length) return false
+        candidate = candidate.substring(dot + 1)
+    }
+}
+
+private fun blockedTrackerResponse(host: String): WebResourceResponse? =
+    if (shouldBlockTrackerHost(host)) {
+        WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            204,
+            "No Content",
+            emptyMap(),
+            ByteArrayInputStream(EMPTY_BYTES)
+        )
+    } else {
+        null
+    }
+
+private fun handleProtectedMediaPermission(request: PermissionRequest?) {
+    val req = request ?: return
+    val host = req.origin?.host.orEmpty()
+    if (isTrustedMediaPermissionHost(host) &&
+        req.resources.contains(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)
+    ) {
+        req.grant(arrayOf(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID))
+    } else {
+        req.deny()
+    }
+}
 
 /** Never block EVW, Kiswe, Stripe, Google OAuth, or core auth/payment/video domains. */
 internal fun isProtectedPortalHost(rawHost: String): Boolean {
@@ -115,7 +161,7 @@ internal fun isGoogleOAuthHost(rawHost: String): Boolean {
 internal fun shouldBlockTrackerHost(rawHost: String): Boolean {
     val host = rawHost.trim().lowercase()
     if (host.isEmpty() || isProtectedPortalHost(host)) return false
-    return BLOCKED_HOSTS.any { matchesHostOrSubdomain(host, it) }
+    return matchesDomainSet(host, BLOCKED_HOSTS)
 }
 
 class PersistentLiveWebViewHolder(
@@ -155,10 +201,27 @@ class PersistentLiveWebViewHolder(
     @Volatile private var lastCatalogRaw: String? = null
     private val initTimestampMs = System.currentTimeMillis()
     private val logoutConfirmCount = AtomicInteger(0)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pendingCookieFlushJob = AtomicReference<Job?>(null)
     @Volatile private var currentPageHost: String? = null
 
     var webView: WebView? = null
         private set
+
+    private fun scheduleCookieFlush(delayMs: Long = 2_000L) {
+        val next = ioScope.launch {
+            delay(delayMs)
+            runCatching { CookieManager.getInstance().flush() }
+        }
+        pendingCookieFlushJob.getAndSet(next)?.cancel()
+    }
+
+    private fun flushCookiesNow() {
+        pendingCookieFlushJob.getAndSet(null)?.cancel()
+        ioScope.launch {
+            runCatching { CookieManager.getInstance().flush() }
+        }
+    }
 
     private fun loadCachedCatalog(): PortalCatalog {
         val (cached, _) = diskCache.loadText("portal_catalog", 86400)
@@ -197,7 +260,7 @@ class PersistentLiveWebViewHolder(
                 }
                 _catalog.value = merged
                 if (merged.loggedIn && !prev.loggedIn) {
-                    CookieManager.getInstance().flush()
+                    flushCookiesNow()
                 }
                 if (_mode.value == PortalMode.LOGIN && merged.authKnown && !merged.loggedIn) {
                     seenLoggedOutInLogin = true
@@ -273,20 +336,8 @@ class PersistentLiveWebViewHolder(
             addJavascriptInterface(EvwNativeBridge(), "EvwNative")
 
             webViewClient = object : WebViewClient() {
-                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                    val host = request?.url?.host.orEmpty()
-                    if (shouldBlockTrackerHost(host)) {
-                        return WebResourceResponse(
-                            "text/plain",
-                            "utf-8",
-                            204,
-                            "No Content",
-                            emptyMap(),
-                            ByteArrayInputStream(ByteArray(0))
-                        )
-                    }
-                    return null
-                }
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
+                    blockedTrackerResponse(request?.url?.host.orEmpty())
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     currentPageHost = runCatching { url?.toUri()?.host }.getOrNull()
@@ -299,7 +350,7 @@ class PersistentLiveWebViewHolder(
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    CookieManager.getInstance().flush()
+                    scheduleCookieFlush()
                     view?.evaluateJavascript(PORTAL_BRIDGE_JS) {
                         bridgeInjected = true
                         pendingTile?.let { tile ->
@@ -318,15 +369,7 @@ class PersistentLiveWebViewHolder(
                 override fun getDefaultVideoPoster(): Bitmap = blackPoster
 
                 override fun onPermissionRequest(request: PermissionRequest?) {
-                    val req = request ?: return
-                    val host = req.origin?.host.orEmpty()
-                    if (isTrustedMediaPermissionHost(host) &&
-                        req.resources.contains(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)
-                    ) {
-                        req.grant(arrayOf(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID))
-                    } else {
-                        req.deny()
-                    }
+                    handleProtectedMediaPermission(request)
                 }
 
                 override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
@@ -360,6 +403,9 @@ class PersistentLiveWebViewHolder(
                         }
                         var handledGoogle = false
                         webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
+                                blockedTrackerResponse(request?.url?.host.orEmpty())
+
                             override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
                                 val host = runCatching { url?.toUri()?.host.orEmpty() }.getOrDefault("")
                                 if (!handledGoogle && isGoogleOAuthHost(host)) {
@@ -371,6 +417,10 @@ class PersistentLiveWebViewHolder(
                             }
                         }
                         webChromeClient = object : WebChromeClient() {
+                            override fun onPermissionRequest(request: PermissionRequest?) {
+                                handleProtectedMediaPermission(request)
+                            }
+
                             override fun onCloseWindow(window: WebView?) {
                                 closePopup()
                             }
@@ -447,7 +497,7 @@ class PersistentLiveWebViewHolder(
     fun closePopup() {
         val p = _popupWebView.value ?: return
         _popupWebView.value = null
-        CookieManager.getInstance().flush()
+        flushCookiesNow()
         (p.parent as? ViewGroup)?.removeView(p)
         p.destroy()
     }
@@ -529,7 +579,7 @@ class PersistentLiveWebViewHolder(
         _selectedTile.value = null
         _catalog.value = _catalog.value.copy(loggedIn = false, authKnown = true)
         CookieManager.getInstance().removeAllCookies(null)
-        CookieManager.getInstance().flush()
+        flushCookiesNow()
         WebStorage.getInstance().deleteAllData()
         webView?.clearCache(true)
         webView?.loadUrl(LIVE_PORTAL_URL)
@@ -538,11 +588,21 @@ class PersistentLiveWebViewHolder(
 
     fun destroy() {
         pendingTile = null
-        closePopup()
+        pendingCookieFlushJob.getAndSet(null)?.cancel()
+        val hadPopup = _popupWebView.value != null
+        _popupWebView.value?.let { p ->
+            _popupWebView.value = null
+            (p.parent as? ViewGroup)?.removeView(p)
+            p.destroy()
+        }
         webView?.let { wv ->
             (wv.parent as? ViewGroup)?.removeView(wv)
             wv.destroy()
         }
         webView = null
+        if (hadPopup) {
+            runCatching { CookieManager.getInstance().flush() }
+        }
+        ioScope.cancel()
     }
 }

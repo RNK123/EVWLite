@@ -1,8 +1,11 @@
 package com.evwlite.app
 
+import com.evwlite.app.data.ReleaseAsset
+import com.evwlite.app.data.ReleaseInfo
 import com.evwlite.app.data.UpdateState
 import com.evwlite.app.data.UpdateVersionUtils
 import com.evwlite.app.data.runUpdateCheck
+import java.io.ByteArrayInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -187,5 +190,49 @@ class AppUpdaterTest {
         assertNull(UpdateVersionUtils.validateRedirectLocation(base, ""))
         assertNull(UpdateVersionUtils.validateRedirectLocation(base, "http://objects.githubusercontent.com/a"))
         assertNull(UpdateVersionUtils.validateRedirectLocation(base, "https://evil.example.com/EVWLite.apk"))
+    }
+
+    @Test
+    fun bytesToHexMatchesLowercaseExpectedOutput() {
+        assertEquals("", UpdateVersionUtils.bytesToHex(byteArrayOf()))
+        assertEquals("000f10a5ff", UpdateVersionUtils.bytesToHex(byteArrayOf(0x00, 0x0F, 0x10, 0xA5.toByte(), 0xFF.toByte())))
+    }
+
+    @Test
+    fun readTextCappedEnforcesMaxByteLimit() {
+        val ok = "hello world".toByteArray(Charsets.UTF_8)
+        assertEquals("hello world", UpdateVersionUtils.readTextCapped(ByteArrayInputStream(ok), ok.size))
+        var failed = false
+        try {
+            UpdateVersionUtils.readTextCapped(ByteArrayInputStream(ok), ok.size - 1)
+        } catch (_: IllegalStateException) {
+            failed = true
+        }
+        assertTrue("Expected readTextCapped to reject oversized input", failed)
+    }
+
+    @Test
+    fun nonUserInitiatedFailureRestoresPreviousAvailableState() = runBlocking {
+        val release = ReleaseInfo(
+            tagName = "v1.2.0",
+            version = "1.2.0",
+            releaseNotes = "notes",
+            htmlUrl = "https://github.com/RNK123/EVWLite/releases/tag/v1.2.0",
+            prerelease = false,
+            draft = false,
+            assets = emptyList()
+        )
+        val apk = ReleaseAsset("EVWLite-1.2.0.apk", "https://github.com/RNK123/EVWLite/releases/download/v1.2.0/EVWLite-1.2.0.apk", 100L)
+        val available = UpdateState.Available(release, apk, null)
+
+        val state = MutableStateFlow<UpdateState>(available)
+        runUpdateCheck(state, "1.0.0", userInitiated = false) { _, _ -> 500 to "err" }
+        assertEquals(available, state.value)
+
+        runUpdateCheck(state, "1.0.0", userInitiated = false) { _, _ -> 200 to "not-json" }
+        assertEquals(available, state.value)
+
+        runUpdateCheck(state, "1.0.0", userInitiated = false) { _, _ -> throw RuntimeException("offline") }
+        assertEquals(available, state.value)
     }
 }

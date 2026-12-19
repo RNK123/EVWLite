@@ -1,9 +1,6 @@
 package com.evwlite.app.ui
 
 internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
-  if (window.__evwBridgeInstalled) return;
-  window.__evwBridgeInstalled = true;
-
   const TIME_TEXT_RE = /^\d+:\d{2}(:\d{2})?$/;
 
   const style = document.createElement('style');
@@ -141,7 +138,10 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
       const tiles = [];
       buttons.forEach((btn, tIdx) => {
         const img = btn.querySelector('.inner-tile img');
-        if (img && img.loading === 'lazy') img.loading = 'eager';
+        if (img && img.loading === 'lazy' && !img.dataset.evwEager) {
+          img.dataset.evwEager = '1';
+          img.loading = 'eager';
+        }
         const thumb = img ? (img.currentSrc || img.src || img.getAttribute('data-src') || '') : '';
         let duration = '';
         btn.querySelectorAll('.inner-tile .absolute').forEach(el => {
@@ -191,7 +191,25 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
     return { start: 0, end: dur };
   }
 
+  let tickDocsCache = null;
+  function withTickDocs(fn) {
+    if (tickDocsCache !== null) return fn();
+    tickDocsCache = [];
+    try {
+      tickDocsCache.push(document);
+      for (const fr of document.querySelectorAll('iframe')) {
+        try {
+          if (fr.contentDocument) tickDocsCache.push(fr.contentDocument);
+        } catch (e) {}
+      }
+      return fn();
+    } finally {
+      tickDocsCache = null;
+    }
+  }
+
   function allDocs() {
+    if (tickDocsCache !== null) return tickDocsCache;
     const docs = [document];
     for (const fr of document.querySelectorAll('iframe')) {
       try {
@@ -324,13 +342,22 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
     return true;
   }
 
+  let lastTimeUpdatePushAt = 0;
   function attachVideoListeners(v) {
     if (!v || v.__evwListenersAttached) return;
     v.__evwListenersAttached = true;
     const onState = () => { pushUpdates(); };
-    ['play', 'pause', 'playing', 'waiting', 'seeking', 'seeked', 'volumechange', 'ratechange'].forEach(ev => {
+    ['play', 'pause', 'playing', 'waiting', 'seeking', 'seeked', 'volumechange', 'ratechange', 'loadedmetadata'].forEach(ev => {
       v.addEventListener(ev, onState, { passive: true });
     });
+    v.addEventListener('timeupdate', () => {
+      if (pollingPaused) return;
+      const now = Date.now();
+      if (now - lastTimeUpdatePushAt >= 250) {
+        lastTimeUpdatePushAt = now;
+        pushUpdates();
+      }
+    }, { passive: true });
     const onReady = () => {
       if (!window.__evwUserMuted && v.muted && !v.__evwUnmutedOnce) {
         v.__evwUnmutedOnce = true;
@@ -439,7 +466,7 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
 
   function findEventDialog() {
     return Array.from(document.querySelectorAll('[role="dialog"]'))
-      .find(d => d.id !== 'cookiescript_injected' && !d.querySelector('input[type="email"]')) || null;
+      .find(d => d.id !== 'cookiescript_injected' && !d.querySelector('input[type="email"], input[type="password"]')) || null;
   }
 
   function scrapeDialogState() {
@@ -484,7 +511,20 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
     return { open: true, title: title, description: description, imageUrl: imageUrl, actions: actions };
   }
 
+  let activeBootObs = null;
+  let activeBootTimer = null;
+  let activeWatchObs = null;
+  let activeWatchTimer = null;
+
+  function cancelTransientObservers() {
+    if (activeBootObs) { activeBootObs.disconnect(); activeBootObs = null; }
+    if (activeBootTimer) { clearTimeout(activeBootTimer); activeBootTimer = null; }
+    if (activeWatchObs) { activeWatchObs.disconnect(); activeWatchObs = null; }
+    if (activeWatchTimer) { clearTimeout(activeWatchTimer); activeWatchTimer = null; }
+  }
+
   function waitAndBootVideo() {
+    cancelTransientObservers();
     const boot = () => {
       const v = activeVideo();
       if (!v) return false;
@@ -496,27 +536,48 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
     };
     if (boot()) return;
     const obs = new MutationObserver(() => {
-      if (boot()) obs.disconnect();
+      if (boot()) {
+        obs.disconnect();
+        if (activeBootObs === obs) activeBootObs = null;
+        if (activeBootTimer) { clearTimeout(activeBootTimer); activeBootTimer = null; }
+      }
     });
+    activeBootObs = obs;
     if (document.body) obs.observe(document.body, { childList: true, subtree: true });
-    setTimeout(() => obs.disconnect(), 8000);
+    activeBootTimer = setTimeout(() => {
+      obs.disconnect();
+      if (activeBootObs === obs) activeBootObs = null;
+      activeBootTimer = null;
+    }, 8000);
   }
 
   function autoClickWatch() {
+    cancelTransientObservers();
     const tryClick = () => {
       if (activeVideo()) { waitAndBootVideo(); return true; }
       const dlg = findEventDialog();
       const scope = dlg || (document.querySelector('main') || document.body);
+      if (!scope) return false;
       const btns = Array.from(scope.querySelectorAll('button, a')).filter(b => !b.disabled && b.getAttribute('aria-disabled') !== 'true' && !b.classList.contains('close-btn'));
       const target = btns.find(b => isWatchLabel(b.textContent));
       if (target) { target.click(); waitAndBootVideo(); return true; }
       return false;
     };
     if (tryClick()) return;
+    const targetRoot = findEventDialog() || document.querySelector('main') || document.body;
     const obs = new MutationObserver(() => {
-      if (tryClick()) obs.disconnect();
+      if (tryClick()) {
+        obs.disconnect();
+        if (activeWatchObs === obs) activeWatchObs = null;
+        if (activeWatchTimer) { clearTimeout(activeWatchTimer); activeWatchTimer = null; }
+      }
     });
-    if (document.body) obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'aria-disabled', 'class'] });
-    setTimeout(() => obs.disconnect(), 5000);
+    activeWatchObs = obs;
+    if (targetRoot) obs.observe(targetRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'aria-disabled', 'class'] });
+    activeWatchTimer = setTimeout(() => {
+      obs.disconnect();
+      if (activeWatchObs === obs) activeWatchObs = null;
+      activeWatchTimer = null;
+    }, 5000);
   }
 """

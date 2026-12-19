@@ -149,6 +149,32 @@ class PortalHostFilterAndBridgeTest {
         for (sym in expectedSymbols) {
             assertTrue("Missing expected bridge symbol: $sym", PORTAL_BRIDGE_JS.contains(sym))
         }
+
+        // Regression test: scrapers must NOT repeat the __evwBridgeInstalled early-return guard,
+        // otherwise PORTAL_BRIDGE_JS immediately aborts before installing scrapers or window.__evwBridge.
+        assertFalse(
+            "PORTAL_BRIDGE_SCRAPERS_JS must not check or set __evwBridgeInstalled",
+            PORTAL_BRIDGE_SCRAPERS_JS.contains("__evwBridgeInstalled")
+        )
+        assertEquals(
+            "Duplicate __evwBridgeInstalled guard found in PORTAL_BRIDGE_JS",
+            1,
+            Regex("""if\s*\(\s*window\.__evwBridgeInstalled\s*\)\s*return;""").findAll(PORTAL_BRIDGE_JS).count()
+        )
+        assertEquals(
+            1,
+            Regex("""window\.__evwBridgeInstalled\s*=\s*true;""").findAll(PORTAL_BRIDGE_JS).count()
+        )
+
+        // Verify CPU/observer/dialog hardening markers are present
+        assertTrue(PORTAL_BRIDGE_JS.contains("timeupdate"))
+        assertTrue(PORTAL_BRIDGE_JS.contains("loadedmetadata"))
+        assertTrue(PORTAL_BRIDGE_JS.contains("dataset.evwEager"))
+        assertTrue(PORTAL_BRIDGE_JS.contains("withTickDocs"))
+        assertTrue(PORTAL_BRIDGE_JS.contains("cancelRetryTimers"))
+        assertTrue(PORTAL_BRIDGE_JS.contains("cancelTransientObservers"))
+        assertTrue(PORTAL_BRIDGE_JS.contains("""input[type="password"]"""))
+        assertTrue(PORTAL_BRIDGE_JS.contains("playerStateKey("))
     }
 
     @Test

@@ -210,16 +210,19 @@ object EvwParsers {
     }
 
     private fun stripHiddenAviaSections(html: String): String {
-        val matches = aviaSectionRe.findAll(html).toList()
-        if (matches.isEmpty()) return html
+        val iter = aviaSectionRe.findAll(html).iterator()
+        if (!iter.hasNext()) return html
 
+        var cur = iter.next()
         val sb = StringBuilder(html.length)
-        sb.append(html, 0, matches.first().range.first)
-        for (i in matches.indices) {
-            if (isHiddenOnAllBreakpoints(matches[i].value)) continue
-            val start = matches[i].range.first
-            val end = if (i + 1 < matches.size) matches[i + 1].range.first else html.length
-            sb.append(html, start, end)
+        sb.append(html, 0, cur.range.first)
+        while (true) {
+            val next = if (iter.hasNext()) iter.next() else null
+            if (!isHiddenOnAllBreakpoints(cur.value)) {
+                val end = next?.range?.first ?: html.length
+                sb.append(html, cur.range.first, end)
+            }
+            cur = next ?: break
         }
         return sb.toString()
     }
@@ -251,6 +254,8 @@ object EvwParsers {
         }.toList()
 
         val matchups = mutableListOf<Matchup>()
+        var headingIdx = 0
+        var activeSection = DEFAULT_MATCH_SECTION
         for (m in masonryRe.findAll(html)) {
             val fullTag = m.value
             if (isHiddenOnAllBreakpoints(fullTag)) continue
@@ -262,8 +267,11 @@ object EvwParsers {
                 ?: ariaRe.find(fullTag)?.groupValues?.get(1)?.let { decodeHtmlEntities(it.trim()) }
                 ?: continue
             val pos = m.range.first
-            val section = sectionHeadings.lastOrNull { it.first < pos }?.second ?: DEFAULT_MATCH_SECTION
-            matchups += Matchup(mTitle, imgUrl, section)
+            while (headingIdx < sectionHeadings.size && sectionHeadings[headingIdx].first < pos) {
+                activeSection = sectionHeadings[headingIdx].second
+                headingIdx++
+            }
+            matchups += Matchup(mTitle, imgUrl, activeSection)
         }
 
         return EventDetail(id, title, dateLine, timings, matchups)
@@ -276,10 +284,15 @@ object EvwParsers {
             else -> return emptyList()
         }
 
-        val parts = html.split(marker)
         val divisions = mutableListOf<RankingDivision>()
-        for (i in 1 until parts.size) {
-            val block = parts[i]
+        var blockPos = html.indexOf(marker)
+        while (blockPos >= 0) {
+            val blockStart = blockPos + marker.length
+            val nextBlock = html.indexOf(marker, blockStart)
+            val blockEnd = if (nextBlock >= 0) nextBlock else html.length
+            val block = html.substring(blockStart, blockEnd)
+            blockPos = nextBlock
+
             var title = ""
             var weightSub = ""
             champTitleRe.find(block)?.let { m ->
@@ -314,9 +327,15 @@ object EvwParsers {
             val champion = RankedAthlete(1, champName, champCountry, champPhoto, champMove)
 
             val athletes = mutableListOf<RankedAthlete>()
-            val items = block.split("evw-ranking-item")
-            for (j in 1 until items.size) {
-                val item = items[j]
+            val itemMarker = "evw-ranking-item"
+            var itemPos = block.indexOf(itemMarker)
+            while (itemPos >= 0) {
+                val itemStart = itemPos + itemMarker.length
+                val nextItem = block.indexOf(itemMarker, itemStart)
+                val itemEnd = if (nextItem >= 0) nextItem else block.length
+                val item = block.substring(itemStart, itemEnd)
+                itemPos = nextItem
+
                 var rank = 0
                 var move = ""
                 rankRe.find(item)?.let { rm ->
@@ -348,46 +367,58 @@ object EvwParsers {
         val html = stripHiddenAviaSections(rawHtml)
         if (html.isEmpty()) return emptyList()
 
-        val headings = headingRe.findAll(html).toList()
+        val iter = headingRe.findAll(html).iterator()
+        if (!iter.hasNext()) return emptyList()
+
         val events = mutableListOf<ResultEvent>()
-
-        for (i in headings.indices) {
-            val hm = headings[i]
+        var hm = iter.next()
+        while (true) {
+            val nextHm = if (iter.hasNext()) iter.next() else null
             val title = stripHtmlTags(hm.groupValues[1])
-            if (title.isEmpty()) continue
+            if (title.isNotEmpty()) {
+                val start = hm.range.first
+                val end = nextHm?.range?.first ?: html.length
+                val chunk = html.substring(start, end)
+                val dateLoc = subheadingRe.find(chunk)?.groupValues?.get(1)?.let { stripHtmlTags(it) }.orEmpty()
 
-            val start = hm.range.first
-            val end = if (i + 1 < headings.size) headings[i + 1].range.first else html.length
-            val chunk = html.substring(start, end)
-            val dateLoc = subheadingRe.find(chunk)?.groupValues?.get(1)?.let { stripHtmlTags(it) }.orEmpty()
-
-            val matches = mutableListOf<MatchResult>()
-            for (tb in textblockRe.findAll(chunk)) {
-                val blockHtml = tb.groupValues[1]
-                    .replace(brTagRe, "\n")
-                    .replace(pCloseRe, "\n")
-                val lines = blockHtml.split('\n').map { stripHtmlTags(it) }.filter { it.isNotEmpty() }
-                var li = 0
-                while (li < lines.size) {
-                    val mm = matchLineRe.matchEntire(lines[li])
-                    if (mm != null) {
-                        val winner = mm.groupValues[1].trim()
-                        val score = mm.groupValues[2].replace(" ", "")
-                        val loser = mm.groupValues[3].trim()
-                        var division = ""
-                        if (li + 1 < lines.size && matchLineRe.matchEntire(lines[li + 1]) == null) {
-                            division = lines[li + 1]
-                            li++
+                val matches = mutableListOf<MatchResult>()
+                for (tb in textblockRe.findAll(chunk)) {
+                    val blockHtml = tb.groupValues[1]
+                        .replace(brTagRe, "\n")
+                        .replace(pCloseRe, "\n")
+                    val lines = blockHtml.split('\n').map { stripHtmlTags(it) }.filter { it.isNotEmpty() }
+                    var li = 0
+                    var curMatch = if (lines.isNotEmpty()) matchLineRe.matchEntire(lines[0]) else null
+                    while (li < lines.size) {
+                        val mm = curMatch
+                        val nextIdx = li + 1
+                        val nextMatch = if (nextIdx < lines.size) matchLineRe.matchEntire(lines[nextIdx]) else null
+                        if (mm != null) {
+                            val winner = mm.groupValues[1].trim()
+                            val score = mm.groupValues[2].replace(" ", "")
+                            val loser = mm.groupValues[3].trim()
+                            var division = ""
+                            if (nextIdx < lines.size && nextMatch == null) {
+                                division = lines[nextIdx]
+                                li = nextIdx + 1
+                                curMatch = if (li < lines.size) matchLineRe.matchEntire(lines[li]) else null
+                            } else {
+                                li = nextIdx
+                                curMatch = nextMatch
+                            }
+                            matches += MatchResult(winner, score, loser, division)
+                        } else {
+                            li = nextIdx
+                            curMatch = nextMatch
                         }
-                        matches += MatchResult(winner, score, loser, division)
                     }
-                    li++
+                }
+
+                if (matches.isNotEmpty() || dateLoc.isNotEmpty()) {
+                    events += ResultEvent(title, dateLoc, matches)
                 }
             }
-
-            if (matches.isNotEmpty() || dateLoc.isNotEmpty()) {
-                events += ResultEvent(title, dateLoc, matches)
-            }
+            hm = nextHm ?: break
         }
         return events
     }

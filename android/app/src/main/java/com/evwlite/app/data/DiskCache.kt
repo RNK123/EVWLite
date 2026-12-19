@@ -32,8 +32,9 @@ class DiskCache(context: Context) {
 
     fun loadText(key: String, maxAgeSeconds: Long): Pair<String?, Boolean> {
         val f = File(jsonDir, "${key.replace('/', '_')}.cache")
-        if (!f.exists()) return null to true
-        val ageSec = (System.currentTimeMillis() - f.lastModified()) / 1000L
+        val lastMod = f.lastModified()
+        if (lastMod == 0L) return null to true
+        val ageSec = (System.currentTimeMillis() - lastMod) / 1000L
         val stale = ageSec > maxAgeSeconds
         val content = runCatching { f.readText(Charsets.UTF_8) }.getOrNull()
         return content to stale
@@ -52,27 +53,30 @@ class DiskCache(context: Context) {
         return File(imgDir, String(hexChars))
     }
 
+    private class CachedFileStat(val file: File, val length: Long, val mtime: Long)
+
     fun trimImageCacheIfNeeded(maxBytes: Long = DEFAULT_MAX_IMAGE_BYTES) {
         val files = imgDir.listFiles() ?: return
         val now = System.currentTimeMillis()
         var total = 0L
-        val valid = ArrayList<File>(files.size)
+        val valid = ArrayList<CachedFileStat>(files.size)
         for (f in files) {
             if (!f.isFile) continue
+            val mtime = f.lastModified()
             if (f.name.endsWith(".tmp")) {
-                if (now - f.lastModified() > STALE_TMP_AGE_MS) f.delete()
+                if (now - mtime > STALE_TMP_AGE_MS) f.delete()
                 continue
             }
-            total += f.length()
-            valid.add(f)
+            val len = f.length()
+            total += len
+            valid.add(CachedFileStat(f, len, mtime))
         }
         if (total <= maxBytes) return
         val targetBytes = (maxBytes * 4L) / 5L
-        valid.sortBy { it.lastModified() }
-        for (f in valid) {
+        valid.sortBy { it.mtime }
+        for (entry in valid) {
             if (total <= targetBytes) break
-            val len = f.length()
-            if (f.delete()) total -= len
+            if (entry.file.delete()) total -= entry.length
         }
     }
 }
