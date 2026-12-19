@@ -94,7 +94,8 @@ internal fun matchesHostOrSubdomain(lowerHost: String, domain: String): Boolean 
     lowerHost == domain || (lowerHost.length > domain.length && lowerHost.endsWith(".$domain"))
 
 private fun matchesDomainSet(lowerHost: String, domains: Set<String>): Boolean {
-    var candidate = lowerHost
+    var candidate = if (lowerHost.endsWith('.')) lowerHost.trimEnd('.') else lowerHost
+    if (candidate.isEmpty()) return false
     while (true) {
         if (domains.contains(candidate)) return true
         val dot = candidate.indexOf('.')
@@ -588,7 +589,10 @@ class PersistentLiveWebViewHolder(
 
     fun destroy() {
         pendingTile = null
-        pendingCookieFlushJob.getAndSet(null)?.cancel()
+        val hadPendingFlush = pendingCookieFlushJob.getAndSet(null)?.let {
+            it.cancel()
+            true
+        } ?: false
         val hadPopup = _popupWebView.value != null
         _popupWebView.value?.let { p ->
             _popupWebView.value = null
@@ -600,7 +604,7 @@ class PersistentLiveWebViewHolder(
             wv.destroy()
         }
         webView = null
-        if (hadPopup) {
+        if (hadPopup || hadPendingFlush) {
             runCatching { CookieManager.getInstance().flush() }
         }
         ioScope.cancel()

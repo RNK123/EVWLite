@@ -197,4 +197,13 @@ class PortalHostFilterAndBridgeTest {
         assertEquals("1 combat", matchupCountLabel(1))
         assertEquals("8 combats", matchupCountLabel(8))
     }
+
+    @Test
+    fun trailingDotFqdnHostsHandledCleanly() {
+        assertTrue(shouldBlockTrackerHost("tidio.co."))
+        assertTrue(shouldBlockTrackerHost("cdn.tidio.co.."))
+        assertFalse(shouldBlockTrackerHost("live.evwsports.com."))
+        assertFalse(shouldBlockTrackerHost("accounts.google.com."))
+        assertFalse(shouldBlockTrackerHost("."))
+    }
 }
