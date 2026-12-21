@@ -19,10 +19,10 @@
 namespace evw {
 
 namespace {
-constexpr qint64 kEventsTtl = 900;     // 15 min
-constexpr qint64 kDetailTtl = 900;     // 15 min
-constexpr qint64 kRankingsTtl = 3600;  // 1 h
-constexpr qint64 kResultsTtl = 3600;   // 1 h
+constexpr qint64 kEventsTtl = 300;     // 5 min
+constexpr qint64 kDetailTtl = 300;     // 5 min
+constexpr qint64 kRankingsTtl = 900;   // 15 min
+constexpr qint64 kResultsTtl = 300;    // 5 min
 constexpr qint64 kMediaTtl = 86400;    // 24 h
 constexpr int kRawPixmapCacheKb = 48 * 1024;    // 48 MiB
 constexpr int kScaledPixmapCacheKb = 48 * 1024; // 48 MiB
@@ -47,13 +47,24 @@ void evictOldestIfFull(Map& map, qsizetype maxSize = 30) {
     }
 }
 
-QNetworkRequest makeRequest(const QString& url) {
-    QNetworkRequest req{QUrl(url)};
+QNetworkRequest makeRequest(const QString& url, bool bypassCache = false) {
+    QString finalUrl = url;
+    if (bypassCache) {
+        const QChar sep = finalUrl.contains(QLatin1Char('?')) ? QLatin1Char('&') : QLatin1Char('?');
+        finalUrl.append(sep);
+        finalUrl.append(QStringLiteral("_ts=%1").arg(QDateTime::currentSecsSinceEpoch()));
+    }
+    QNetworkRequest req{QUrl(finalUrl)};
     req.setHeader(QNetworkRequest::UserAgentHeader,
                   QStringLiteral("Mozilla/5.0 (X11; Linux x86_64) EVWLite/1.0"));
     req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                      QNetworkRequest::NoLessSafeRedirectPolicy);
+    if (bypassCache) {
+        req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+        req.setRawHeader("Cache-Control", "no-cache");
+        req.setRawHeader("Pragma", "no-cache");
+    }
     req.setTransferTimeout(15000);
     return req;
 }
@@ -141,8 +152,9 @@ void EvwRepository::saveJsonAsync(const QString& key, const QByteArray& data) {
 void EvwRepository::fetchUrl(const QString& url,
                              const std::function<void(const QByteArray&)>& onSuccess,
                              const QString& context,
-                             const std::function<void()>& onError) {
-    QNetworkReply* reply = m_nam.get(makeRequest(url));
+                             const std::function<void()>& onError,
+                             bool bypassCache) {
+    QNetworkReply* reply = m_nam.get(makeRequest(url, bypassCache));
     connect(reply, &QNetworkReply::finished, this, [this, reply, onSuccess, context, onError]() {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
@@ -164,7 +176,7 @@ void EvwRepository::fetchEventsList(bool forceRefresh) {
     if (!forceRefresh && m_inFlightFetches.contains(key)) return;
     m_inFlightFetches.insert(key);
 
-    auto startNetworkFetch = [this, key]() {
+    auto startNetworkFetch = [this, key, forceRefresh]() {
         const QString url = QStringLiteral("https://evwsports.com/wp-json/wp/v2/pages?per_page=40&_fields=id,slug,title,modified,link");
         const CacheStore cache = m_cache;
         fetchUrl(url, [this, cache, key](const QByteArray& data) {
@@ -181,7 +193,7 @@ void EvwRepository::fetchEventsList(bool forceRefresh) {
             });
         }, QStringLiteral("Événements"), [this, key]() {
             m_inFlightFetches.remove(key);
-        });
+        }, forceRefresh);
     };
 
     const QPointer<EvwRepository> self(this);
@@ -211,7 +223,7 @@ void EvwRepository::fetchEventDetail(int eventId, bool forceRefresh) {
     if (!forceRefresh && m_inFlightFetches.contains(key)) return;
     m_inFlightFetches.insert(key);
 
-    auto startNetworkFetch = [this, key, eventId]() {
+    auto startNetworkFetch = [this, key, eventId, forceRefresh]() {
         const QString url = QStringLiteral("https://evwsports.com/wp-json/wp/v2/pages/%1?_fields=id,slug,title,link,modified,content").arg(eventId);
         const CacheStore cache = m_cache;
         fetchUrl(url, [this, cache, key, eventId](const QByteArray& data) {
@@ -233,7 +245,7 @@ void EvwRepository::fetchEventDetail(int eventId, bool forceRefresh) {
             });
         }, QStringLiteral("Carte de l'événement"), [this, key]() {
             m_inFlightFetches.remove(key);
-        });
+        }, forceRefresh);
     };
 
     const QPointer<EvwRepository> self(this);
@@ -263,7 +275,7 @@ void EvwRepository::fetchRankings(bool forceRefresh) {
     if (!forceRefresh && m_inFlightFetches.contains(key)) return;
     m_inFlightFetches.insert(key);
 
-    auto startNetworkFetch = [this, key]() {
+    auto startNetworkFetch = [this, key, forceRefresh]() {
         const QString url = QStringLiteral("https://evwsports.com/rankings/");
         const CacheStore cache = m_cache;
         fetchUrl(url, [this, cache, key](const QByteArray& data) {
@@ -280,7 +292,7 @@ void EvwRepository::fetchRankings(bool forceRefresh) {
             });
         }, QStringLiteral("Classements"), [this, key]() {
             m_inFlightFetches.remove(key);
-        });
+        }, forceRefresh);
     };
 
     const QPointer<EvwRepository> self(this);
@@ -313,7 +325,7 @@ void EvwRepository::fetchResults(const QString& promotion, bool forceRefresh) {
     if (!forceRefresh && m_inFlightFetches.contains(key)) return;
     m_inFlightFetches.insert(key);
 
-    auto startNetworkFetch = [this, key, slug, promotion]() {
+    auto startNetworkFetch = [this, key, slug, promotion, forceRefresh]() {
         const QString url = QStringLiteral("https://evwsports.com/wp-json/wp/v2/pages?slug=%1&_fields=id,modified,content").arg(slug);
         const CacheStore cache = m_cache;
         fetchUrl(url, [this, cache, key, promotion](const QByteArray& data) {
@@ -330,7 +342,7 @@ void EvwRepository::fetchResults(const QString& promotion, bool forceRefresh) {
             });
         }, QStringLiteral("Résultats"), [this, key]() {
             m_inFlightFetches.remove(key);
-        });
+        }, forceRefresh);
     };
 
     const QPointer<EvwRepository> self(this);

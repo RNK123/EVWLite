@@ -260,7 +260,11 @@ void ResultsView::preloadData() {
 }
 
 void ResultsView::ensureLoaded() {
-    preloadData();
+    if (!m_dataRequested) {
+        preloadData();
+    } else if (m_repo) {
+        m_repo->fetchResults(m_promotion, false);
+    }
     if (m_loaded) return;
     m_loaded = true;
     renderResults();

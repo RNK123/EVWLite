@@ -195,10 +195,10 @@ RankingsView::RankingsView(EvwRepository* repo, QWidget* parent)
 }
 
 void RankingsView::ensureLoaded() {
+    if (m_repo) m_repo->fetchRankings(false);
     if (m_loaded) return;
     m_loaded = true;
     applyFilters();
-    if (m_repo) m_repo->fetchRankings(false);
 }
 
 void RankingsView::prewarmFirstPage() {

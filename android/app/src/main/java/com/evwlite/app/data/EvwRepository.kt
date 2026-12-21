@@ -71,12 +71,23 @@ class EvwRepository(context: Context) {
             ?: if (maxDim < DEFAULT_MAX_DIM) memImages.get(url) else null
     }
 
-    private fun httpGetBytes(urlStr: String): ByteArray {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+    private fun httpGetBytes(urlStr: String, bypassCache: Boolean = false): ByteArray {
+        val finalUrl = if (bypassCache) {
+            val sep = if ('?' in urlStr) '&' else '?'
+            "$urlStr${sep}_ts=${System.currentTimeMillis() / 1000L}"
+        } else {
+            urlStr
+        }
+        val conn = (URL(finalUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = 6_000
             readTimeout = 8_000
             instanceFollowRedirects = true
+            useCaches = !bypassCache
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) EVWLite/1.0")
+            if (bypassCache) {
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("Pragma", "no-cache")
+            }
         }
         return conn.useInputBytes()
     }
@@ -122,7 +133,7 @@ class EvwRepository(context: Context) {
                 }
             }
         } else null
-        val fresh = runCatching { String(httpGetBytes(url), Charsets.UTF_8) }.getOrNull()
+        val fresh = runCatching { String(httpGetBytes(url, bypassCache = force), Charsets.UTF_8) }.getOrNull()
         if (fresh != null) {
             val parsed = parse(fresh)
             if (isValid(parsed)) {
@@ -141,7 +152,7 @@ class EvwRepository(context: Context) {
         fetchWithStaleCache(
             cacheKey = "events_list",
             url = "$WP_BASE_URL/pages?per_page=40&_fields=id,slug,title,modified,link",
-            maxAgeSeconds = 900,
+            maxAgeSeconds = 300,
             force = force,
             readMem = { eventsMem },
             writeMem = { eventsMem = it },
@@ -159,7 +170,7 @@ class EvwRepository(context: Context) {
         fetchWithStaleCache(
             cacheKey = "event_detail_$eventId",
             url = "$WP_BASE_URL/pages/$eventId?_fields=id,slug,title,link,modified,content",
-            maxAgeSeconds = 900,
+            maxAgeSeconds = 300,
             force = force,
             readMem = { eventDetailMem[eventId] },
             writeMem = { eventDetailMem[eventId] = it },
@@ -176,7 +187,7 @@ class EvwRepository(context: Context) {
         fetchWithStaleCache(
             cacheKey = "rankings_html",
             url = "https://evwsports.com/rankings/",
-            maxAgeSeconds = 3600,
+            maxAgeSeconds = 900,
             force = force,
             readMem = { rankingsMem },
             writeMem = { rankingsMem = it },
@@ -195,7 +206,7 @@ class EvwRepository(context: Context) {
         fetchWithStaleCache(
             cacheKey = "results_$promotion",
             url = "$WP_BASE_URL/pages?slug=$slug&_fields=id,modified,content",
-            maxAgeSeconds = 3600,
+            maxAgeSeconds = 300,
             force = force,
             readMem = { resultsMem[promotion] },
             writeMem = { resultsMem[promotion] = it },
@@ -223,7 +234,7 @@ class EvwRepository(context: Context) {
                     if (!force && !stale && cached != null) {
                         return@async EvwParsers.parseAthleteMediaJson(cached)
                     }
-                    val fresh = runCatching { String(httpGetBytes(url), Charsets.UTF_8) }.getOrNull()
+                    val fresh = runCatching { String(httpGetBytes(url, bypassCache = force), Charsets.UTF_8) }.getOrNull()
                     if (fresh != null) {
                         val parsed = EvwParsers.parseAthleteMediaJson(fresh)
                         if (parsed.isNotEmpty()) {

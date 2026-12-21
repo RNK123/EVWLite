@@ -46,7 +46,8 @@ private:
     void fetchUrl(const QString& url,
                   const std::function<void(const QByteArray&)>& onSuccess,
                   const QString& context,
-                  const std::function<void()>& onFinished = nullptr);
+                  const std::function<void()>& onFinished = nullptr,
+                  bool bypassCache = false);
 
     struct CachedPixmap {
         QPixmap pixmap;

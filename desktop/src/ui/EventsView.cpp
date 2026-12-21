@@ -257,7 +257,11 @@ void EventsView::preloadData() {
 }
 
 void EventsView::ensureLoaded() {
-    preloadData();
+    if (!m_dataRequested) {
+        preloadData();
+    } else if (m_repo) {
+        m_repo->fetchEventsList(false);
+    }
     if (m_loaded) return;
     m_loaded = true;
     if (m_currentDetail.id > 0) {
