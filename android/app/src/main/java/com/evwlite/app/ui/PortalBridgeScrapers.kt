@@ -639,68 +639,80 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
   let activeWatchObs = null;
   let activeWatchTimer = null;
 
+  let activeBootPoll = null;
+  let activeAutoPlayTimer = null;
+
   function cancelTransientObservers() {
     if (activeBootObs) { activeBootObs.disconnect(); activeBootObs = null; }
     if (activeBootTimer) { clearTimeout(activeBootTimer); activeBootTimer = null; }
+    if (activeBootPoll) { clearInterval(activeBootPoll); activeBootPoll = null; }
     if (activeWatchObs) { activeWatchObs.disconnect(); activeWatchObs = null; }
     if (activeWatchTimer) { clearTimeout(activeWatchTimer); activeWatchTimer = null; }
+    if (activeAutoPlayTimer) { clearTimeout(activeAutoPlayTimer); activeAutoPlayTimer = null; }
   }
 
   function waitAndBootVideo() {
     cancelTransientObservers();
+    const stopBoot = () => {
+      if (activeBootObs) { activeBootObs.disconnect(); activeBootObs = null; }
+      if (activeBootTimer) { clearTimeout(activeBootTimer); activeBootTimer = null; }
+      if (activeBootPoll) { clearInterval(activeBootPoll); activeBootPoll = null; }
+    };
     const boot = () => {
       const v = activeVideo();
       if (!v) return false;
       try { v.preload = 'auto'; } catch (e) {}
       window.__evwBridge.setPlayerOnly(true);
       window.__evwBridge.ensurePlaying();
+      if (v.readyState < 2 && !getTheoPlayer()) {
+        const onReady = () => {
+          if (v.isConnected && v.paused && !window.__evwUserPaused) {
+            window.__evwBridge.ensurePlaying();
+          }
+        };
+        v.addEventListener('canplay', onReady, { once: true, passive: true });
+        v.addEventListener('loadedmetadata', onReady, { once: true, passive: true });
+      }
       pushUpdates();
+      stopBoot();
       return true;
     };
     if (boot()) return;
-    const obs = new MutationObserver(() => {
-      if (boot()) {
-        obs.disconnect();
-        if (activeBootObs === obs) activeBootObs = null;
-        if (activeBootTimer) { clearTimeout(activeBootTimer); activeBootTimer = null; }
-      }
-    });
+    const obs = new MutationObserver(() => { boot(); });
     activeBootObs = obs;
-    if (document.body) obs.observe(document.body, { childList: true, subtree: true });
-    activeBootTimer = setTimeout(() => {
-      obs.disconnect();
-      if (activeBootObs === obs) activeBootObs = null;
-      activeBootTimer = null;
-    }, 8000);
+    if (document.body) {
+      obs.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['src', 'class', 'style']
+      });
+    }
+    activeBootPoll = setInterval(() => { boot(); }, 250);
+    activeBootTimer = setTimeout(stopBoot, 12000);
   }
 
   function autoClickWatch() {
     cancelTransientObservers();
+    const stopWatch = () => {
+      if (activeWatchObs) { activeWatchObs.disconnect(); activeWatchObs = null; }
+      if (activeWatchTimer) { clearTimeout(activeWatchTimer); activeWatchTimer = null; }
+    };
     const tryClick = () => {
-      if (activeVideo()) { waitAndBootVideo(); return true; }
+      if (activeVideo()) { stopWatch(); waitAndBootVideo(); return true; }
       const dlg = findEventDialog();
       const scope = dlg || (document.querySelector('main') || document.body);
       if (!scope) return false;
       const btns = Array.from(scope.querySelectorAll('button, a')).filter(b => !b.disabled && b.getAttribute('aria-disabled') !== 'true' && !b.classList.contains('close-btn'));
       const target = btns.find(b => isWatchLabel(b.textContent));
-      if (target) { target.click(); waitAndBootVideo(); return true; }
+      if (target) { stopWatch(); target.click(); waitAndBootVideo(); return true; }
       return false;
     };
     if (tryClick()) return;
     const targetRoot = findEventDialog() || document.querySelector('main') || document.body;
-    const obs = new MutationObserver(() => {
-      if (tryClick()) {
-        obs.disconnect();
-        if (activeWatchObs === obs) activeWatchObs = null;
-        if (activeWatchTimer) { clearTimeout(activeWatchTimer); activeWatchTimer = null; }
-      }
-    });
+    const obs = new MutationObserver(() => { tryClick(); });
     activeWatchObs = obs;
     if (targetRoot) obs.observe(targetRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'aria-disabled', 'class'] });
-    activeWatchTimer = setTimeout(() => {
-      obs.disconnect();
-      if (activeWatchObs === obs) activeWatchObs = null;
-      activeWatchTimer = null;
-    }, 5000);
+    activeWatchTimer = setTimeout(stopWatch, 10000);
   }
 """

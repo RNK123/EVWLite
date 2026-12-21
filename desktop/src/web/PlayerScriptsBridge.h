@@ -124,14 +124,21 @@ inline QString playerEnhancerBridgeJs() {
       return s;
     },
     openTile(sIdx, tIdx, titleText) {
+      if (activeOpenTileTimer) { clearTimeout(activeOpenTileTimer); activeOpenTileTimer = null; }
+      cancelTransientBoot();
       resetSeekState();
+      window.__evwUserPaused = false;
       lastFullSnapshot = '';
       lastPlayerSnapshot = '';
       const closeBtn = document.querySelector('[role="dialog"] button.close-btn');
       if (closeBtn) closeBtn.click();
 
+      const normTitle = (s) => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      const wantTitle = normTitle(titleText);
+
       let attempts = 0;
       const tryOpen = () => {
+        activeOpenTileTimer = null;
         const carousels = Array.from(document.querySelectorAll('div.schedule-carousel'));
         if (!carousels.length) {
           if (attempts === 0) {
@@ -139,17 +146,19 @@ inline QString playerEnhancerBridgeJs() {
             if (logo) logo.click();
           }
           attempts++;
-          if (attempts < 40) setTimeout(tryOpen, 80);
+          if (attempts < 80) activeOpenTileTimer = setTimeout(tryOpen, 125);
           return false;
         }
         let btn = null;
-        const car = carousels[sIdx];
-        if (car) btn = Array.from(car.querySelectorAll('button.schedule-tile'))[tIdx] || null;
-        if (!btn && titleText) {
+        if (wantTitle) {
           btn = Array.from(document.querySelectorAll('button.schedule-tile')).find(b => {
             const h2 = b.querySelector('h2');
-            return h2 && h2.textContent.trim().toLowerCase() === titleText.trim().toLowerCase();
+            return h2 && normTitle(h2.textContent) === wantTitle;
           }) || null;
+        }
+        if (!btn) {
+          const car = carousels[sIdx];
+          if (car) btn = Array.from(car.querySelectorAll('button.schedule-tile'))[tIdx] || null;
         }
         if (btn) {
           btn.click();
@@ -157,7 +166,7 @@ inline QString playerEnhancerBridgeJs() {
           return true;
         }
         attempts++;
-        if (attempts < 40) setTimeout(tryOpen, 150);
+        if (attempts < 60) activeOpenTileTimer = setTimeout(tryOpen, 150);
         return false;
       };
       return tryOpen();
@@ -175,7 +184,10 @@ inline QString playerEnhancerBridgeJs() {
       return tryClick();
     },
     goHome() {
+      if (activeOpenTileTimer) { clearTimeout(activeOpenTileTimer); activeOpenTileTimer = null; }
+      cancelTransientBoot();
       resetSeekState();
+      window.__evwUserPaused = false;
       lastFullSnapshot = '';
       lastPlayerSnapshot = '';
       const v = activeVideo();
@@ -217,7 +229,10 @@ inline QString playerEnhancerBridgeJs() {
       clearPlayerClasses();
       document.body.classList.remove('evwlite-player-only');
     },
-    ensurePlaying() {
+    ensurePlaying(retryCount) {
+      const attempt = retryCount || 0;
+      if (activeAutoPlayTimer) { clearTimeout(activeAutoPlayTimer); activeAutoPlayTimer = null; }
+      if (window.__evwUserPaused) return;
       const applyPreferredAudio = () => {
         if (window.__evwAudioConfigured) {
           this.applyAudioState(window.__evwPreferredVol, window.__evwPreferredMuted, window.__evwLastNonZeroVol);
@@ -226,16 +241,38 @@ inline QString playerEnhancerBridgeJs() {
       const tp = getTheoPlayer();
       if (tp) {
         applyPreferredAudio();
-        if (tp.paused) tp.play();
+        if (tp.paused) {
+          try {
+            const p = tp.play();
+            if (p && p.catch) p.catch(() => {});
+          } catch (e) {}
+        }
         return;
       }
       applyPreferredAudio();
+      const v = activeVideo();
+      if (v && !v.paused) return;
+      if (v && v.readyState === 0 && isBitmovinActive()) {
+        if (attempt < 10) {
+          activeAutoPlayTimer = setTimeout(() => {
+            window.__evwBridge.ensurePlaying(attempt + 1);
+          }, 350);
+        }
+        return;
+      }
       const playBtn = queryAllDocs('button.play-pause-btn[aria-label="Play"]');
       if (playBtn) {
         playBtn.el.click();
+        if (attempt < 4) {
+          activeAutoPlayTimer = setTimeout(() => {
+            const cur = activeVideo();
+            if (cur && cur.paused && !window.__evwUserPaused) {
+              window.__evwBridge.ensurePlaying(attempt + 1);
+            }
+          }, 500);
+        }
         return;
       }
-      const v = activeVideo();
       if (!v || !v.paused) return;
       const p = v.play();
       if (p && p.catch) {
@@ -249,18 +286,20 @@ inline QString playerEnhancerBridgeJs() {
       document.body.classList.toggle('evwlite-hide-cursor', !!hidden);
     },
     playPause() {
+      if (activeAutoPlayTimer) { clearTimeout(activeAutoPlayTimer); activeAutoPlayTimer = null; }
       const tp = getTheoPlayer();
       if (tp) {
-        if (tp.paused) tp.play();
-        else tp.pause();
+        if (tp.paused) { window.__evwUserPaused = false; tp.play(); }
+        else { window.__evwUserPaused = true; tp.pause(); }
         return;
       }
+      const v = activeVideo();
+      if (v) window.__evwUserPaused = !v.paused;
       const btn = queryAllDocs('button.play-pause-btn');
       if (btn) {
         btn.el.click();
         return;
       }
-      const v = activeVideo();
       if (!v) return;
       if (v.paused) v.play().catch(() => {});
       else v.pause();
