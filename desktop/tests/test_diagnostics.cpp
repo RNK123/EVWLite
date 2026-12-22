@@ -44,6 +44,9 @@ int main() {
     CHECK(lines[1].contains(QStringLiteral("evw_qt_warning")));
     CHECK(lines[2].contains(QStringLiteral("trigger_reentry")));
 
+    CHECK(evw::DiagnosticLogger::escapeForTerminal(QStringLiteral("source\x1b:42 café\x009b\t\x007f"))
+          == QStringLiteral("source\\x1b:42 café\\x9b\\x09\\x7f"));
+
     evw::DiagnosticLogger::record(QStringLiteral("ERROR"), QStringLiteral("rot"), QString(600, QLatin1Char('X')));
     evw::DiagnosticLogger::record(QStringLiteral("ERROR"), QStringLiteral("post"), QStringLiteral("rotated_ok"));
     CHECK(QFile::exists(logFile + QStringLiteral(".1")));

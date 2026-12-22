@@ -10,5 +10,6 @@ void install(const QString& customLogPath = QString(), qint64 maxBytes = 128 * 1
 void uninstall();
 void record(const QString& level, const QString& tag, const QString& message);
 QStringList readRecent(int maxLines = 50, const QString& customLogPath = QString());
+QString escapeForTerminal(const QString& line);
 
 } // namespace evw::DiagnosticLogger
