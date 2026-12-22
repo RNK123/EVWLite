@@ -6,7 +6,7 @@ pkgdesc='Fast hybrid desktop client for EVW Sports (East vs. West & King of the 
 arch=('x86_64')
 url='https://github.com/RNK123/EVWLite'
 license=('custom')
-depends=('qt6-base' 'qt6-webengine' 'hicolor-icon-theme')
+depends=('qt6-base' 'qt6-webengine' 'curl' 'hicolor-icon-theme')
 makedepends=('cmake' 'ninja')
 optdepends=(
   'chromium: Widevine DRM playback support'

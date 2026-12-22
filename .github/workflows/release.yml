@@ -172,7 +172,7 @@ jobs:
     steps:
       - name: Install Arch/CachyOS build dependencies
         run: |
-          pacman -Syu --noconfirm --needed git cmake ninja qt6-base qt6-webengine tar
+          pacman -Syu --noconfirm --needed git cmake ninja qt6-base qt6-webengine curl tar
 
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -210,7 +210,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build pkg-config curl file desktop-file-utils \
+            cmake ninja-build pkg-config curl libcurl4-openssl-dev file desktop-file-utils \
             libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libfontconfig1-dev \
             libdbus-1-dev libnss3 libnspr4 libasound2t64 libcups2t64 libdrm2 libgbm1 \
             libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \

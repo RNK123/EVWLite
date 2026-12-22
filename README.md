@@ -28,7 +28,7 @@ Télécharge le dernier paquet `x86_64_v3` depuis [GitHub Releases](https://gith
 ### Desktop (C++20 / Qt6)
 
 ```bash
-sudo pacman -S cmake ninja qt6-base qt6-webengine
+sudo pacman -S cmake ninja qt6-base qt6-webengine curl
 cmake -S desktop -B desktop/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build desktop/build
 ctest --test-dir desktop/build --output-on-failure

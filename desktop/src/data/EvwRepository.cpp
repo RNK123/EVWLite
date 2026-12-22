@@ -4,6 +4,7 @@
 
 #include <QBuffer>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QImage>
 #include <QImageReader>
 #include <QMetaObject>
@@ -15,6 +16,8 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <cmath>
+#include <curl/curl.h>
+#include <memory>
 
 namespace evw {
 
@@ -26,6 +29,98 @@ constexpr qint64 kResultsTtl = 300;    // 5 min
 constexpr qint64 kMediaTtl = 86400;    // 24 h
 constexpr int kRawPixmapCacheKb = 48 * 1024;    // 48 MiB
 constexpr int kScaledPixmapCacheKb = 48 * 1024; // 48 MiB
+
+constexpr qsizetype kMaxImageBytes = 8 * 1024 * 1024;
+constexpr int kMaxActiveImages = 4;
+constexpr qsizetype kMaxPendingImages = 512;
+constexpr long kImageTimeoutMs = 30000;
+
+bool isHttpImageUrl(const QUrl& url) {
+    return url.isValid() && !url.host().isEmpty()
+        && (url.scheme() == QStringLiteral("https") || url.scheme() == QStringLiteral("http"));
+}
+
+size_t appendImageBytes(char* data, size_t size, size_t count, void* context) {
+    // libcurl supplies size == 1 and at most CURL_MAX_WRITE_SIZE bytes per call.
+    auto& bytes = *static_cast<QByteArray*>(context);
+    if (size != 1 || count > static_cast<size_t>(kMaxImageBytes - bytes.size())) return 0;
+    bytes.append(data, static_cast<qsizetype>(count));
+    return count;
+}
+
+size_t checkImageEncoding(char* data, size_t size, size_t count, void*) {
+    const QByteArrayView line(data, static_cast<qsizetype>(size * count));
+    const qsizetype colon = line.indexOf(':');
+    if (colon >= 0) {
+        const auto name = line.first(colon);
+        const auto value = line.sliced(colon + 1).trimmed();
+        // Only allow HTTP framing. An encoding header is checked before the
+        // body so a server cannot opt in to another transport decoder.
+        if ((name.compare("Content-Encoding", Qt::CaseInsensitive) == 0
+             && value.compare("identity", Qt::CaseInsensitive) != 0)
+            || (name.compare("Transfer-Encoding", Qt::CaseInsensitive) == 0
+                && value.compare("chunked", Qt::CaseInsensitive) != 0)) return 0;
+    }
+    return size * count;
+}
+
+int stopImageTransfer(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+    return static_cast<std::atomic_bool*>(context)->load(std::memory_order_relaxed) ? 1 : 0;
+}
+
+QByteArray fetchImage(QUrl target, std::atomic_bool& stop) {
+    // Initialize once before creating any image transfer handles.
+    static const CURLcode initialized = curl_global_init(CURL_GLOBAL_DEFAULT);
+    if (initialized != CURLE_OK) return {};
+    const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
+    if (!curl) return {};
+
+    QByteArray bytes;
+    CURL* handle = curl.get();
+    if (curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L) != CURLE_OK
+        || curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https") != CURLE_OK
+        // Image formats already compress their data. Forbid transport decoding
+        // even when the server ignores Accept-Encoding.
+        || curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "identity") != CURLE_OK
+        || curl_easy_setopt(handle, CURLOPT_HTTP_CONTENT_DECODING, 0L) != CURLE_OK
+        || curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, checkImageEncoding) != CURLE_OK
+        || curl_easy_setopt(handle, CURLOPT_FAILONERROR, 1L) != CURLE_OK
+        || curl_easy_setopt(handle, CURLOPT_NOPROGRESS, 0L) != CURLE_OK
+        || curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, stopImageTransfer) != CURLE_OK
+        || curl_easy_setopt(handle, CURLOPT_XFERINFODATA, &stop) != CURLE_OK
+        || curl_easy_setopt(handle, CURLOPT_USERAGENT, "Mozilla/5.0 (X11; Linux x86_64) EVWLite/1.0") != CURLE_OK
+        || curl_easy_setopt(handle, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(kMaxImageBytes)) != CURLE_OK
+        || curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, appendImageBytes) != CURLE_OK
+        || curl_easy_setopt(handle, CURLOPT_WRITEDATA, &bytes) != CURLE_OK) return {};
+
+    QElapsedTimer elapsed;
+    elapsed.start();
+    int redirectsLeft = QNetworkRequest().maximumRedirectsAllowed();
+    while (!stop.load(std::memory_order_relaxed)) {
+        const long remainingMs = kImageTimeoutMs - elapsed.elapsed();
+        if (remainingMs <= 0) return {};
+        const QByteArray url = target.toEncoded();
+        if (curl_easy_setopt(handle, CURLOPT_URL, url.constData()) != CURLE_OK
+            || curl_easy_setopt(handle, CURLOPT_TIMEOUT_MS, remainingMs) != CURLE_OK
+            || curl_easy_perform(handle) != CURLE_OK) return {};
+
+        long status = 0;
+        curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
+        if (status >= 200 && status < 300) return bytes;
+
+        if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) return {};
+        char* redirect = nullptr;
+        curl_easy_getinfo(handle, CURLINFO_REDIRECT_URL, &redirect);
+        if (!redirect || redirectsLeft-- <= 0) return {};
+        const QUrl next = QUrl::fromEncoded(redirect);
+        // Preserve the existing NoLessSafe redirect policy for HTTP(S).
+        if (!isHttpImageUrl(next)
+            || (target.scheme() == QStringLiteral("https") && next.scheme() != target.scheme())) return {};
+        target = next;
+        bytes.clear();
+    }
+    return {};
+}
 
 int pixmapCostKb(const QPixmap& px) {
     if (px.isNull()) return 1;
@@ -136,10 +231,15 @@ EvwRepository::EvwRepository(QObject* parent)
     m_workerPool.setMaxThreadCount(std::clamp(QThread::idealThreadCount() / 2, 2, 4));
     m_nam.connectToHostEncrypted(QStringLiteral("evwsports.com"));
     m_nam.connectToHostEncrypted(QStringLiteral("live.evwsports.com"));
+    m_imagePool.setMaxThreadCount(kMaxActiveImages);
     const QString imgDir = m_cache.imageDir();
     (void)QtConcurrent::run(&m_workerPool, [imgDir]() {
         CacheStore::pruneImageCacheDir(imgDir);
     });
+}
+
+EvwRepository::~EvwRepository() {
+    m_stopImages.store(true, std::memory_order_relaxed);
 }
 
 void EvwRepository::saveJsonAsync(const QString& key, const QByteArray& data) {
@@ -460,62 +560,56 @@ void EvwRepository::requestImage(const QString& url, int maxDim) {
         emit imageReady(url, entry->pixmap);
         return;
     }
-    if (m_inFlightImages.contains(url)) return;
+    if (m_inFlightImages.contains(url) || m_pendingImages.size() >= kMaxPendingImages) return;
+    if (!isHttpImageUrl(QUrl(url))) return;
     m_inFlightImages.insert(url);
+    m_pendingImages.enqueue({url, maxDim});
+    startPendingImages();
+}
 
-    QPointer<EvwRepository> self(this);
+void EvwRepository::startPendingImages() {
+    // Keep the slot until decoding and caching are done, so worker jobs
+    // cannot accumulate completed response bodies behind the downloads.
+    while (m_activeImages < kMaxActiveImages && !m_pendingImages.isEmpty()) {
+        const auto [url, maxDim] = m_pendingImages.dequeue();
+        ++m_activeImages;
+        loadImage(url, maxDim);
+    }
+}
+
+void EvwRepository::loadImage(const QString& url, int maxDim) {
+    const QPointer<EvwRepository> self(this);
     const CacheStore cache = m_cache;
-    (void)QtConcurrent::run(&m_workerPool, [self, cache, url, maxDim]() {
-        const QByteArray disk = cache.loadImage(url);
-        if (!disk.isEmpty()) {
-            const QImage img = decodeScaledImage(disk, maxDim);
-            if (!img.isNull()) {
-                QMetaObject::invokeMethod(self, [self, url, maxDim, img]() {
-                    if (!self) return;
-                    self->m_inFlightImages.remove(url);
-                    const QPixmap px = QPixmap::fromImage(img, Qt::NoFormatConversion);
-                    const auto* existing = self->m_pixmapCache.object(url);
-                    if (!existing || existing->maxDim <= maxDim) {
-                        self->m_pixmapCache.insert(url, new CachedPixmap{px, maxDim}, pixmapCostKb(px));
-                    }
-                    emit self->imageReady(url, px);
-                }, Qt::QueuedConnection);
-                return;
+    (void)QtConcurrent::run(&m_imagePool, [self, cache, url, maxDim, stop = &m_stopImages]() {
+        QImage img;
+        if (const QByteArray disk = cache.loadImage(url, kMaxImageBytes); !disk.isEmpty()) {
+            img = decodeScaledImage(disk, maxDim);
+        }
+        if (img.isNull()) {
+            const QByteArray bytes = fetchImage(QUrl(url), *stop);
+            if (!bytes.isEmpty()) {
+                img = decodeScaledImage(bytes, maxDim);
+                if (!img.isNull()) cache.saveImage(url, bytes);
             }
         }
-
-        QMetaObject::invokeMethod(self, [self, cache, url, maxDim]() {
-            if (!self) return;
-            QNetworkReply* reply = self->m_nam.get(makeRequest(url));
-            connect(reply, &QNetworkReply::finished, self, [self, cache, reply, url, maxDim]() {
-                reply->deleteLater();
-                if (!self) return;
-                if (reply->error() != QNetworkReply::NoError) {
-                    self->m_inFlightImages.remove(url);
-                    return;
-                }
-                const QByteArray bytes = reply->readAll();
-                (void)QtConcurrent::run(&self->m_workerPool, [self, cache, url, bytes, maxDim]() {
-                    const QImage img = decodeScaledImage(bytes, maxDim);
-                    if (!img.isNull()) {
-                        cache.saveImage(url, bytes);
-                    }
-                    QMetaObject::invokeMethod(self, [self, url, maxDim, img]() {
-                        if (!self) return;
-                        self->m_inFlightImages.remove(url);
-                        if (!img.isNull()) {
-                            const QPixmap px = QPixmap::fromImage(img, Qt::NoFormatConversion);
-                            const auto* existing = self->m_pixmapCache.object(url);
-                            if (!existing || existing->maxDim <= maxDim) {
-                                self->m_pixmapCache.insert(url, new CachedPixmap{px, maxDim}, pixmapCostKb(px));
-                            }
-                            emit self->imageReady(url, px);
-                        }
-                    }, Qt::QueuedConnection);
-                });
-            });
+        QMetaObject::invokeMethod(self, [self, url, maxDim, img]() {
+            if (self) self->finishImage(url, maxDim, img);
         }, Qt::QueuedConnection);
     });
+}
+
+void EvwRepository::finishImage(const QString& url, int maxDim, const QImage& img) {
+    m_inFlightImages.remove(url);
+    --m_activeImages;
+    startPendingImages();
+    if (img.isNull()) return;
+
+    const QPixmap px = QPixmap::fromImage(img, Qt::NoFormatConversion);
+    const auto* existing = m_pixmapCache.object(url);
+    if (!existing || existing->maxDim <= maxDim) {
+        m_pixmapCache.insert(url, new CachedPixmap{px, maxDim}, pixmapCostKb(px));
+    }
+    emit imageReady(url, px);
 }
 
 } // namespace evw

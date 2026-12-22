@@ -7,6 +7,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Concurrent WebEngineCore WebEngineWidgets)
+find_package(CURL 7.85 REQUIRED)
 
 set(EVWLITE_VERSION "1.0.0" CACHE STRING "Application display version")
 set(EVWLITE_MARCH "native" CACHE STRING "Target CPU architecture for -march")
@@ -36,6 +37,7 @@ target_link_libraries(evwlite_core PUBLIC
     Qt6::Gui
     Qt6::Network
     Qt6::Concurrent
+    PRIVATE CURL::libcurl
 )
 
 add_executable(evwlite
@@ -103,3 +105,8 @@ add_executable(evwlite_updater_tests
 target_include_directories(evwlite_updater_tests PRIVATE src)
 target_link_libraries(evwlite_updater_tests PRIVATE evwlite_core)
 add_test(NAME EvwLiteUpdaterTest COMMAND evwlite_updater_tests)
+
+add_executable(evwlite_image_tests tests/test_image_requests.cpp)
+target_link_libraries(evwlite_image_tests PRIVATE evwlite_core)
+add_test(NAME EvwLiteImageRequestsTest COMMAND evwlite_image_tests)
+set_tests_properties(EvwLiteImageRequestsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

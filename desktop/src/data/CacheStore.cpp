@@ -100,10 +100,13 @@ void CacheStore::saveImage(const QString& url, const QByteArray& data) const {
     }
 }
 
-QByteArray CacheStore::loadImage(const QString& url) const {
+QByteArray CacheStore::loadImage(const QString& url, qint64 maxBytes) const {
     QFile f(imagePathFor(url));
     if (f.open(QIODevice::ReadOnly)) {
-        return f.readAll();
+        if (maxBytes < 0) return f.readAll();
+        if (f.size() > maxBytes) return {};
+        QByteArray data = f.read(maxBytes);
+        if (f.atEnd()) return data;
     }
     return {};
 }

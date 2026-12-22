@@ -13,7 +13,7 @@ public:
     QByteArray loadJson(const QString& key, qint64 maxAgeSeconds, bool* isStale = nullptr) const;
 
     void saveImage(const QString& url, const QByteArray& data) const;
-    QByteArray loadImage(const QString& url) const;
+    QByteArray loadImage(const QString& url, qint64 maxBytes = -1) const;
 
     static void pruneImageCacheDir(const QString& imageDir,
                                    qint64 maxBytes = 128LL * 1024LL * 1024LL,

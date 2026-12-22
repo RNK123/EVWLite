@@ -5,12 +5,15 @@
 #include <QCache>
 #include <QColor>
 #include <QHash>
+#include <QImage>
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QPair>
 #include <QPixmap>
+#include <QQueue>
 #include <QSet>
 #include <QThreadPool>
+#include <atomic>
 #include <functional>
 
 namespace evw {
@@ -19,6 +22,7 @@ class EvwRepository : public QObject {
     Q_OBJECT
 public:
     explicit EvwRepository(QObject* parent = nullptr);
+    ~EvwRepository() override;
 
     void fetchEventsList(bool forceRefresh = false);
     void fetchEventDetail(int eventId, bool forceRefresh = false);
@@ -48,6 +52,9 @@ private:
                   const QString& context,
                   const std::function<void()>& onFinished = nullptr,
                   bool bypassCache = false);
+    void startPendingImages();
+    void loadImage(const QString& url, int maxDim);
+    void finishImage(const QString& url, int maxDim, const QImage& img);
 
     struct CachedPixmap {
         QPixmap pixmap;
@@ -59,6 +66,8 @@ private:
     QCache<QString, CachedPixmap> m_pixmapCache;
     QCache<QString, QPixmap> m_scaledCache;
     QSet<QString> m_inFlightImages;
+    QQueue<QPair<QString, int>> m_pendingImages;
+    int m_activeImages = 0;
     QSet<QString> m_inFlightFetches;
 
     QPair<qint64, QVector<EventSummary>> m_eventsMem;
@@ -66,6 +75,8 @@ private:
     QPair<qint64, QVector<RankingDivision>> m_rankingsMem;
     QHash<QString, QPair<qint64, QVector<ResultEvent>>> m_resultsMem;
     QThreadPool m_workerPool;
+    std::atomic_bool m_stopImages = false;
+    QThreadPool m_imagePool;
 };
 
 } // namespace evw
