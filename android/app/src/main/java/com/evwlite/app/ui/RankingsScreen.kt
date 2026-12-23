@@ -301,7 +301,7 @@ fun RankingsScreen(
                                     .background(EvwColors.Surface)
                                     .divisionCardBorder(drawTop = false, drawBottom = isLast)
                             ) {
-                                ChampionBanner(champion = div.champion, repo = repo)
+                                ChampionBanner(champion = div.champion, repo = vm.repo)
                             }
                         }
                     }
@@ -324,7 +324,7 @@ fun RankingsScreen(
                                 )
                         ) {
                             if (idx > 0) EvwDivider(Modifier.padding(start = 60.dp))
-                            ContenderRow(athlete = ath, repo = repo)
+                            ContenderRow(athlete = ath, repo = vm.repo)
                         }
                     }
                 }

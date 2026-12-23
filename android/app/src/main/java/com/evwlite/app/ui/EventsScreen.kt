@@ -137,6 +137,19 @@ fun EventsScreen(
             val groupedByTier = remember(currentDetail.matchups) {
                 currentDetail.matchups.groupBy { it.tier }.toList()
             }
+            val keyedGroups = remember(currentDetail.id, groupedByTier) {
+                groupedByTier.map { (tier, list) ->
+                    val counts = mutableMapOf<String, Int>()
+                    val keyedMatchups = list.map { mu ->
+                        val base = "${currentDetail.id}_${tier.name}_${mu.title}_${mu.imageUrl}"
+                        val seen = counts.getOrDefault(base, 0)
+                        counts[base] = seen + 1
+                        val key = if (seen == 0) base else "${base}#$seen"
+                        key to mu
+                    }
+                    tier to keyedMatchups
+                }
+            }
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Adaptive(minSize = 152.dp),
@@ -161,19 +174,6 @@ fun EventsScreen(
                         }
                     }
                 } else {
-                    val keyedGroups = remember(currentDetail.id, groupedByTier) {
-                        groupedByTier.map { (tier, list) ->
-                            val counts = mutableMapOf<String, Int>()
-                            val keyedMatchups = list.map { mu ->
-                                val base = "${currentDetail.id}_${tier.name}_${mu.title}_${mu.imageUrl}"
-                                val seen = counts.getOrDefault(base, 0)
-                                counts[base] = seen + 1
-                                val key = if (seen == 0) base else "${base}#$seen"
-                                key to mu
-                            }
-                            tier to keyedMatchups
-                        }
-                    }
                     keyedGroups.forEachIndexed { gIdx, (tier, list) ->
                         item(
                             key = "tier_${currentDetail.id}_${tier.name}",

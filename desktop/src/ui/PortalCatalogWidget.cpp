@@ -524,7 +524,7 @@ void PortalCatalogWidget::render() {
     for (const auto& sec : m_catalog.sections) {
         catSig += QLatin1Char('#') + sec.title + QLatin1Char(':') + QString::number(sec.tiles.size());
         for (const auto& t : sec.tiles) {
-            catSig += QLatin1Char('|') + t.title + QLatin1Char('@') + t.duration + QLatin1Char('@') + t.imageUrl;
+            catSig += QLatin1Char('|') + t.title + QLatin1Char('@') + t.duration + QLatin1Char('@') + t.thumbnailUrl;
         }
     }
     if (m_lastLayoutWidth > 0 &&
