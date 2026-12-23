@@ -204,6 +204,8 @@ void EventNativeWidget::updateResponsiveLayout() {
         const int vpW = m_scroll->viewport()->width();
         if (vpW > 100 && (hostW <= 100 || vpW < hostW)) hostW = vpW;
     }
+    if (hostW == m_lastLayoutHostW) return;
+    m_lastLayoutHostW = hostW;
     const int availW = std::max(300, hostW - 60);
     const int cardW = std::min(kMaxCardWidth, availW);
     m_card->setMinimumWidth(0);
@@ -296,10 +298,11 @@ void EventNativeWidget::setState(const PortalTile& tile, const PortalDialogState
 
     m_currentImageUrl = imgUrl;
     m_imageTargets.clear();
+    m_lastLayoutHostW = -1;
     updateResponsiveLayout();
     applyPosterPixmap();
     if (m_repo && !imgUrl.isEmpty() && m_repo->cachedPixmap(imgUrl).isNull()) {
-        m_imageTargets[imgUrl] = m_poster;
+        m_imageTargets[imgUrl].append(m_poster);
         m_repo->requestImage(imgUrl, 960);
     }
 
@@ -450,14 +453,15 @@ void EventNativeWidget::updateImage(const QString& url, const QPixmap& px) {
         }
     }
     if (!m_imageTargets.contains(url)) return;
-    if (QPointer<QLabel> lbl = m_imageTargets.take(url)) {
-        const QPixmap base = (!px.isNull()) ? px : (m_repo ? m_repo->cachedPixmap(url) : QPixmap());
-        if (!base.isNull()) {
-            const QPixmap rounded = m_repo
-                ? m_repo->cachedRoundedPixmap(url, lbl->size(), kPosterRadius)
-                : roundedRectPixmap(base, lbl->size(), kPosterRadius);
-            lbl->setPixmap(rounded.isNull() ? roundedRectPixmap(base, lbl->size(), kPosterRadius) : rounded);
-        }
+    const QPixmap base = (!px.isNull()) ? px : (m_repo ? m_repo->cachedPixmap(url) : QPixmap());
+    const auto targets = m_imageTargets.take(url);
+    if (base.isNull()) return;
+    for (const auto& lbl : targets) {
+        if (!lbl) continue;
+        const QPixmap rounded = m_repo
+            ? m_repo->cachedRoundedPixmap(url, lbl->size(), kPosterRadius)
+            : roundedRectPixmap(base, lbl->size(), kPosterRadius);
+        lbl->setPixmap(rounded.isNull() ? roundedRectPixmap(base, lbl->size(), kPosterRadius) : rounded);
     }
 }
 

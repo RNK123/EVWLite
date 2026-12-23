@@ -66,7 +66,8 @@ private:
     QString m_fullDescription;
     bool m_descExpanded = false;
     bool m_isWide = true;
-    QHash<QString, QPointer<QLabel>> m_imageTargets;
+    int m_lastLayoutHostW = -1;
+    QHash<QString, QVector<QPointer<QLabel>>> m_imageTargets;
 };
 
 } // namespace evw

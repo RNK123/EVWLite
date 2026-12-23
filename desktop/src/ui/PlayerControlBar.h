@@ -33,6 +33,8 @@ private:
     int valueForX(double x) const;
     double m_duration = 0.0;
     double m_hoverRatio = -1.0;
+    int m_lastHoverX = -1;
+    qint64 m_lastHoverSec = -1;
     bool m_hovered = false;
     bool m_dragging = false;
 };
@@ -42,6 +44,9 @@ class VolumeSlider : public QSlider {
 public:
     explicit VolumeSlider(QWidget* parent = nullptr);
     bool isDragging() const { return m_dragging; }
+
+signals:
+    void draggingChanged(bool dragging);
 
 protected:
     void paintEvent(QPaintEvent* e) override;

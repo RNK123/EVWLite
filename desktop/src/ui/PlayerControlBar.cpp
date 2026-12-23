@@ -107,6 +107,8 @@ void SeekSlider::enterEvent(QEnterEvent* e) {
 void SeekSlider::leaveEvent(QEvent* e) {
     m_hovered = false;
     m_hoverRatio = -1.0;
+    m_lastHoverX = -1;
+    m_lastHoverSec = -1;
     if (!m_dragging) {
         emit hoverPreviewChanged(false, 0, 0.0);
     }
@@ -139,15 +141,27 @@ void SeekSlider::mouseMoveEvent(QMouseEvent* e) {
     }
     const double usable = std::max(1.0, static_cast<double>(width()) - 2.0 * kSeekSidePad);
     m_hoverRatio = std::clamp((e->position().x() - kSeekSidePad) / usable, 0.0, 1.0);
+    bool changed = false;
     if (m_dragging && width() > 0) {
         const int val = valueForX(e->position().x());
-        setValue(val);
-        emit previewValueChanged(val);
+        if (val != value()) {
+            setValue(val);
+            emit previewValueChanged(val);
+            changed = true;
+        }
     }
     if (m_duration > 0.0 && width() > 0) {
-        emit hoverPreviewChanged(true, static_cast<int>(std::lround(e->position().x())), m_hoverRatio * m_duration);
+        const int hoverX = static_cast<int>(std::lround(e->position().x()));
+        const double sec = m_hoverRatio * m_duration;
+        const qint64 secInt = static_cast<qint64>(std::lround(sec));
+        if (hoverX != m_lastHoverX || secInt != m_lastHoverSec) {
+            m_lastHoverX = hoverX;
+            m_lastHoverSec = secInt;
+            emit hoverPreviewChanged(true, hoverX, sec);
+            changed = true;
+        }
     }
-    update();
+    if (changed) update();
     QSlider::mouseMoveEvent(e);
 }
 
@@ -159,6 +173,8 @@ void SeekSlider::mouseReleaseEvent(QMouseEvent* e) {
         if (!rect().contains(e->position().toPoint())) {
             m_hovered = false;
             m_hoverRatio = -1.0;
+            m_lastHoverX = -1;
+            m_lastHoverSec = -1;
             emit hoverPreviewChanged(false, 0, 0.0);
         }
         update();
@@ -233,6 +249,7 @@ void VolumeSlider::leaveEvent(QEvent* e) {
 void VolumeSlider::mousePressEvent(QMouseEvent* e) {
     if (e->button() == Qt::LeftButton && width() > 0) {
         m_dragging = true;
+        emit draggingChanged(true);
         setValue(valueForX(e->position().x()));
         update();
         e->accept();
@@ -244,6 +261,7 @@ void VolumeSlider::mousePressEvent(QMouseEvent* e) {
 void VolumeSlider::mouseMoveEvent(QMouseEvent* e) {
     if (m_dragging && !(e->buttons() & Qt::LeftButton)) {
         m_dragging = false;
+        emit draggingChanged(false);
         update();
     }
     if (m_dragging && width() > 0) {
@@ -258,6 +276,7 @@ void VolumeSlider::mouseMoveEvent(QMouseEvent* e) {
 void VolumeSlider::mouseReleaseEvent(QMouseEvent* e) {
     if (e->button() == Qt::LeftButton && m_dragging) {
         m_dragging = false;
+        emit draggingChanged(false);
         update();
         e->accept();
         return;

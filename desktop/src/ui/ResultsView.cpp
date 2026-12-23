@@ -21,32 +21,17 @@
 namespace evw {
 
 namespace {
-constexpr int kInitialBatch = 2;
-constexpr int kPageBatch = 4;
-constexpr int kAvatarDiameter = 52;
+using AvatarStyle = ResultsAvatarStyle;
+constexpr int kInitialBatch = kResultsInitialBatch;
+constexpr int kPageBatch = kResultsPageBatch;
+constexpr int kAvatarDiameter = kResultsAvatarDiameter;
 
-struct AvatarStyle {
-    QColor borderColor;
-    qreal borderWidth;
-    qreal opacity;
-    QColor textColor;
-};
-
-AvatarStyle avatarStyleFor(bool isWinner, bool isDimmed, int side) {
-    QColor ring = pal::borderStrong();
-    if (isWinner) ring = pal::gold();
-    else if (side == 1) ring = pal::east();
-    else if (side == 2) ring = pal::west();
-    return {
-        ring,
-        (isWinner || side != 0) ? 2.6 : 1.5,
-        isDimmed ? 0.45 : 1.0,
-        isWinner ? pal::goldSoft() : (side == 1 ? pal::eastBright() : (side == 2 ? pal::westBright() : pal::textSecondary())),
-    };
+inline AvatarStyle avatarStyleFor(bool isWinner, bool isDimmed, int side) {
+    return resultsAvatarStyleFor(isWinner, isDimmed, side);
 }
 
-QString matchKey(const ResultEvent& ev, const MatchResult& m) {
-    return formatMatchResultKey(ev, m);
+inline QString matchKey(const ResultEvent& ev, const MatchResult& m) {
+    return resultsMatchKey(ev, m);
 }
 } // namespace
 
@@ -240,7 +225,23 @@ void ResultsView::setAntiSpoiler(bool enabled) {
     if (m_antiSpoiler == enabled) return;
     m_antiSpoiler = enabled;
     updateSpoilerButtonStyle();
-    if (m_loaded) renderResults();
+    if (!m_loaded) return;
+    if (m_renderedRows.isEmpty()) {
+        renderResults();
+        return;
+    }
+    UpdatesGuard guard(m_listContainer);
+    for (const auto& ref : m_toggleAllRefs) {
+        if (ref.button) {
+            ref.button->setVisible(m_antiSpoiler);
+            if (m_antiSpoiler && ref.sync) ref.sync();
+        }
+    }
+    for (const auto& row : m_renderedRows) {
+        if (!row.frame) continue;
+        const bool revealed = !m_antiSpoiler || m_revealedMatches.contains(matchKey(row.ev, row.match));
+        populateMatchRow(row.frame.data(), row.ev, row.match, revealed, row.syncToggleAll);
+    }
 }
 
 void ResultsView::focusSearch() {
@@ -338,7 +339,7 @@ void ResultsView::applyAvatar(const AvatarSlot& slot) {
             return;
         }
         m_imageSlots[url].append(slot);
-        m_repo->requestImage(url, 160);
+        m_repo->requestImage(url, kResultsAvatarRequestDim);
     } else if (url.isEmpty()) {
         m_pendingAvatars.append(slot);
     }
@@ -362,7 +363,7 @@ void ResultsView::refreshPendingAvatars() {
             slot.label->setPixmap(px);
         } else {
             m_imageSlots[url].append(slot);
-            m_repo->requestImage(url, 160);
+            m_repo->requestImage(url, kResultsAvatarRequestDim);
         }
     }
     m_pendingAvatars = std::move(stillPending);
@@ -554,7 +555,7 @@ void ResultsView::populateMatchRow(QFrame* rowFrame, const ResultEvent& ev, cons
 
 void ResultsView::appendNextBatch(int count) {
     if (m_renderedEventsCount >= m_filteredEvents.size()) return;
-    m_listContainer->setUpdatesEnabled(false);
+    UpdatesGuard guard(m_listContainer);
     const int end = std::min<int>(static_cast<int>(m_filteredEvents.size()), m_renderedEventsCount + count);
     const int insertPos = m_loadMoreBtn ? m_listLayout->indexOf(m_loadMoreBtn) : (m_listLayout->count() - 1);
 
@@ -592,11 +593,12 @@ void ResultsView::appendNextBatch(int count) {
 
         QPushButton* toggleAllBtn = nullptr;
         std::function<void()> syncToggleAllText;
-        if (m_antiSpoiler && !matches.isEmpty()) {
+        if (!matches.isEmpty()) {
             toggleAllBtn = new QPushButton(card);
             toggleAllBtn->setObjectName(QStringLiteral("SecondaryBtn"));
             toggleAllBtn->setCursor(Qt::PointingHandCursor);
             toggleAllBtn->setFixedHeight(28);
+            toggleAllBtn->setVisible(m_antiSpoiler);
             QPointer<QPushButton> safeToggle(toggleAllBtn);
             syncToggleAllText = [this, ev, rowFrames, safeToggle]() {
                 if (!safeToggle) return;
@@ -627,6 +629,7 @@ void ResultsView::appendNextBatch(int count) {
                 if (syncToggleAllText) syncToggleAllText();
             });
             headRow->addWidget(toggleAllBtn);
+            m_toggleAllRefs.append({toggleAllBtn, syncToggleAllText});
         }
         cl->addLayout(headRow);
 
@@ -643,6 +646,7 @@ void ResultsView::appendNextBatch(int count) {
             const bool revealed = !m_antiSpoiler || m_revealedMatches.contains(matchKey(ev, m));
             populateMatchRow(rowFrame, ev, m, revealed, syncToggleAllText);
             rowFrames->append({rowFrame, m});
+            m_renderedRows.append({rowFrame, ev, m, syncToggleAllText});
             cl->addWidget(rowFrame);
         }
         if (syncToggleAllText) syncToggleAllText();
@@ -660,14 +664,15 @@ void ResultsView::appendNextBatch(int count) {
             m_loadMoreBtn->setVisible(false);
         }
     }
-    m_listContainer->setUpdatesEnabled(true);
 }
 
 void ResultsView::renderResults() {
-    m_listContainer->setUpdatesEnabled(false);
+    UpdatesGuard guard(m_listContainer);
     m_imageSlots.clear();
     m_pendingAvatars.clear();
     m_divisionLabels.clear();
+    m_renderedRows.clear();
+    m_toggleAllRefs.clear();
     m_filteredEvents.clear();
     m_renderedEventsCount = 0;
     ++m_renderGen;
@@ -696,7 +701,6 @@ void ResultsView::renderResults() {
                 m_listLayout->insertWidget(i, createSkeletonCard(m_listContainer, 54, 4));
             }
         }
-        m_listContainer->setUpdatesEnabled(true);
         return;
     }
 
@@ -736,7 +740,6 @@ void ResultsView::renderResults() {
                 renderResults();
             });
         m_listLayout->insertWidget(0, emptyCard);
-        m_listContainer->setUpdatesEnabled(true);
         return;
     }
 
@@ -748,7 +751,6 @@ void ResultsView::renderResults() {
     connect(m_loadMoreBtn, &QPushButton::clicked, this, [this]() { appendNextBatch(kPageBatch); });
     m_listLayout->insertWidget(0, m_loadMoreBtn);
 
-    m_listContainer->setUpdatesEnabled(true);
     appendNextBatch(query.isEmpty() ? kInitialBatch : 12);
     if (query.isEmpty() && m_renderedEventsCount < m_filteredEvents.size()) {
         const int gen = m_renderGen;

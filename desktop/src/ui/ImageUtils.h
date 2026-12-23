@@ -13,13 +13,78 @@
 #include <QSize>
 #include <algorithm>
 #include <cmath>
+#include <list>
+#include <utility>
 
 namespace evw {
 
-inline qreal effectivePixmapDpr() {
-    const qreal dpr = qGuiApp ? qGuiApp->devicePixelRatio() : 1.0;
+inline qreal effectivePixmapDpr(qreal hintDpr = 0.0) {
+    const qreal dpr = (hintDpr > 0.0)
+        ? hintDpr
+        : (qGuiApp ? qGuiApp->devicePixelRatio() : 1.0);
     return std::clamp(dpr, 1.0, 2.0);
 }
+
+namespace detail {
+
+template <typename Key, typename Value, int MaxEntries>
+class LruCache {
+public:
+    bool find(const Key& key, Value& out) {
+        auto it = m_map.find(key);
+        if (it == m_map.end()) return false;
+        m_order.splice(m_order.begin(), m_order, it.value().second);
+        out = it.value().first;
+        return true;
+    }
+
+    void insert(const Key& key, const Value& value) {
+        auto it = m_map.find(key);
+        if (it != m_map.end()) {
+            it.value().first = value;
+            m_order.splice(m_order.begin(), m_order, it.value().second);
+            return;
+        }
+        while (m_map.size() >= MaxEntries && !m_order.empty()) {
+            m_map.remove(m_order.back());
+            m_order.pop_back();
+        }
+        m_order.push_front(key);
+        m_map.insert(key, {value, m_order.begin()});
+    }
+
+private:
+    std::list<Key> m_order;
+    QHash<Key, std::pair<Value, typename std::list<Key>::iterator>> m_map;
+};
+
+struct RoundedPixmapKey {
+    qint64 srcKey;
+    int width;
+    int height;
+    int radius;
+    int dprPct;
+    bool operator==(const RoundedPixmapKey& o) const = default;
+    friend size_t qHash(const RoundedPixmapKey& k, size_t seed = 0) noexcept {
+        return qHashMulti(seed, k.srcKey, k.width, k.height, k.radius, k.dprPct);
+    }
+};
+
+struct AvatarPixmapKey {
+    qint64 srcKey;
+    int diameter;
+    QRgb borderRgba;
+    int borderWidth10;
+    int opacityPct;
+    int dprPct;
+    bool operator==(const AvatarPixmapKey& o) const = default;
+    friend size_t qHash(const AvatarPixmapKey& k, size_t seed = 0) noexcept {
+        return qHashMulti(seed, k.srcKey, k.diameter, k.borderRgba,
+                          k.borderWidth10, k.opacityPct, k.dprPct);
+    }
+};
+
+} // namespace detail
 
 inline QRect computeAspectCropRect(const QSize& srcSize, const QSize& dstSize, double verticalBias = 0.5) {
     if (srcSize.isEmpty() || dstSize.isEmpty()) return QRect(QPoint(0, 0), srcSize);
@@ -38,9 +103,18 @@ inline QRect computeAspectCropRect(const QSize& srcSize, const QSize& dstSize, d
     return QRect(x, y, cropW, cropH);
 }
 
-inline QPixmap roundedRectPixmap(const QPixmap& src, const QSize& target, int radius) {
+inline QPixmap roundedRectPixmap(const QPixmap& src, const QSize& target, int radius, qreal hintDpr = 0.0) {
     if (src.isNull() || target.isEmpty()) return src;
-    const qreal dpr = effectivePixmapDpr();
+    const qreal dpr = effectivePixmapDpr(hintDpr);
+    const bool cacheable = (target.width() <= 1024 && target.height() <= 1024);
+    static detail::LruCache<detail::RoundedPixmapKey, QPixmap, 256> s_roundedCache;
+    const detail::RoundedPixmapKey key{src.cacheKey(), target.width(), target.height(),
+                                       radius, static_cast<int>(std::lround(dpr * 100))};
+    if (cacheable) {
+        QPixmap cached;
+        if (s_roundedCache.find(key, cached)) return cached;
+    }
+
     const QSize hiTarget(std::max(1, static_cast<int>(std::lround(target.width() * dpr))),
                          std::max(1, static_cast<int>(std::lround(target.height() * dpr))));
     // Crop in source space first so SmoothTransformation only scales visible pixels.
@@ -53,6 +127,7 @@ inline QPixmap roundedRectPixmap(const QPixmap& src, const QSize& target, int ra
 
     if (radius <= 0) {
         cropped.setDevicePixelRatio(dpr);
+        if (cacheable) s_roundedCache.insert(key, cropped);
         return cropped;
     }
 
@@ -67,12 +142,24 @@ inline QPixmap roundedRectPixmap(const QPixmap& src, const QSize& target, int ra
     path.addRoundedRect(QRectF(0, 0, target.width(), target.height()), radius, radius);
     p.setClipPath(path);
     p.drawPixmap(QRectF(0, 0, target.width(), target.height()), cropped, cropped.rect());
+    if (cacheable) s_roundedCache.insert(key, out);
     return out;
 }
 
-inline QPixmap circularAvatarPixmap(const QPixmap& src, int diameter, const QColor& borderColor, qreal borderWidth, qreal opacity = 1.0) {
+inline QPixmap circularAvatarPixmap(const QPixmap& src, int diameter, const QColor& borderColor, qreal borderWidth, qreal opacity = 1.0, qreal hintDpr = 0.0) {
     if (src.isNull() || diameter <= 0) return {};
-    const qreal dpr = effectivePixmapDpr();
+    const qreal dpr = effectivePixmapDpr(hintDpr);
+    const bool cacheable = (diameter <= 512);
+    static detail::LruCache<detail::AvatarPixmapKey, QPixmap, 384> s_avatarCache;
+    const detail::AvatarPixmapKey key{src.cacheKey(), diameter, borderColor.rgba(),
+                                      static_cast<int>(std::lround(borderWidth * 10)),
+                                      static_cast<int>(std::lround(opacity * 100)),
+                                      static_cast<int>(std::lround(dpr * 100))};
+    if (cacheable) {
+        QPixmap cached;
+        if (s_avatarCache.find(key, cached)) return cached;
+    }
+
     const int hiSize = std::max(2, static_cast<int>(std::lround(diameter * dpr)));
     const qreal inset = borderWidth * 0.5;
     const QRectF circleRect(inset, inset, diameter - borderWidth, diameter - borderWidth);
@@ -109,6 +196,7 @@ inline QPixmap circularAvatarPixmap(const QPixmap& src, int diameter, const QCol
         p.setBrush(Qt::NoBrush);
         p.drawEllipse(circleRect);
     }
+    if (cacheable) s_avatarCache.insert(key, out);
     return out;
 }
 
@@ -134,17 +222,15 @@ struct InitialsKey {
 };
 } // namespace detail
 
-inline QPixmap circularInitialsPixmap(const QString& initials, int diameter, const QColor& borderColor, qreal borderWidth, const QColor& textColor, qreal opacity = 1.0) {
+inline QPixmap circularInitialsPixmap(const QString& initials, int diameter, const QColor& borderColor, qreal borderWidth, const QColor& textColor, qreal opacity = 1.0, qreal hintDpr = 0.0) {
     if (diameter <= 0) return {};
-    const qreal dpr = effectivePixmapDpr();
-    static QHash<detail::InitialsKey, QPixmap> s_cache;
+    const qreal dpr = effectivePixmapDpr(hintDpr);
+    static detail::LruCache<detail::InitialsKey, QPixmap, 256> s_cache;
     const detail::InitialsKey key{initials, diameter, borderColor.rgba(), static_cast<int>(borderWidth * 10),
                                   textColor.rgba(), static_cast<int>(opacity * 100),
                                   static_cast<int>(std::lround(dpr * 100))};
-    if (auto it = s_cache.constFind(key); it != s_cache.constEnd()) {
-        return it.value();
-    }
-    if (s_cache.size() > 256) s_cache.clear();
+    QPixmap cached;
+    if (s_cache.find(key, cached)) return cached;
 
     const int hiSize = std::max(2, static_cast<int>(std::lround(diameter * dpr)));
     const qreal inset = borderWidth * 0.5;

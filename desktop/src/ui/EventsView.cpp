@@ -15,6 +15,7 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
+#include <QSet>
 #include <QShortcut>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -410,7 +411,7 @@ void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
     m_heroTimings->setText(timingsText);
     m_heroTimings->setVisible(!timingsText.isEmpty());
 
-    m_gridContainer->setUpdatesEnabled(false);
+    UpdatesGuard gridGuard(m_gridContainer);
     m_imageTargets.clear();
     clearLayout(m_grid);
 
@@ -422,7 +423,6 @@ void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
             QStringLiteral("Aucun combat publié"),
             QStringLiteral("Les affiches de matchs ne sont pas encore disponibles pour cet événement."));
         m_grid->addWidget(empty, 0, 0);
-        m_gridContainer->setUpdatesEnabled(true);
         return;
     }
 
@@ -450,6 +450,7 @@ void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
     }
     const bool showHeaders = order.size() > 1 || (order.size() == 1 && order.first() != MatchTier::Other);
 
+    QSet<QString> requestedUrls;
     int row = 0;
     for (const MatchTier tier : order) {
         const auto& idxs = groups[static_cast<int>(tier)];
@@ -481,7 +482,10 @@ void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
                 poster->setPixmap(createEvwPlaceholderPixmap(posterSize, kPosterRadius));
                 if (m_repo && !mu.imageUrl.isEmpty()) {
                     m_imageTargets[mu.imageUrl].append(poster);
-                    m_repo->requestImage(mu.imageUrl, 720);
+                    if (!requestedUrls.contains(mu.imageUrl)) {
+                        requestedUrls.insert(mu.imageUrl);
+                        m_repo->requestImage(mu.imageUrl, 720);
+                    }
                 }
             }
             if (showHeaders) addTierOverlay(poster, tier);
@@ -499,7 +503,6 @@ void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
         }
         row += static_cast<int>((idxs.size() + cols - 1) / cols);
     }
-    m_gridContainer->setUpdatesEnabled(true);
 }
 
 void EventsView::updateImageLabels(const QString& url, const QPixmap& px) {

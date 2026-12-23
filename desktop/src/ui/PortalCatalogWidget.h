@@ -71,6 +71,9 @@ private:
     QString m_homeEventTitle;
     EventDetail m_homeEvent;
     QString m_homeEventSig;
+    QString m_lastCatalogSig;
+    QString m_lastRenderedQuery;
+    QString m_lastRenderedHomeEventSig;
 };
 
 } // namespace evw

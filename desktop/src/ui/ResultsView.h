@@ -1,6 +1,7 @@
 #pragma once
 
 #include "model/EvwModels.h"
+#include "ui/ResultsMatchRow.h"
 #include <QHash>
 #include <QPair>
 #include <QPointer>
@@ -76,6 +77,8 @@ private:
     QHash<QString, QVector<AvatarSlot>> m_imageSlots;
     QVector<AvatarSlot> m_pendingAvatars;
     QVector<QPair<QPointer<QLabel>, QString>> m_divisionLabels;
+    QVector<ResultsMatchRowRef> m_renderedRows;
+    QVector<ResultsToggleAllRef> m_toggleAllRefs;
     bool m_dataRequested = false;
     bool m_loaded = false;
     bool m_hasError = false;

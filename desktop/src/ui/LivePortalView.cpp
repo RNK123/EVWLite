@@ -360,6 +360,13 @@ void LivePortalView::showEvent(QShowEvent* event) {
 
 void LivePortalView::hideEvent(QHideEvent* event) {
     QWidget::hideEvent(event);
+    if (m_controlsHideTimer && m_controlsHideTimer->isActive()) {
+        m_controlsHideTimer->stop();
+    }
+    if (m_saveAudioTimer && m_saveAudioTimer->isActive()) {
+        m_saveAudioTimer->stop();
+        saveAudioPrefs();
+    }
     updatePollTimerState(false);
 }
 

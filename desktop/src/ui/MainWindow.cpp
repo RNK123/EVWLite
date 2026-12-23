@@ -10,6 +10,7 @@
 #include "ui/Widgets.h"
 
 #include <QDesktopServices>
+#include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -290,7 +291,10 @@ void MainWindow::showPage(Page page, bool animate) {
     if (pageIdx < 0 || pageIdx >= m_stack->count()) return;
     if (page != PageHome) {
         m_liveView->exitFullscreenIfActive();
-        if (!m_topBar->isVisible()) m_topBar->setVisible(true);
+        if (m_chromeHiddenForFullscreen || !m_topBar->isVisible()) {
+            m_chromeHiddenForFullscreen = false;
+            m_topBar->setVisible(true);
+        }
     }
     m_currentPage = page;
     m_stack->setCurrentIndex(pageIdx);
@@ -357,6 +361,7 @@ void MainWindow::setWindowFullscreen(bool enter, bool hideChrome) {
                 : geometry();
         }
         if (hideChrome) {
+            m_chromeHiddenForFullscreen = true;
             m_topBar->setVisible(false);
             m_updateBanner->setVisible(false);
         }
@@ -364,9 +369,9 @@ void MainWindow::setWindowFullscreen(bool enter, bool hideChrome) {
         return;
     }
 
-    if (hideChrome) {
-        m_topBar->setVisible(true);
-    }
+    // Always restore top bar on exit, even if the user switched tabs while fullscreen.
+    m_chromeHiddenForFullscreen = false;
+    m_topBar->setVisible(true);
     if (m_preFullscreenState & Qt::WindowMaximized) {
         showMaximized();
     } else {
@@ -375,12 +380,12 @@ void MainWindow::setWindowFullscreen(bool enter, bool hideChrome) {
             setGeometry(m_preFullscreenGeometry);
         }
     }
-    syncUpdateBanner();
+    syncUpdateBanner(/*exitingFullscreen=*/true);
 }
 
-void MainWindow::syncUpdateBanner() {
+void MainWindow::syncUpdateBanner(bool exitingFullscreen) {
     if (!m_updater || !m_updateBanner) return;
-    if (isFullScreen() || m_updateBannerDismissed) {
+    if ((!exitingFullscreen && isFullScreen()) || m_updateBannerDismissed) {
         m_updateBanner->setVisible(false);
         return;
     }
@@ -450,6 +455,23 @@ void MainWindow::resizeEvent(QResizeEvent* event) {
 void MainWindow::showEvent(QShowEvent* event) {
     QMainWindow::showEvent(event);
     QTimer::singleShot(0, this, [this]() { moveIndicator(false); });
+}
+
+void MainWindow::hideEvent(QHideEvent* event) {
+    if (m_indicatorAnim && m_indicatorAnim->state() == QAbstractAnimation::Running) {
+        m_indicatorAnim->stop();
+    }
+    QMainWindow::hideEvent(event);
+}
+
+void MainWindow::changeEvent(QEvent* event) {
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange) {
+        if (isMinimized() && m_indicatorAnim && m_indicatorAnim->state() == QAbstractAnimation::Running) {
+            m_indicatorAnim->stop();
+        }
+        syncUpdateBanner();
+    }
 }
 
 } // namespace evw

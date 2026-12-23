@@ -9,6 +9,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
@@ -304,7 +305,9 @@ AccountView::AccountView(AppUpdater* updater, QWidget* parent)
     connect(cacheBtn, &QPushButton::clicked, this, [this]() {
         emit clearCacheRequested();
         m_cacheFeedback->setVisible(true);
-        QTimer::singleShot(2600, m_cacheFeedback, [lbl = m_cacheFeedback]() { lbl->setVisible(false); });
+        QTimer::singleShot(2600, m_cacheFeedback, [lbl = QPointer<QLabel>(m_cacheFeedback)]() {
+            if (lbl) lbl->setVisible(false);
+        });
     });
     col->addWidget(data);
 

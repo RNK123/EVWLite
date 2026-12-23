@@ -13,6 +13,7 @@
 #include <QLayout>
 #include <QLayoutItem>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStyle>
@@ -190,10 +191,27 @@ inline int availableScrollWidth(const QScrollArea* scroll, int widgetWidth, int 
 }
 
 inline void repolishWidget(QWidget* w) {
-    if (!w || !w->style()) return;
-    w->style()->unpolish(w);
-    w->style()->polish(w);
+    if (!w) return;
+    if (auto* st = w->style()) {
+        st->unpolish(w);
+        st->polish(w);
+    }
+    w->update();
 }
+
+// RAII guard that disables widget updates during bulk layout rebuilds.
+struct UpdatesGuard {
+    QPointer<QWidget> target;
+    bool wasEnabled = false;
+    explicit UpdatesGuard(QWidget* w) : target(w), wasEnabled(w && w->updatesEnabled()) {
+        if (wasEnabled) target->setUpdatesEnabled(false);
+    }
+    ~UpdatesGuard() {
+        if (wasEnabled && target) target->setUpdatesEnabled(true);
+    }
+    UpdatesGuard(const UpdatesGuard&) = delete;
+    UpdatesGuard& operator=(const UpdatesGuard&) = delete;
+};
 
 } // namespace evw
 #endif // QT_WIDGETS_LIB

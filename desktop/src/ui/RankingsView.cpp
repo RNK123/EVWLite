@@ -13,6 +13,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSet>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -238,7 +239,7 @@ void RankingsView::applyFilters() {
     if (m_scroll && m_scroll->verticalScrollBar()) {
         m_scroll->verticalScrollBar()->setValue(0);
     }
-    m_listContainer->setUpdatesEnabled(false);
+    UpdatesGuard guard(m_listContainer);
     m_imageTargets.clear();
     m_filteredDivisions.clear();
     m_renderedDivsCount = 0;
@@ -307,7 +308,6 @@ void RankingsView::applyFilters() {
             QStringLiteral("Réinitialiser les filtres"),
             [this]() { resetFilters(); });
         m_listLayout->insertWidget(0, emptyCard);
-        m_listContainer->setUpdatesEnabled(true);
         return;
     }
 
@@ -319,7 +319,6 @@ void RankingsView::applyFilters() {
     connect(m_loadMoreBtn, &QPushButton::clicked, this, [this]() { appendNextBatch(4); });
     m_listLayout->insertWidget(0, m_loadMoreBtn);
 
-    m_listContainer->setUpdatesEnabled(true);
     appendNextBatch(m_activeQuery.isEmpty() ? 3 : 10);
     if (m_activeQuery.isEmpty() && m_renderedDivsCount < m_filteredDivisions.size()) {
         const int gen = m_renderGen;
@@ -331,7 +330,8 @@ void RankingsView::applyFilters() {
 
 void RankingsView::appendNextBatch(int count) {
     if (m_renderedDivsCount >= m_filteredDivisions.size()) return;
-    m_listContainer->setUpdatesEnabled(false);
+    UpdatesGuard guard(m_listContainer);
+    QSet<QString> requestedUrls;
     const int end = std::min<int>(static_cast<int>(m_filteredDivisions.size()), m_renderedDivsCount + count);
     const int insertPos = m_loadMoreBtn ? m_listLayout->indexOf(m_loadMoreBtn) : (m_listLayout->count() - 1);
 
@@ -387,7 +387,10 @@ void RankingsView::appendNextBatch(int count) {
                 photo->setPixmap(circularInitialsPixmap(initials, kChampAvatarPx, goldRing, 2.4, goldRing));
                 if (m_repo && !div.champion.photoUrl.isEmpty()) {
                     m_imageTargets[div.champion.photoUrl].append({photo, true});
-                    m_repo->requestImage(div.champion.photoUrl, 160);
+                    if (!requestedUrls.contains(div.champion.photoUrl)) {
+                        requestedUrls.insert(div.champion.photoUrl);
+                        m_repo->requestImage(div.champion.photoUrl, 128);
+                    }
                 }
             }
 
@@ -461,7 +464,10 @@ void RankingsView::appendNextBatch(int count) {
                 if (m_repo && !a.photoUrl.isEmpty()) {
                     m_imageTargets[a.photoUrl].append({photo, false});
                     photo->setProperty("ringRank", a.rank);
-                    m_repo->requestImage(a.photoUrl, 160);
+                    if (!requestedUrls.contains(a.photoUrl)) {
+                        requestedUrls.insert(a.photoUrl);
+                        m_repo->requestImage(a.photoUrl, 96);
+                    }
                 }
             }
 
@@ -495,7 +501,6 @@ void RankingsView::appendNextBatch(int count) {
             m_loadMoreBtn->setVisible(false);
         }
     }
-    m_listContainer->setUpdatesEnabled(true);
 }
 
 void RankingsView::updateImageLabels(const QString& url, const QPixmap&) {

@@ -146,15 +146,14 @@ QAbstractButton#TileCard:pressed {
 QAbstractButton#TileCard:focus {
     border: 2px solid #1E6BFF;
 }
-QFrame#StaticCard {
+QFrame#StaticCard, QFrame#SettingsCard {
     background-color: #0D111A;
     border: 1px solid #1E2636;
     border-radius: 14px;
 }
-QFrame#SettingsCard {
-    background-color: #0D111A;
-    border: 1px solid #1E2636;
-    border-radius: 14px;
+QPushButton#PrimaryBtn:focus, QPushButton#SecondaryBtn:focus,
+QPushButton#DangerBtn:focus, QPushButton#ArrowBtn:focus {
+    border: 2px solid #5B96FF;
 }
 QFrame#ProfileCard {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0F2040, stop:0.52 #0D111A, stop:1 #2E0B14);

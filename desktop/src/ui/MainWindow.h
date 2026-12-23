@@ -30,6 +30,8 @@ public:
 protected:
     void resizeEvent(QResizeEvent* event) override;
     void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+    void changeEvent(QEvent* event) override;
 
 private:
     enum Page { PageHome = 0, PageEvents, PageRankings, PageResults, PageAccount };
@@ -38,7 +40,7 @@ private:
     void showPage(Page page, bool animate = true);
     void moveIndicator(bool animate);
     void updateAccountChip(bool known, bool loggedIn);
-    void syncUpdateBanner();
+    void syncUpdateBanner(bool exitingFullscreen = false);
     void setWindowFullscreen(bool enter, bool hideChrome);
     int tabForPage(Page page) const;
 
@@ -62,6 +64,7 @@ private:
     Page m_currentPage = PageHome;
     Qt::WindowStates m_preFullscreenState = Qt::WindowNoState;
     QRect m_preFullscreenGeometry;
+    bool m_chromeHiddenForFullscreen = false;
 
     EventsView* m_eventsView = nullptr;
     LivePortalView* m_liveView = nullptr;

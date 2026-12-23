@@ -21,6 +21,8 @@
 #include <QString>
 #include <algorithm>
 #include <cmath>
+#include <list>
+#include <utility>
 
 namespace evw {
 
@@ -57,15 +59,21 @@ enum class UiIcon : std::uint8_t {
 inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size = 18) {
     const qreal dpr = std::clamp(qGuiApp ? qGuiApp->devicePixelRatio() : 1.0, 1.0, 2.0);
     const std::uint8_t dprBucket = static_cast<std::uint8_t>(std::lround(dpr * 10.0));
-    static QHash<quint64, QPixmap> s_iconCache;
+    constexpr int kMaxIconCache = 256;
+    static std::list<quint64> s_lruOrder;
+    static QHash<quint64, std::pair<QPixmap, std::list<quint64>::iterator>> s_iconCache;
     const quint64 cacheKey = (static_cast<quint64>(static_cast<std::uint8_t>(icon)) << 56)
                            | (static_cast<quint64>(dprBucket) << 48)
                            | (static_cast<quint64>(static_cast<std::uint16_t>(std::clamp(size, 1, 256))) << 32)
                            | static_cast<quint64>(color.rgba());
-    if (auto it = s_iconCache.constFind(cacheKey); it != s_iconCache.constEnd()) {
-        return it.value();
+    if (auto it = s_iconCache.find(cacheKey); it != s_iconCache.end()) {
+        s_lruOrder.splice(s_lruOrder.begin(), s_lruOrder, it.value().second);
+        return it.value().first;
     }
-    if (s_iconCache.size() > 256) s_iconCache.clear();
+    while (s_iconCache.size() >= kMaxIconCache && !s_lruOrder.empty()) {
+        s_iconCache.remove(s_lruOrder.back());
+        s_lruOrder.pop_back();
+    }
 
     const int pxSize = std::max(1, static_cast<int>(std::ceil(size * dpr)));
     QPixmap pm(pxSize, pxSize);
@@ -335,7 +343,8 @@ inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size
         break;
     }
     }
-    s_iconCache.insert(cacheKey, pm);
+    s_lruOrder.push_front(cacheKey);
+    s_iconCache.insert(cacheKey, {pm, s_lruOrder.begin()});
     return pm;
 }
 

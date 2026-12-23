@@ -144,8 +144,9 @@ void PortalCatalogWidget::trackImage(QLabel* label, const QString& url, const QS
     }
     label->setPixmap(createEvwPlaceholderPixmap(size, radius));
     if (m_repo && !url.isEmpty()) {
+        const bool alreadyPending = m_imageTargets.contains(url);
         m_imageTargets[url].append({label, radius});
-        m_repo->requestImage(url, requestDim);
+        if (!alreadyPending) m_repo->requestImage(url, requestDim);
     }
 }
 
@@ -409,8 +410,7 @@ void PortalCatalogWidget::rebuildMatchupsRow() {
     auto* host = m_matchupsHost.data();
     auto* lay = qobject_cast<QVBoxLayout*>(host->layout());
     if (!lay) return;
-    const bool manageUpdates = m_container->updatesEnabled();
-    if (manageUpdates) host->setUpdatesEnabled(false);
+    UpdatesGuard guard(m_container->updatesEnabled() ? host : nullptr);
     clearLayout(lay);
 
     const int availW = availableContentWidth();
@@ -427,7 +427,6 @@ void PortalCatalogWidget::rebuildMatchupsRow() {
         }
         row->finalize();
         lay->addWidget(row);
-        if (manageUpdates) host->setUpdatesEnabled(true);
         return;
     }
 
@@ -515,15 +514,41 @@ void PortalCatalogWidget::rebuildMatchupsRow() {
         row->addCard(card);
     }
     row->finalize();
-    if (manageUpdates) host->setUpdatesEnabled(true);
 }
 
 void PortalCatalogWidget::render() {
     const int availW = availableContentWidth();
+    QString catSig = QString::number(m_catalog.loading ? 1 : 0) + QLatin1Char('|')
+        + QString::number(m_catalog.authKnown ? 1 : 0) + QLatin1Char('|')
+        + QString::number(m_catalog.loggedIn ? 1 : 0);
+    for (const auto& sec : m_catalog.sections) {
+        catSig += QLatin1Char('#') + sec.title + QLatin1Char(':') + QString::number(sec.tiles.size());
+        for (const auto& t : sec.tiles) {
+            catSig += QLatin1Char('|') + t.title + QLatin1Char('@') + t.duration + QLatin1Char('@') + t.imageUrl;
+        }
+    }
+    if (m_lastLayoutWidth > 0 &&
+        catSig == m_lastCatalogSig &&
+        m_query == m_lastRenderedQuery &&
+        m_homeEventSig == m_lastRenderedHomeEventSig &&
+        std::abs(availW - m_lastLayoutWidth) < 32) {
+        return;
+    }
+    m_lastCatalogSig = catSig;
+    m_lastRenderedQuery = m_query;
+    m_lastRenderedHomeEventSig = m_homeEventSig;
     m_lastLayoutWidth = availW;
 
-    m_container->setUpdatesEnabled(false);
-    m_imageTargets.clear();
+    UpdatesGuard guard(m_container);
+    // Prune destroyed labels while keeping live pending URLs across rebuilds.
+    for (auto it = m_imageTargets.begin(); it != m_imageTargets.end(); ) {
+        auto& list = it.value();
+        list.erase(std::remove_if(list.begin(), list.end(),
+                                  [](const ImageTarget& t) { return !t.label; }),
+                   list.end());
+        if (list.isEmpty()) it = m_imageTargets.erase(it);
+        else ++it;
+    }
     m_hero = nullptr;
     m_heroUrl.clear();
     m_matchupsHost = nullptr;
@@ -570,7 +595,6 @@ void PortalCatalogWidget::render() {
             }
             add(gridHost);
         }
-        m_container->setUpdatesEnabled(true);
         return;
     }
 
@@ -648,8 +672,6 @@ void PortalCatalogWidget::render() {
         row->finalize();
         add(row);
     }
-
-    m_container->setUpdatesEnabled(true);
 }
 
 } // namespace evw

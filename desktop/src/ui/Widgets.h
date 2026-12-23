@@ -5,6 +5,7 @@
 #include "model/EvwModels.h"
 #include "ui/ImageUtils.h"
 #include "ui/Palette.h"
+#include "ui/SmoothScroll.h"
 #include "ui/UiUtils.h"
 
 #include <QAbstractButton>
@@ -18,6 +19,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QScrollArea>
@@ -39,52 +41,69 @@ public:
     explicit BrandMark(QWidget* parent = nullptr) : QWidget(parent) {
         setFixedSize(116, 34);
         setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        rebuildCache();
     }
 
 protected:
+    void changeEvent(QEvent* e) override {
+        QWidget::changeEvent(e);
+        if (e->type() == QEvent::FontChange) rebuildCache();
+    }
+
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setRenderHint(QPainter::TextAntialiasing, true);
 
-        QFont f = font();
-        f.setPixelSize(22);
-        f.setWeight(QFont::Black);
-        f.setItalic(true);
-        f.setLetterSpacing(QFont::AbsoluteSpacing, 0.6);
-        p.setFont(f);
-        const QFontMetrics fm(f);
-        const int evwW = fm.horizontalAdvance(QStringLiteral("EVW"));
+        p.setFont(m_evwFont);
         p.setPen(pal::text());
         p.drawText(QPointF(2, 23), QStringLiteral("EVW"));
 
-        QFont f2 = f;
-        f2.setWeight(QFont::DemiBold);
-        f2.setPixelSize(16);
-        f2.setLetterSpacing(QFont::AbsoluteSpacing, 2.2);
-        p.setFont(f2);
+        p.setFont(m_liteFont);
         p.setPen(pal::muted());
-        p.drawText(QPointF(evwW + 9, 23), QStringLiteral("LITE"));
+        p.drawText(QPointF(m_evwW + 9, 23), QStringLiteral("LITE"));
 
-        // Skewed split bar
-        const qreal y = 28.0;
-        const qreal w = evwW;
-        QPainterPath left;
-        left.moveTo(4, y);
-        left.lineTo(4 + w * 0.5, y);
-        left.lineTo(4 + w * 0.5 - 2, y + 3.2);
-        left.lineTo(2, y + 3.2);
-        left.closeSubpath();
-        QPainterPath right;
-        right.moveTo(4 + w * 0.5 + 2, y);
-        right.lineTo(4 + w, y);
-        right.lineTo(4 + w - 2, y + 3.2);
-        right.lineTo(4 + w * 0.5, y + 3.2);
-        right.closeSubpath();
         p.setPen(Qt::NoPen);
-        p.fillPath(left, pal::east());
-        p.fillPath(right, pal::west());
+        p.fillPath(m_leftPath, pal::east());
+        p.fillPath(m_rightPath, pal::west());
     }
+
+private:
+    void rebuildCache() {
+        m_evwFont = font();
+        m_evwFont.setPixelSize(22);
+        m_evwFont.setWeight(QFont::Black);
+        m_evwFont.setItalic(true);
+        m_evwFont.setLetterSpacing(QFont::AbsoluteSpacing, 0.6);
+        m_evwW = QFontMetrics(m_evwFont).horizontalAdvance(QStringLiteral("EVW"));
+
+        m_liteFont = m_evwFont;
+        m_liteFont.setWeight(QFont::DemiBold);
+        m_liteFont.setPixelSize(16);
+        m_liteFont.setLetterSpacing(QFont::AbsoluteSpacing, 2.2);
+
+        const qreal y = 28.0;
+        const qreal w = m_evwW;
+        m_leftPath = QPainterPath();
+        m_leftPath.moveTo(4, y);
+        m_leftPath.lineTo(4 + w * 0.5, y);
+        m_leftPath.lineTo(4 + w * 0.5 - 2, y + 3.2);
+        m_leftPath.lineTo(2, y + 3.2);
+        m_leftPath.closeSubpath();
+
+        m_rightPath = QPainterPath();
+        m_rightPath.moveTo(4 + w * 0.5 + 2, y);
+        m_rightPath.lineTo(4 + w, y);
+        m_rightPath.lineTo(4 + w - 2, y + 3.2);
+        m_rightPath.lineTo(4 + w * 0.5, y + 3.2);
+        m_rightPath.closeSubpath();
+    }
+
+    QFont m_evwFont;
+    QFont m_liteFont;
+    int m_evwW = 0;
+    QPainterPath m_leftPath;
+    QPainterPath m_rightPath;
 };
 
 // ── Skewed East→West gradient bar used before section titles ──
@@ -92,25 +111,38 @@ class SectionBar : public QWidget {
 public:
     explicit SectionBar(QWidget* parent = nullptr, int w = 6, int h = 18) : QWidget(parent) {
         setFixedSize(w + 4, h);
+        rebuildCache();
     }
 
 protected:
+    void resizeEvent(QResizeEvent* e) override {
+        QWidget::resizeEvent(e);
+        rebuildCache();
+    }
+
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
+        p.fillPath(m_path, m_grad);
+    }
+
+private:
+    void rebuildCache() {
         const qreal w = width() - 4.0;
         const qreal h = height();
-        QPainterPath path;
-        path.moveTo(4.0, 0);
-        path.lineTo(4.0 + w, 0);
-        path.lineTo(w, h);
-        path.lineTo(0, h);
-        path.closeSubpath();
-        QLinearGradient g(0, 0, 0, h);
-        g.setColorAt(0.0, pal::east());
-        g.setColorAt(1.0, pal::west());
-        p.fillPath(path, g);
+        m_path = QPainterPath();
+        m_path.moveTo(4.0, 0);
+        m_path.lineTo(4.0 + w, 0);
+        m_path.lineTo(w, h);
+        m_path.lineTo(0, h);
+        m_path.closeSubpath();
+        m_grad = QLinearGradient(0, 0, 0, h);
+        m_grad.setColorAt(0.0, pal::east());
+        m_grad.setColorAt(1.0, pal::west());
     }
+
+    QPainterPath m_path;
+    QLinearGradient m_grad;
 };
 
 // ── VS badge: split blue / red capsule ──
@@ -118,39 +150,60 @@ class VsBadge : public QWidget {
 public:
     explicit VsBadge(QWidget* parent = nullptr, int w = 42, int h = 26) : QWidget(parent) {
         setFixedSize(w, h);
+        rebuildCache();
     }
 
 protected:
+    void resizeEvent(QResizeEvent* e) override {
+        QWidget::resizeEvent(e);
+        rebuildCache();
+    }
+
+    void changeEvent(QEvent* e) override {
+        QWidget::changeEvent(e);
+        if (e->type() == QEvent::FontChange) rebuildCache();
+    }
+
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        const QRectF r(0.5, 0.5, width() - 1.0, height() - 1.0);
-        QPainterPath clip;
-        clip.addRoundedRect(r, 5, 5);
-        p.setClipPath(clip);
-        const qreal mid = r.width() * 0.5;
-        QPainterPath left;
-        left.moveTo(r.left(), r.top());
-        left.lineTo(mid + 4, r.top());
-        left.lineTo(mid - 4, r.bottom());
-        left.lineTo(r.left(), r.bottom());
-        left.closeSubpath();
-        p.fillRect(r, pal::west());
-        p.fillPath(left, pal::east());
+        p.setClipPath(m_clip);
+        p.fillRect(m_rect, pal::west());
+        p.fillPath(m_left, pal::east());
         p.setClipping(false);
 
         p.setPen(QPen(QColor(255, 255, 255, 36), 1.0));
         p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(r, 5, 5);
+        p.drawRoundedRect(m_rect, 5, 5);
 
-        QFont f = font();
-        f.setPixelSize(std::max(10, height() / 2));
-        f.setWeight(QFont::Black);
-        f.setItalic(true);
-        p.setFont(f);
+        p.setFont(m_font);
         p.setPen(Qt::white);
         p.drawText(rect(), Qt::AlignCenter, QStringLiteral("VS"));
     }
+
+private:
+    void rebuildCache() {
+        m_rect = QRectF(0.5, 0.5, width() - 1.0, height() - 1.0);
+        m_clip = QPainterPath();
+        m_clip.addRoundedRect(m_rect, 5, 5);
+        const qreal mid = m_rect.width() * 0.5;
+        m_left = QPainterPath();
+        m_left.moveTo(m_rect.left(), m_rect.top());
+        m_left.lineTo(mid + 4, m_rect.top());
+        m_left.lineTo(mid - 4, m_rect.bottom());
+        m_left.lineTo(m_rect.left(), m_rect.bottom());
+        m_left.closeSubpath();
+
+        m_font = font();
+        m_font.setPixelSize(std::max(10, height() / 2));
+        m_font.setWeight(QFont::Black);
+        m_font.setItalic(true);
+    }
+
+    QRectF m_rect;
+    QPainterPath m_clip;
+    QPainterPath m_left;
+    QFont m_font;
 };
 
 // ── Animated toggle switch ──
@@ -330,6 +383,7 @@ public:
     }
 
     void finalize() {
+        if (!m_scroll || !m_content) return;
         m_content->adjustSize();
         m_scroll->setFixedHeight(m_content->sizeHint().height() + 2);
         updateArrows();
@@ -354,7 +408,9 @@ private:
     }
 
     void page(int dir) {
+        if (!m_scroll) return;
         auto* sb = m_scroll->horizontalScrollBar();
+        if (!sb || !m_scroll->viewport()) return;
         const int step = std::max(200, static_cast<int>(m_scroll->viewport()->width() * 0.82));
         if (!m_scrollTimer->isActive()) {
             m_scrollCurrent = static_cast<double>(sb->value());
@@ -373,9 +429,22 @@ private:
     }
 
     void tickScroll() {
+        if (!m_scroll) {
+            if (m_scrollTimer) m_scrollTimer->stop();
+            return;
+        }
         auto* sb = m_scroll->horizontalScrollBar();
+        if (!sb) {
+            if (m_scrollTimer) m_scrollTimer->stop();
+            return;
+        }
         const qint64 nowNsecs = m_scrollElapsed.nsecsElapsed();
-        const double dt = std::clamp(static_cast<double>(nowNsecs - m_scrollLastNsecs) / 1e9, 0.001, 0.04);
+        double dt;
+        if (m_scrollLastNsecs == 0) {
+            dt = std::clamp(static_cast<double>(screenFrameIntervalMs(this)) / 1000.0, 0.001, 0.04);
+        } else {
+            dt = std::clamp(static_cast<double>(nowNsecs - m_scrollLastNsecs) / 1e9, 0.001, 0.04);
+        }
         m_scrollLastNsecs = nowNsecs;
         const double alpha = 1.0 - std::exp(-dt * 14.0);
         m_scrollCurrent += (m_scrollTarget - m_scrollCurrent) * alpha;
@@ -392,7 +461,9 @@ private:
     }
 
     void updateArrows() {
+        if (!m_scroll) return;
         auto* sb = m_scroll->horizontalScrollBar();
+        if (!sb) return;
         const bool scrollable = sb->maximum() > sb->minimum();
         m_prev->setVisible(scrollable);
         m_next->setVisible(scrollable);
@@ -403,7 +474,7 @@ private:
     QHBoxLayout* m_header = nullptr;
     QPushButton* m_prev = nullptr;
     QPushButton* m_next = nullptr;
-    HScrollArea* m_scroll = nullptr;
+    QPointer<HScrollArea> m_scroll;
     QWidget* m_content = nullptr;
     QHBoxLayout* m_row = nullptr;
     QTimer* m_scrollTimer = nullptr;
