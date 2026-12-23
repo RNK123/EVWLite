@@ -110,14 +110,13 @@ fun LivePortalScreen(
                 }
 
                 PortalMode.PLAYER -> {
-                    val playerState by holder.playerState.collectAsState()
                     val activeTitle by holder.activeTitle.collectAsState()
                     val selectedTile by holder.selectedTile.collectAsState()
                     NativePlayerHudOverlay(
-                        title = activeTitle.ifEmpty { playerState.title },
+                        title = activeTitle,
                         posterUrl = selectedTile?.thumbnailUrl.orEmpty(),
                         repo = repo,
-                        state = playerState,
+                        playerStateFlow = holder.playerState,
                         isFullscreen = isFullscreen,
                         onBack = {
                             if (isFullscreen) onToggleFullscreen()
@@ -127,7 +126,7 @@ fun LivePortalScreen(
                         onPlayPause = { holder.playPause() },
                         onSeekTo = { holder.seekTo(it) },
                         onSeekBy = { holder.seekBy(it) },
-                        onToggleMute = { holder.setMuted(!playerState.muted) },
+                        onToggleMute = { holder.setMuted(!holder.playerState.value.muted) },
                         onSetRate = { holder.setRate(it) },
                         onSetFitCover = { holder.setFitCover(it) },
                         onJumpToLive = { holder.jumpToLive() },

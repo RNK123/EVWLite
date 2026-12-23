@@ -40,7 +40,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -114,12 +113,9 @@ fun EvwMediaPlaceholder(
         modifier = modifier.background(PlaceholderBrush)
     ) {
         if (showMonogram) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.alpha(0.22f)
-            ) {
-                Text("EVW", fontSize = 18.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic, color = EvwColors.EastBright)
-                Text("LITE", fontSize = 18.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic, color = EvwColors.WestBright)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("EVW", fontSize = 18.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic, color = EvwColors.EastBright.copy(alpha = 0.22f))
+                Text("LITE", fontSize = 18.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic, color = EvwColors.WestBright.copy(alpha = 0.22f))
             }
         }
     }

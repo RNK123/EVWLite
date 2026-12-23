@@ -25,7 +25,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -45,13 +47,43 @@ import androidx.compose.ui.unit.sp
 import com.evwlite.app.data.EvwRepository
 import com.evwlite.app.model.PlayerState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+
+@Immutable
+private data class PlayerChromeState(
+    val hasVideo: Boolean,
+    val paused: Boolean,
+    val buffering: Boolean,
+    val isLive: Boolean,
+    val videoWidth: Int,
+    val videoHeight: Int,
+    val muted: Boolean,
+    val playbackRate: Double,
+    val hasDuration: Boolean,
+    val title: String
+)
+
+private fun toChromeState(state: PlayerState): PlayerChromeState = PlayerChromeState(
+    hasVideo = state.hasVideo,
+    paused = state.paused,
+    buffering = state.buffering,
+    isLive = state.isLive,
+    videoWidth = state.videoWidth,
+    videoHeight = state.videoHeight,
+    muted = state.muted,
+    playbackRate = state.playbackRate,
+    hasDuration = state.duration > 0,
+    title = state.title
+)
 
 @Composable
 internal fun NativePlayerHudOverlay(
     title: String,
     posterUrl: String,
     repo: EvwRepository,
-    state: PlayerState,
+    playerStateFlow: StateFlow<PlayerState>,
     isFullscreen: Boolean,
     onBack: () -> Unit,
     onRetry: () -> Unit,
@@ -64,6 +96,14 @@ internal fun NativePlayerHudOverlay(
     onJumpToLive: () -> Unit,
     onToggleFullscreen: () -> Unit
 ) {
+    val chromeFlow = remember(playerStateFlow) {
+        playerStateFlow.map(::toChromeState).distinctUntilChanged()
+    }
+    val chrome by chromeFlow.collectAsState(
+        initial = remember(playerStateFlow) { toChromeState(playerStateFlow.value) }
+    )
+    val resolvedTitle = title.ifEmpty { chrome.title }
+
     var hudVisible by remember { mutableStateOf(true) }
     var locked by remember { mutableStateOf(false) }
     var lockControlsVisible by remember { mutableStateOf(true) }
@@ -86,7 +126,7 @@ internal fun NativePlayerHudOverlay(
             return@rememberUpdatedState
         }
         val now = System.currentTimeMillis()
-        if (state.hasVideo && now - lastTapMs < 280L && lastTapRight == isRight) {
+        if (chrome.hasVideo && now - lastTapMs < 280L && lastTapRight == isRight) {
             onSeekBy(if (isRight) 10.0 else -10.0)
             val fb = isRight to (if (isRight) "+10s" else "-10s")
             lastSeekFeedback = fb
@@ -108,19 +148,19 @@ internal fun NativePlayerHudOverlay(
         }
     }
 
-    LaunchedEffect(hudVisible, state.paused, isScrubbing, speedMenu) {
-        if (hudVisible && !state.paused && !isScrubbing && !speedMenu) {
+    LaunchedEffect(hudVisible, chrome.paused, isScrubbing, speedMenu) {
+        if (hudVisible && !chrome.paused && !isScrubbing && !speedMenu) {
             delay(3500)
             hudVisible = false
         }
     }
 
-    LaunchedEffect(state.hasVideo) {
-        if (state.hasVideo) {
+    LaunchedEffect(chrome.hasVideo) {
+        if (chrome.hasVideo) {
             showNoVideoHint = false
         } else {
             delay(4500)
-            if (!state.hasVideo) showNoVideoHint = true
+            if (!chrome.hasVideo) showNoVideoHint = true
         }
     }
 
@@ -142,7 +182,7 @@ internal fun NativePlayerHudOverlay(
     Box(modifier = Modifier.fillMaxSize()) {
         // Poster backdrop while first video frame decodes
         AnimatedVisibility(
-            visible = state.videoWidth == 0 && posterUrl.isNotEmpty(),
+            visible = chrome.videoWidth == 0 && posterUrl.isNotEmpty(),
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -150,8 +190,9 @@ internal fun NativePlayerHudOverlay(
             Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
                 EvwAsyncImage(
                     url = posterUrl,
-                    contentDescription = title,
+                    contentDescription = resolvedTitle,
                     repo = repo,
+                    maxDim = 720,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -237,7 +278,7 @@ internal fun NativePlayerHudOverlay(
         }
 
         // Subtle buffering indicator even when HUD is hidden
-        if (state.buffering && state.hasVideo && !hudVisible) {
+        if (chrome.buffering && chrome.hasVideo && !hudVisible) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -253,7 +294,7 @@ internal fun NativePlayerHudOverlay(
             }
         }
 
-        if (showNoVideoHint && !state.hasVideo) {
+        if (showNoVideoHint && !chrome.hasVideo) {
             PlayerNoVideoCard(
                 onBack = onBack,
                 onRetry = onRetry,
@@ -297,8 +338,9 @@ internal fun NativePlayerHudOverlay(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 PlayerTopBar(
-                    title = title,
-                    state = state,
+                    title = resolvedTitle,
+                    isLive = chrome.isLive,
+                    videoHeight = chrome.videoHeight,
                     isFullscreen = isFullscreen,
                     onBack = onBack,
                     onLock = {
@@ -308,9 +350,10 @@ internal fun NativePlayerHudOverlay(
                     modifier = Modifier.align(Alignment.TopCenter)
                 )
 
-                if (state.hasVideo) {
+                if (chrome.hasVideo) {
                     PlayerCenterTransport(
-                        state = state,
+                        buffering = chrome.buffering,
+                        paused = chrome.paused,
                         onPlayPause = onPlayPause,
                         onSeekStep = { forward ->
                             onSeekBy(if (forward) 10.0 else -10.0)
@@ -323,7 +366,12 @@ internal fun NativePlayerHudOverlay(
                 }
 
                 PlayerBottomBar(
-                    state = state,
+                    playerStateFlow = playerStateFlow,
+                    hasVideo = chrome.hasVideo,
+                    isLive = chrome.isLive,
+                    hasDuration = chrome.hasDuration,
+                    muted = chrome.muted,
+                    playbackRate = chrome.playbackRate,
                     isFullscreen = isFullscreen,
                     isScrubbing = isScrubbing,
                     scrubVal = scrubVal,
@@ -336,7 +384,7 @@ internal fun NativePlayerHudOverlay(
                     onScrubEnd = {
                         if (isScrubbing) {
                             isScrubbing = false
-                            onSeekTo(scrubVal * state.duration)
+                            onSeekTo(scrubVal * playerStateFlow.value.duration)
                         }
                     },
                     onScrubCancel = { isScrubbing = false },

@@ -145,10 +145,7 @@ fun UpdateBanner(
             }
 
             if (state !is UpdateState.Downloading && state !is UpdateState.Verifying) {
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(28.dp)
-                ) {
+                IconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Fermer",

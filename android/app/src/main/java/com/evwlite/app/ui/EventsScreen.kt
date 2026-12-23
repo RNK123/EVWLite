@@ -161,9 +161,22 @@ fun EventsScreen(
                         }
                     }
                 } else {
-                    groupedByTier.forEachIndexed { gIdx, (tier, list) ->
+                    val keyedGroups = remember(currentDetail.id, groupedByTier) {
+                        groupedByTier.map { (tier, list) ->
+                            val counts = mutableMapOf<String, Int>()
+                            val keyedMatchups = list.map { mu ->
+                                val base = "${currentDetail.id}_${tier.name}_${mu.title}_${mu.imageUrl}"
+                                val seen = counts.getOrDefault(base, 0)
+                                counts[base] = seen + 1
+                                val key = if (seen == 0) base else "${base}#$seen"
+                                key to mu
+                            }
+                            tier to keyedMatchups
+                        }
+                    }
+                    keyedGroups.forEachIndexed { gIdx, (tier, list) ->
                         item(
-                            key = "tier_${currentDetail.id}_${gIdx}_${tier.name}",
+                            key = "tier_${currentDetail.id}_${tier.name}",
                             span = { GridItemSpan(maxLineSpan) },
                             contentType = "tier_header"
                         ) {
@@ -175,9 +188,9 @@ fun EventsScreen(
                         }
                         itemsIndexed(
                             items = list,
-                            key = { idx, mu -> "${currentDetail.id}_${gIdx}_${idx}_${mu.imageUrl}" },
+                            key = { _, (muKey, _) -> muKey },
                             contentType = { _, _ -> "matchup_card" }
-                        ) { idx, mu ->
+                        ) { idx, (_, mu) ->
                             MatchupPosterCard(
                                 matchup = mu,
                                 tier = tier,
@@ -302,7 +315,7 @@ private fun MatchupPosterCard(
                 url = matchup.imageUrl,
                 contentDescription = matchup.title,
                 repo = repo,
-                maxDim = 640,
+                maxDim = 480,
                 showMonogram = true,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop

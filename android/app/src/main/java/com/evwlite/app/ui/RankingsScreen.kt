@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
@@ -38,6 +39,8 @@ import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -221,75 +224,132 @@ fun RankingsScreen(
                 }
             )
         } else {
+            val keyedDivisions = remember(filtered) {
+                val divCounts = mutableMapOf<String, Int>()
+                filtered.map { entry ->
+                    val div = entry.division
+                    val divBase = "div_${div.arm}_${div.title}_${div.weightSubtitle}"
+                    val divSeen = divCounts.getOrDefault(divBase, 0)
+                    divCounts[divBase] = divSeen + 1
+                    val divKey = if (divSeen == 0) divBase else "${divBase}#$divSeen"
+                    val athCounts = mutableMapOf<String, Int>()
+                    val keyedAthletes = entry.athletes.map { ath ->
+                        val athBase = "${divKey}_ath_${ath.rank}_${ath.name}"
+                        val athSeen = athCounts.getOrDefault(athBase, 0)
+                        athCounts[athBase] = athSeen + 1
+                        val athKey = if (athSeen == 0) athBase else "${athBase}#$athSeen"
+                        athKey to ath
+                    }
+                    Triple(divKey, entry, keyedAthletes)
+                }
+            }
             LazyColumn(
                 state = listState,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                itemsIndexed(
-                    items = filtered,
-                    key = { idx, it -> "div_${idx}_${it.division.arm}_${it.division.title}" },
-                    contentType = { _, _ -> "division_card" }
-                ) { _, entry ->
-                    DivisionCard(entry = entry, repo = vm.repo)
+                keyedDivisions.forEachIndexed { divIdx, (divKey, entry, keyedAthletes) ->
+                    val div = entry.division
+                    val hasBody = entry.showChampion || keyedAthletes.isNotEmpty()
+                    item(key = "${divKey}_hdr", contentType = "division_header") {
+                        val headerShape = if (hasBody) DivisionTopShape else EvwCardShape
+                        Column(
+                            modifier = Modifier
+                                .padding(top = if (divIdx == 0) 0.dp else 14.dp)
+                                .fillMaxWidth()
+                                .clip(headerShape)
+                                .background(EvwColors.Surface)
+                                .divisionCardBorder(drawTop = true, drawBottom = !hasBody)
+                                .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 10.dp)
+                        ) {
+                            Text(
+                                text = div.title.uppercase(),
+                                style = EvwSectionTitleStyle,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (div.weightSubtitle.isNotEmpty()) {
+                                    EvwInfoChip(
+                                        text = div.weightSubtitle,
+                                        color = EvwColors.GoldSoft,
+                                        container = EvwColors.Gold.copy(alpha = 0.10f),
+                                        border = EvwColors.Gold.copy(alpha = 0.35f)
+                                    )
+                                }
+                                armLabel(div.arm)?.let { arm ->
+                                    EvwInfoChip(
+                                        text = arm,
+                                        color = EvwColors.EastBright,
+                                        container = EvwColors.East.copy(alpha = 0.10f),
+                                        border = EvwColors.East.copy(alpha = 0.40f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (entry.showChampion) {
+                        val isLast = keyedAthletes.isEmpty()
+                        item(key = "${divKey}_champ", contentType = "champion_banner") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(if (isLast) Modifier.clip(DivisionBottomShape) else Modifier)
+                                    .background(EvwColors.Surface)
+                                    .divisionCardBorder(drawTop = false, drawBottom = isLast)
+                            ) {
+                                ChampionBanner(champion = div.champion, repo = repo)
+                            }
+                        }
+                    }
+
+                    itemsIndexed(
+                        items = keyedAthletes,
+                        key = { _, (athKey, _) -> athKey },
+                        contentType = { _, _ -> "contender_row" }
+                    ) { idx, (_, ath) ->
+                        val isLast = idx == keyedAthletes.lastIndex
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (isLast) Modifier.clip(DivisionBottomShape) else Modifier)
+                                .background(EvwColors.Surface)
+                                .divisionCardBorder(drawTop = false, drawBottom = isLast)
+                                .padding(
+                                    top = if (idx == 0) 4.dp else 0.dp,
+                                    bottom = if (isLast) 4.dp else 0.dp
+                                )
+                        ) {
+                            if (idx > 0) EvwDivider(Modifier.padding(start = 60.dp))
+                            ContenderRow(athlete = ath, repo = repo)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-@Composable
-private fun DivisionCard(entry: FilteredDivision, repo: EvwRepository) {
-    val div = entry.division
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(EvwCardShape)
-            .background(EvwColors.Surface)
-            .border(1.dp, EvwColors.Border, EvwCardShape)
-    ) {
-        // Header
-        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 10.dp)) {
-            Text(
-                text = div.title.uppercase(),
-                style = EvwSectionTitleStyle,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (div.weightSubtitle.isNotEmpty()) {
-                    EvwInfoChip(
-                        text = div.weightSubtitle,
-                        color = EvwColors.GoldSoft,
-                        container = EvwColors.Gold.copy(alpha = 0.10f),
-                        border = EvwColors.Gold.copy(alpha = 0.35f)
-                    )
-                }
-                armLabel(div.arm)?.let { arm ->
-                    EvwInfoChip(
-                        text = arm,
-                        color = EvwColors.EastBright,
-                        container = EvwColors.East.copy(alpha = 0.10f),
-                        border = EvwColors.East.copy(alpha = 0.40f)
-                    )
-                }
-            }
-        }
+private val DivisionTopShape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+private val DivisionBottomShape = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
 
-        if (entry.showChampion) {
-            ChampionBanner(champion = div.champion, repo = repo)
-        }
-
-        if (entry.athletes.isNotEmpty()) {
-            Column(Modifier.padding(vertical = 4.dp)) {
-                entry.athletes.forEachIndexed { idx, ath ->
-                    if (idx > 0) EvwDivider(Modifier.padding(start = 60.dp))
-                    ContenderRow(athlete = ath, repo = repo)
-                }
-            }
-        }
+private fun Modifier.divisionCardBorder(
+    drawTop: Boolean,
+    drawBottom: Boolean
+): Modifier = drawBehind {
+    val stroke = 1.dp.toPx()
+    val half = stroke / 2f
+    val color = EvwColors.Border
+    drawLine(color, Offset(half, 0f), Offset(half, size.height), strokeWidth = stroke)
+    drawLine(color, Offset(size.width - half, 0f), Offset(size.width - half, size.height), strokeWidth = stroke)
+    if (drawTop) {
+        drawLine(color, Offset(0f, half), Offset(size.width, half), strokeWidth = stroke)
+    }
+    if (drawBottom) {
+        drawLine(color, Offset(0f, size.height - half), Offset(size.width, size.height - half), strokeWidth = stroke)
     }
 }
 

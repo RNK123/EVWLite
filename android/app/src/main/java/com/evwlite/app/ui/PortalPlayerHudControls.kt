@@ -39,6 +39,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,7 +65,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.evwlite.app.model.PlayerState
 import com.evwlite.app.model.formatPlaybackTime
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlin.math.abs
+
+private val SeekTrackColor = Color.White.copy(alpha = 0.22f)
 
 internal val PLAYBACK_RATES = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
 
@@ -182,7 +188,7 @@ internal fun GradientSeekBar(
         val th = trackHeight.toPx()
         val radius = CornerRadius(th / 2f, th / 2f)
         drawRoundRect(
-            color = Color.White.copy(alpha = 0.22f),
+            color = SeekTrackColor,
             topLeft = Offset(startX, cy - th / 2f),
             size = Size((endX - startX).coerceAtLeast(0f), th),
             cornerRadius = radius
@@ -291,7 +297,8 @@ internal fun PlayerLockChip(
 @Composable
 internal fun PlayerTopBar(
     title: String,
-    state: PlayerState,
+    isLive: Boolean,
+    videoHeight: Int,
     isFullscreen: Boolean,
     onBack: () -> Unit,
     onLock: () -> Unit,
@@ -348,11 +355,11 @@ internal fun PlayerTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (state.isLive) {
+            if (isLive) {
                 EvwLiveBadge()
             }
-            if (state.videoHeight > 0) {
-                HudGlassPill(text = "${state.videoHeight}p")
+            if (videoHeight > 0) {
+                HudGlassPill(text = "${videoHeight}p")
             }
             IconButton(
                 onClick = onLock,
@@ -375,7 +382,8 @@ internal fun PlayerTopBar(
 
 @Composable
 internal fun PlayerCenterTransport(
-    state: PlayerState,
+    buffering: Boolean,
+    paused: Boolean,
     onPlayPause: () -> Unit,
     onSeekStep: (Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -401,7 +409,7 @@ internal fun PlayerCenterTransport(
             )
         }
 
-        if (state.buffering) {
+        if (buffering) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -426,8 +434,8 @@ internal fun PlayerCenterTransport(
                     .border(2.dp, EvwColors.WestBright.copy(alpha = 0.55f), CircleShape)
             ) {
                 Icon(
-                    imageVector = if (state.paused) Icons.Rounded.PlayArrow else AppIcons.Pause,
-                    contentDescription = if (state.paused) "Lecture" else "Pause",
+                    imageVector = if (paused) Icons.Rounded.PlayArrow else AppIcons.Pause,
+                    contentDescription = if (paused) "Lecture" else "Pause",
                     tint = Color.White,
                     modifier = Modifier.size(38.dp)
                 )
@@ -454,7 +462,12 @@ internal fun PlayerCenterTransport(
 
 @Composable
 internal fun PlayerBottomBar(
-    state: PlayerState,
+    playerStateFlow: StateFlow<PlayerState>,
+    hasVideo: Boolean,
+    isLive: Boolean,
+    hasDuration: Boolean,
+    muted: Boolean,
+    playbackRate: Double,
     isFullscreen: Boolean,
     isScrubbing: Boolean,
     scrubVal: Float,
@@ -486,30 +499,11 @@ internal fun PlayerBottomBar(
             )
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        if (state.hasVideo && !state.isLive && state.duration > 0) {
-            val sliderPos = if (isScrubbing) {
-                scrubVal
-            } else {
-                (state.currentTime / state.duration).toFloat().coerceIn(0f, 1f)
-            }
-            if (isScrubbing) {
-                Text(
-                    text = formatPlaybackTime(scrubVal * state.duration),
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .clip(EvwPillShape)
-                        .background(Color(0xE60A0D13))
-                        .border(1.dp, EvwColors.West.copy(alpha = 0.75f), EvwPillShape)
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                )
-                Spacer(Modifier.height(4.dp))
-            }
-
-            GradientSeekBar(
-                value = sliderPos,
+        if (hasVideo && !isLive && hasDuration) {
+            PlayerSeekBarSection(
+                playerStateFlow = playerStateFlow,
+                isScrubbing = isScrubbing,
+                scrubVal = scrubVal,
                 onScrub = onScrub,
                 onScrubEnd = onScrubEnd,
                 onScrubCancel = onScrubCancel,
@@ -523,7 +517,7 @@ internal fun PlayerBottomBar(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (state.isLive) {
+                if (isLive) {
                     TextButton(onClick = onJumpToLive) {
                         Text(
                             text = "● REVENIR AU DIRECT",
@@ -531,23 +525,11 @@ internal fun PlayerBottomBar(
                             color = EvwColors.WestBright
                         )
                     }
-                } else if (state.duration > 0) {
-                    val shownTime = if (isScrubbing) scrubVal * state.duration else state.currentTime
-                    val shownSec = shownTime.toLong()
-                    val durationSec = state.duration.toLong()
-                    val timeText = remember(shownSec, durationSec) {
-                        buildAnnotatedString {
-                            withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
-                                append(formatPlaybackTime(shownSec.toDouble()))
-                            }
-                            withStyle(TimeTotalSpanStyle) {
-                                append(" / ${formatPlaybackTime(durationSec.toDouble())}")
-                            }
-                        }
-                    }
-                    Text(
-                        text = timeText,
-                        fontSize = 12.sp
+                } else if (hasDuration) {
+                    PlayerTimeReadout(
+                        playerStateFlow = playerStateFlow,
+                        isScrubbing = isScrubbing,
+                        scrubVal = scrubVal
                     )
                 }
             }
@@ -558,18 +540,18 @@ internal fun PlayerBottomBar(
             ) {
                 IconButton(onClick = onToggleMute) {
                     Icon(
-                        imageVector = if (state.muted) {
+                        imageVector = if (muted) {
                             AppIcons.VolumeOff
                         } else {
                             AppIcons.VolumeUp
                         },
-                        contentDescription = if (state.muted) "Activer le son" else "Couper le son",
-                        tint = if (state.muted) EvwColors.WestBright else Color.White
+                        contentDescription = if (muted) "Activer le son" else "Couper le son",
+                        tint = if (muted) EvwColors.WestBright else Color.White
                     )
                 }
                 Box {
                     HudGlassPill(
-                        text = formatSpeedRate(state.playbackRate),
+                        text = formatSpeedRate(playbackRate),
                         onClick = { onSpeedMenuChange(true) }
                     )
                     DropdownMenu(
@@ -578,7 +560,7 @@ internal fun PlayerBottomBar(
                         containerColor = EvwColors.SurfaceHi
                     ) {
                         PLAYBACK_RATES.forEach { r ->
-                            val isActive = abs(state.playbackRate - r) < 0.05
+                            val isActive = abs(playbackRate - r) < 0.05
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -616,4 +598,95 @@ internal fun PlayerBottomBar(
             }
         }
     }
+}
+
+@Composable
+private fun PlayerSeekBarSection(
+    playerStateFlow: StateFlow<PlayerState>,
+    isScrubbing: Boolean,
+    scrubVal: Float,
+    onScrub: (Float) -> Unit,
+    onScrubEnd: () -> Unit,
+    onScrubCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val timeFlow = remember(playerStateFlow) {
+        playerStateFlow.map { it.currentTime to it.duration }.distinctUntilChanged()
+    }
+    val (currentTime, duration) = timeFlow.collectAsState(
+        initial = remember(playerStateFlow) {
+            val s = playerStateFlow.value
+            s.currentTime to s.duration
+        }
+    ).value
+    if (duration <= 0) return
+
+    val sliderPos = if (isScrubbing) {
+        scrubVal
+    } else {
+        (currentTime / duration).toFloat().coerceIn(0f, 1f)
+    }
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        if (isScrubbing) {
+            Text(
+                text = formatPlaybackTime(scrubVal * duration),
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(EvwPillShape)
+                    .background(Color(0xE60A0D13))
+                    .border(1.dp, EvwColors.West.copy(alpha = 0.75f), EvwPillShape)
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            )
+            Spacer(Modifier.height(4.dp))
+        }
+
+        GradientSeekBar(
+            value = sliderPos,
+            onScrub = onScrub,
+            onScrubEnd = onScrubEnd,
+            onScrubCancel = onScrubCancel,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun PlayerTimeReadout(
+    playerStateFlow: StateFlow<PlayerState>,
+    isScrubbing: Boolean,
+    scrubVal: Float
+) {
+    val timeFlow = remember(playerStateFlow) {
+        playerStateFlow.map { it.currentTime to it.duration }.distinctUntilChanged()
+    }
+    val (currentTime, duration) = timeFlow.collectAsState(
+        initial = remember(playerStateFlow) {
+            val s = playerStateFlow.value
+            s.currentTime to s.duration
+        }
+    ).value
+    if (duration <= 0) return
+
+    val shownTime = if (isScrubbing) scrubVal * duration else currentTime
+    val shownSec = shownTime.toLong()
+    val durationSec = duration.toLong()
+    val timeText = remember(shownSec, durationSec) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
+                append(formatPlaybackTime(shownSec.toDouble()))
+            }
+            withStyle(TimeTotalSpanStyle) {
+                append(" / ${formatPlaybackTime(durationSec.toDouble())}")
+            }
+        }
+    }
+    Text(
+        text = timeText,
+        fontSize = 12.sp
+    )
 }

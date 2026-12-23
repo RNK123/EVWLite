@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,7 +49,6 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -198,15 +198,34 @@ fun ResultsScreen(
                 onAction = { query = "" }
             )
         } else {
+            val keyedEvents = remember(filteredEvents, promo) {
+                val evCounts = mutableMapOf<String, Int>()
+                filteredEvents.map { entry ->
+                    val ev = entry.event
+                    val evBase = "ev_${promo}_${ev.title}_${ev.dateLocation}"
+                    val evSeen = evCounts.getOrDefault(evBase, 0)
+                    evCounts[evBase] = evSeen + 1
+                    val evKey = if (evSeen == 0) evBase else "${evBase}#$evSeen"
+                    val mCounts = mutableMapOf<String, Int>()
+                    val keyedMatches = entry.matches.map { m ->
+                        val mBase = "${evKey}_${m.division}_${m.winner}_${m.loser}_${m.score}"
+                        val mSeen = mCounts.getOrDefault(mBase, 0)
+                        mCounts[mBase] = mSeen + 1
+                        val mKey = if (mSeen == 0) mBase else "${mBase}#$mSeen"
+                        mKey to m
+                    }
+                    Triple(evKey, entry, keyedMatches)
+                }
+            }
             LazyColumn(
                 state = activeListState,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                filteredEvents.forEachIndexed { evIdx, entry ->
+                keyedEvents.forEachIndexed { evIdx, (evKey, entry, keyedMatches) ->
                     val ev = entry.event
-                    item(key = "hdr_${promo}_${evIdx}_${ev.title}", contentType = "event_header") {
+                    item(key = "${evKey}_hdr", contentType = "event_header") {
                         val allRevealed by remember(ev.title, entry.matches) {
                             derivedStateOf {
                                 entry.matches.isNotEmpty() &&
@@ -230,10 +249,10 @@ fun ResultsScreen(
                     }
 
                     itemsIndexed(
-                        items = entry.matches,
-                        key = { idx, m -> "m_${promo}_${evIdx}_${idx}_${m.winner}_${m.loser}" },
+                        items = keyedMatches,
+                        key = { _, (mKey, _) -> mKey },
                         contentType = { _, _ -> "match_card" }
-                    ) { _, m ->
+                    ) { _, (_, m) ->
                         val revealKey = remember(ev.title, m) { matchRevealKey(ev.title, m) }
                         val isShown by remember(antiSpoiler, revealKey) {
                             derivedStateOf { !antiSpoiler || (revealed[revealKey] == true) }
@@ -362,10 +381,11 @@ private fun EventResultHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
-                    .padding(end = 8.dp)
+                    .padding(end = 4.dp)
+                    .minimumInteractiveComponentSize()
                     .clip(EvwPillShape)
                     .evwPressClickable(onClick = onRevealAll)
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 Icon(
                     imageVector = if (allRevealed) AppIcons.VisibilityOff else AppIcons.Visibility,
@@ -537,16 +557,14 @@ private fun RevealedMatchBody(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End,
-            modifier = Modifier
-                .weight(1f)
-                .alpha(0.5f)
+            modifier = Modifier.weight(1f)
         ) {
             Text(
                 text = match.loser,
                 fontSize = 12.sp,
                 lineHeight = 15.sp,
                 fontWeight = FontWeight.Medium,
-                color = EvwColors.TextSecondary,
+                color = EvwColors.TextSecondary.copy(alpha = 0.5f),
                 textAlign = TextAlign.End,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -558,8 +576,9 @@ private fun RevealedMatchBody(
                 photoUrl = loserPhoto,
                 repo = repo,
                 size = 36.dp,
-                ringColor = EvwColors.BorderStrong,
-                ringWidth = 1.dp
+                ringColor = EvwColors.BorderStrong.copy(alpha = 0.5f),
+                ringWidth = 1.dp,
+                initialsColor = EvwColors.TextSecondary.copy(alpha = 0.5f)
             )
         }
     }
