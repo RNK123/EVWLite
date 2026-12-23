@@ -24,6 +24,7 @@ object DiagnosticLog {
     private var logFile: File? = null
     @Volatile
     private var maxBytes: Long = DEFAULT_MAX_BYTES
+    private var currentBytes: Long = -1L
     @Volatile
     private var installed: Boolean = false
 
@@ -34,6 +35,7 @@ object DiagnosticLog {
     internal fun installToFile(file: File, maxSizeBytes: Long = DEFAULT_MAX_BYTES) {
         synchronized(lock) {
             logFile = file
+            currentBytes = -1L
             maxBytes = if (maxSizeBytes > 256L) maxSizeBytes else DEFAULT_MAX_BYTES
             if (!installed) {
                 val prev = Thread.getDefaultUncaughtExceptionHandler()
@@ -70,16 +72,24 @@ object DiagnosticLog {
     private fun writeLocked(target: File, limitBytes: Long, level: String, tag: String, message: String) {
         runCatching {
             target.parentFile?.mkdirs()
-            if (target.exists() && target.length() >= limitBytes) {
+            if (currentBytes < 0L) {
+                currentBytes = if (target.exists()) target.length() else 0L
+            }
+            if (currentBytes >= limitBytes) {
                 val backup = File(target.parentFile, "${target.name}.1")
                 if (backup.exists()) backup.delete()
                 target.renameTo(backup)
+                currentBytes = 0L
             }
             val fmt = utcFormatter.get() ?: SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
                 timeZone = TimeZone.getTimeZone("UTC")
             }
             val clean = message.replace('\r', ' ').replace('\n', ' ')
-            target.appendText("[${fmt.format(Date())}] $level [$tag] $clean\n")
+            val lineBytes = "[${fmt.format(Date())}] $level [$tag] $clean\n".toByteArray(Charsets.UTF_8)
+            java.io.FileOutputStream(target, true).use { it.write(lineBytes) }
+            currentBytes += lineBytes.size
+        }.onFailure {
+            currentBytes = -1L
         }
     }
 }

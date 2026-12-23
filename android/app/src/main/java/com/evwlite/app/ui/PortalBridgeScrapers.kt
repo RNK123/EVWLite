@@ -275,7 +275,6 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
         if (typeof cachedBitmovinPlayer.isDestroyed === 'function' && cachedBitmovinPlayer.isDestroyed()) {
           cachedBitmovinPlayer = null;
         } else {
-          cachedBitmovinPlayer.getDuration();
           return cachedBitmovinPlayer;
         }
       } catch (e) {
@@ -694,7 +693,9 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
 
   function autoClickWatch() {
     cancelTransientObservers();
+    let watchThrottleTimer = null;
     const stopWatch = () => {
+      if (watchThrottleTimer) { clearTimeout(watchThrottleTimer); watchThrottleTimer = null; }
       if (activeWatchObs) { activeWatchObs.disconnect(); activeWatchObs = null; }
       if (activeWatchTimer) { clearTimeout(activeWatchTimer); activeWatchTimer = null; }
     };
@@ -710,7 +711,13 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
     };
     if (tryClick()) return;
     const targetRoot = findEventDialog() || document.querySelector('main') || document.body;
-    const obs = new MutationObserver(() => { tryClick(); });
+    const obs = new MutationObserver(() => {
+      if (watchThrottleTimer) return;
+      watchThrottleTimer = setTimeout(() => {
+        watchThrottleTimer = null;
+        tryClick();
+      }, 120);
+    });
     activeWatchObs = obs;
     if (targetRoot) obs.observe(targetRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'aria-disabled', 'class'] });
     activeWatchTimer = setTimeout(stopWatch, 10000);

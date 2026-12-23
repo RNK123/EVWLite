@@ -169,9 +169,10 @@ class MainActivity : ComponentActivity() {
         }
 
         liveHolder = PersistentLiveWebViewHolder(
-            context = this,
+            context = applicationContext,
             onEnterFullscreen = { view, callback -> enterCustomFullscreen(view, callback) },
-            onExitFullscreen = { exitCustomFullscreen() }
+            onExitFullscreen = { exitCustomFullscreen() },
+            activityRef = java.lang.ref.WeakReference(this)
         )
 
         setContent {

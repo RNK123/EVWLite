@@ -55,6 +55,9 @@ private const val LIVE_PORTAL_URL = "https://live.evwsports.com/"
 
 private fun openInCustomTab(context: Context, url: String) {
     val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
+        if (context !is android.app.Activity) {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
         val extras = Bundle().apply {
             putBinder("android.support.customtabs.extra.SESSION", null)
         }
@@ -65,7 +68,7 @@ private fun openInCustomTab(context: Context, url: String) {
     runCatching { context.startActivity(intent) }
 }
 
-private val BLOCKED_HOSTS = hashSetOf(
+private val BLOCKED_HOSTS = arrayOf(
     "tidio.co",
     "google-analytics.com",
     "googletagmanager.com",
@@ -93,15 +96,19 @@ private val EMPTY_BYTES = ByteArray(0)
 internal fun matchesHostOrSubdomain(lowerHost: String, domain: String): Boolean =
     lowerHost == domain || (lowerHost.length > domain.length && lowerHost.endsWith(".$domain"))
 
-private fun matchesDomainSet(lowerHost: String, domains: Set<String>): Boolean {
-    var candidate = if (lowerHost.endsWith('.')) lowerHost.trimEnd('.') else lowerHost
-    if (candidate.isEmpty()) return false
-    while (true) {
-        if (domains.contains(candidate)) return true
-        val dot = candidate.indexOf('.')
-        if (dot < 0 || dot + 1 >= candidate.length) return false
-        candidate = candidate.substring(dot + 1)
+private fun matchesDomainSet(lowerHost: String, domains: Array<String>): Boolean {
+    var end = lowerHost.length
+    while (end > 0 && lowerHost[end - 1] == '.') end--
+    if (end == 0) return false
+    for (domain in domains) {
+        val dLen = domain.length
+        if (end == dLen) {
+            if (lowerHost.regionMatches(0, domain, 0, dLen, ignoreCase = false)) return true
+        } else if (end > dLen && lowerHost[end - dLen - 1] == '.') {
+            if (lowerHost.regionMatches(end - dLen, domain, 0, dLen, ignoreCase = false)) return true
+        }
     }
+    return false
 }
 
 private fun blockedTrackerResponse(host: String): WebResourceResponse? =
@@ -168,12 +175,14 @@ internal fun shouldBlockTrackerHost(rawHost: String): Boolean {
 class PersistentLiveWebViewHolder(
     private val context: Context,
     private val onEnterFullscreen: (View, WebChromeClient.CustomViewCallback) -> Unit,
-    private val onExitFullscreen: () -> Unit
+    private val onExitFullscreen: () -> Unit,
+    private val activityRef: java.lang.ref.WeakReference<android.app.Activity>? = null
 ) {
+    private val appContext: Context = context.applicationContext
     private val json = Json { ignoreUnknownKeys = true }
-    private val diskCache = DiskCache(context.applicationContext)
+    private val diskCache = DiskCache(appContext)
 
-    private val _catalog = MutableStateFlow(loadCachedCatalog())
+    private val _catalog = MutableStateFlow(PortalCatalog())
     val catalog: StateFlow<PortalCatalog> = _catalog.asStateFlow()
 
     private val _playerState = MutableStateFlow(PlayerState())
@@ -205,6 +214,15 @@ class PersistentLiveWebViewHolder(
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pendingCookieFlushJob = AtomicReference<Job?>(null)
     @Volatile private var currentPageHost: String? = null
+
+    init {
+        ioScope.launch {
+            val cached = loadCachedCatalog()
+            if (cached.sections.isNotEmpty() || cached.loggedIn || cached.authKnown) {
+                _catalog.compareAndSet(PortalCatalog(), cached)
+            }
+        }
+    }
 
     var webView: WebView? = null
         private set
@@ -310,7 +328,7 @@ class PersistentLiveWebViewHolder(
             (wv.parent as? ViewGroup)?.removeView(wv)
             return wv
         }
-        val hostContext = context
+        val hostContext = appContext
         val wv = WebView(hostContext).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -413,7 +431,7 @@ class PersistentLiveWebViewHolder(
                                     handledGoogle = true
                                     val target = webView?.url ?: LIVE_PORTAL_URL
                                     closePopup()
-                                    openInCustomTab(hostContext, target)
+                                    openInCustomTab(activityRef?.get() ?: appContext, target)
                                 }
                             }
                         }
@@ -579,12 +597,20 @@ class PersistentLiveWebViewHolder(
         _dialogState.value = PortalDialogState()
         _selectedTile.value = null
         _catalog.value = _catalog.value.copy(loggedIn = false, authKnown = true)
-        CookieManager.getInstance().removeAllCookies(null)
-        flushCookiesNow()
-        WebStorage.getInstance().deleteAllData()
-        webView?.clearCache(true)
-        webView?.loadUrl(LIVE_PORTAL_URL)
         _mode.value = PortalMode.CATALOG
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        CookieManager.getInstance().removeAllCookies {
+            ioScope.launch {
+                runCatching { CookieManager.getInstance().flush() }
+            }
+            mainHandler.post {
+                runCatching { WebStorage.getInstance().deleteAllData() }
+                webView?.let { wv ->
+                    wv.clearCache(true)
+                    wv.loadUrl(LIVE_PORTAL_URL)
+                }
+            }
+        }
     }
 
     fun destroy() {

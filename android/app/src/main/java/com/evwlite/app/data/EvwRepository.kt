@@ -8,27 +8,33 @@ import com.evwlite.app.model.EventDetail
 import com.evwlite.app.model.EventSummary
 import com.evwlite.app.model.RankingDivision
 import com.evwlite.app.model.ResultEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val WP_BASE_URL = "https://evwsports.com/wp-json/wp/v2"
-private const val DEFAULT_MAX_DIM = 1080
 private const val TRIM_INTERVAL_SAVES = 25
+private const val MAX_JSON_BYTES = 4 * 1024 * 1024
+private const val MAX_IMAGE_BYTES = 16 * 1024 * 1024
 
 internal fun computeInSampleSize(height: Int, width: Int, maxDim: Int): Int {
     if (height <= 0 || width <= 0 || maxDim <= 0) return 1
@@ -40,6 +46,21 @@ internal fun computeInSampleSize(height: Int, width: Int, maxDim: Int): Int {
 }
 
 class EvwRepository(context: Context) {
+    companion object {
+        const val DEFAULT_MAX_DIM = 1080
+    }
+
+    private class InFlightImage(
+        val deferred: CompletableDeferred<Bitmap?> = CompletableDeferred(),
+        val waiters: AtomicInteger = AtomicInteger(1),
+        @Volatile var job: Job? = null
+    )
+
+    private sealed class HttpFetchResult {
+        class Ok(val bytes: ByteArray, val etag: String?, val lastModified: String?) : HttpFetchResult()
+        data object NotModified : HttpFetchResult()
+    }
+
     private val cache = DiskCache(context.applicationContext)
     private val memImages = object : LruCache<String, Bitmap>(
         minOf((Runtime.getRuntime().maxMemory() / 1024 / 6).toInt(), 48 * 1024)
@@ -47,7 +68,7 @@ class EvwRepository(context: Context) {
         override fun sizeOf(key: String, value: Bitmap): Int =
             (value.allocationByteCount / 1024).coerceAtLeast(1)
     }
-    private val inFlightImages = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
+    private val inFlightImages = ConcurrentHashMap<String, InFlightImage>()
     private val decodeSemaphore = Semaphore(4)
     private val diskWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val imageSaveCount = AtomicInteger(0)
@@ -58,8 +79,17 @@ class EvwRepository(context: Context) {
     private val resultsMem = ConcurrentHashMap<String, Pair<Long, List<ResultEvent>>>()
     @Volatile private var athleteMediaMem: Pair<Long, Map<String, String>>? = null
 
+    fun close() {
+        diskWriteScope.cancel()
+    }
+
     fun clearMemoryCache() {
         memImages.evictAll()
+        eventsMem = null
+        eventDetailMem.clear()
+        rankingsMem = null
+        resultsMem.clear()
+        athleteMediaMem = null
     }
 
     private fun bitmapMemKey(url: String, maxDim: Int): String =
@@ -71,7 +101,29 @@ class EvwRepository(context: Context) {
             ?: if (maxDim < DEFAULT_MAX_DIM) memImages.get(url) else null
     }
 
-    private fun httpGetBytes(urlStr: String, bypassCache: Boolean = false): ByteArray {
+    private fun InputStream.readBytesCapped(maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val n = read(buf)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) {
+                throw IOException("HTTP response exceeds $maxBytes bytes")
+            }
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun httpGetConditional(
+        urlStr: String,
+        etag: String? = null,
+        lastModified: String? = null,
+        bypassCache: Boolean = false,
+        maxBytes: Int = MAX_JSON_BYTES
+    ): HttpFetchResult {
         val finalUrl = if (bypassCache) {
             val sep = if ('?' in urlStr) '&' else '?'
             "$urlStr${sep}_ts=${System.currentTimeMillis() / 1000L}"
@@ -87,23 +139,41 @@ class EvwRepository(context: Context) {
             if (bypassCache) {
                 setRequestProperty("Cache-Control", "no-cache")
                 setRequestProperty("Pragma", "no-cache")
+            } else {
+                if (!etag.isNullOrBlank()) setRequestProperty("If-None-Match", etag)
+                if (!lastModified.isNullOrBlank()) setRequestProperty("If-Modified-Since", lastModified)
             }
         }
-        return conn.useInputBytes()
+        return try {
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                runCatching { conn.inputStream?.close() }
+                return HttpFetchResult.NotModified
+            }
+            if (code !in 200..299) {
+                runCatching { conn.errorStream?.close() }
+                conn.disconnect()
+                throw IOException("HTTP $code")
+            }
+            val respEtag = conn.getHeaderField("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+            val respMod = conn.getHeaderField("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() }
+            // Do not call disconnect() on success so Android's HTTP/2 & Keep-Alive pool reuses the socket.
+            val bytes = conn.inputStream.use { it.readBytesCapped(maxBytes) }
+            HttpFetchResult.Ok(bytes, respEtag, respMod)
+        } catch (t: Throwable) {
+            runCatching { conn.disconnect() }
+            throw t
+        }
     }
 
-    private fun HttpURLConnection.useInputBytes(): ByteArray {
-        return try {
-            if (responseCode !in 200..299) {
-                runCatching { errorStream?.close() }
-                disconnect()
-                throw IOException("HTTP $responseCode")
-            }
-            // Do not call disconnect() on success so Android's HTTP/2 & Keep-Alive pool reuses the socket.
-            inputStream.use { it.readBytes() }
-        } catch (t: Throwable) {
-            runCatching { disconnect() }
-            throw t
+    private fun httpGetBytes(
+        urlStr: String,
+        bypassCache: Boolean = false,
+        maxBytes: Int = MAX_IMAGE_BYTES
+    ): ByteArray {
+        return when (val res = httpGetConditional(urlStr, bypassCache = bypassCache, maxBytes = maxBytes)) {
+            is HttpFetchResult.Ok -> res.bytes
+            HttpFetchResult.NotModified -> throw IOException("Unexpected HTTP 304")
         }
     }
 
@@ -123,26 +193,52 @@ class EvwRepository(context: Context) {
         readMem()?.let { (ts, value) ->
             if (!force && now - ts < maxAgeMs) return value
         }
-        val (cached, stale) = cache.loadText(cacheKey, maxAgeSeconds)
-        val cachedParsed = if (!force && cached != null) {
-            parse(cached).also {
-                if (isValid(it)) {
-                    writeMem(now to it)
-                    if (!stale) return it
-                    onCached?.invoke(it)
-                }
+        val entry = cache.loadEntry(cacheKey, maxAgeSeconds)
+        var reqEtag = entry.etag
+        var reqLastMod = entry.lastModified
+        val cachedParsed = if (!force && entry.text != null) {
+            val parsed = runCatching { parse(entry.text) }.getOrNull()
+            if (parsed != null && isValid(parsed)) {
+                writeMem(now to parsed)
+                if (!entry.stale) return parsed
+                onCached?.invoke(parsed)
+                parsed
+            } else {
+                cache.delete(cacheKey)
+                reqEtag = null
+                reqLastMod = null
+                null
             }
         } else null
-        val fresh = runCatching { String(httpGetBytes(url, bypassCache = force), Charsets.UTF_8) }.getOrNull()
-        if (fresh != null) {
-            val parsed = parse(fresh)
-            if (isValid(parsed)) {
-                cache.saveText(cacheKey, fresh)
-                writeMem(now to parsed)
-                return parsed
+        val fetchResult = runCatching {
+            httpGetConditional(
+                urlStr = url,
+                etag = if (cachedParsed != null) reqEtag else null,
+                lastModified = if (cachedParsed != null) reqLastMod else null,
+                bypassCache = force,
+                maxBytes = MAX_JSON_BYTES
+            )
+        }.getOrNull()
+        when (fetchResult) {
+            HttpFetchResult.NotModified -> {
+                if (cachedParsed != null) {
+                    cache.touch(cacheKey)
+                    writeMem(now to cachedParsed)
+                    return cachedParsed
+                }
             }
+            is HttpFetchResult.Ok -> {
+                val fresh = String(fetchResult.bytes, Charsets.UTF_8)
+                val parsed = runCatching { parse(fresh) }.getOrNull()
+                if (parsed != null && isValid(parsed)) {
+                    cache.saveText(cacheKey, fresh, fetchResult.etag, fetchResult.lastModified)
+                    writeMem(now to parsed)
+                    return parsed
+                }
+            }
+            null -> Unit
         }
-        return cachedParsed ?: cached?.let(parse)
+        return cachedParsed
     }
 
     suspend fun getEventsList(
@@ -230,19 +326,44 @@ class EvwRepository(context: Context) {
         val results = coroutineScope {
             reqs.map { (key, url) ->
                 async {
-                    val (cached, stale) = cache.loadText(key, 86400)
-                    if (!force && !stale && cached != null) {
-                        return@async EvwParsers.parseAthleteMediaJson(cached)
-                    }
-                    val fresh = runCatching { String(httpGetBytes(url, bypassCache = force), Charsets.UTF_8) }.getOrNull()
-                    if (fresh != null) {
-                        val parsed = EvwParsers.parseAthleteMediaJson(fresh)
-                        if (parsed.isNotEmpty()) {
-                            cache.saveText(key, fresh)
-                            return@async parsed
+                    val entry = cache.loadEntry(key, 86400)
+                    val cachedParsed = if (!force && entry.text != null) {
+                        val parsed = runCatching { EvwParsers.parseAthleteMediaJson(entry.text) }.getOrNull()
+                        if (parsed != null && parsed.isNotEmpty()) {
+                            if (!entry.stale) return@async parsed
+                            parsed
+                        } else {
+                            cache.delete(key)
+                            null
                         }
+                    } else null
+                    val fetchRes = runCatching {
+                        httpGetConditional(
+                            urlStr = url,
+                            etag = if (cachedParsed != null) entry.etag else null,
+                            lastModified = if (cachedParsed != null) entry.lastModified else null,
+                            bypassCache = force,
+                            maxBytes = MAX_JSON_BYTES
+                        )
+                    }.getOrNull()
+                    when (fetchRes) {
+                        HttpFetchResult.NotModified -> {
+                            if (cachedParsed != null) {
+                                cache.touch(key)
+                                return@async cachedParsed
+                            }
+                        }
+                        is HttpFetchResult.Ok -> {
+                            val fresh = String(fetchRes.bytes, Charsets.UTF_8)
+                            val parsed = runCatching { EvwParsers.parseAthleteMediaJson(fresh) }.getOrNull()
+                            if (parsed != null && parsed.isNotEmpty()) {
+                                cache.saveText(key, fresh, fetchRes.etag, fetchRes.lastModified)
+                                return@async parsed
+                            }
+                        }
+                        null -> Unit
                     }
-                    cached?.let(EvwParsers::parseAthleteMediaJson) ?: emptyMap()
+                    cachedParsed ?: emptyMap()
                 }
             }.awaitAll()
         }
@@ -276,58 +397,84 @@ class EvwRepository(context: Context) {
 
     suspend fun loadBitmap(url: String, maxDim: Int = DEFAULT_MAX_DIM): Bitmap? {
         if (url.isEmpty()) return null
+        getCachedBitmap(url, maxDim)?.let { return it }
+
         val memKey = bitmapMemKey(url, maxDim)
-        memImages.get(memKey)?.let { return it }
-
-        inFlightImages[memKey]?.let { return it.await() }
-        val deferred = CompletableDeferred<Bitmap?>()
-        val existing = inFlightImages.putIfAbsent(memKey, deferred)
-        if (existing != null) {
-            return existing.await()
-        }
-
-        val lower = url.lowercase()
-        val useRgb565 = lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
-            lower.contains(".jpg?") || lower.contains(".jpeg?")
-
-        diskWriteScope.launch {
-            try {
-                val file = cache.imageFile(url)
-                if (file.exists()) {
-                    val decoded = decodeSemaphore.withPermit {
-                        decodeSampledBitmap(file, useRgb565, maxDim)
+        while (true) {
+            val existing = inFlightImages[memKey]
+            if (existing != null) {
+                existing.waiters.incrementAndGet()
+                return try {
+                    existing.deferred.await()
+                } catch (e: CancellationException) {
+                    if (existing.waiters.decrementAndGet() <= 0) {
+                        inFlightImages.remove(memKey, existing)
+                        existing.job?.cancel()
                     }
-                    if (decoded != null) {
-                        memImages.put(memKey, decoded)
-                        deferred.complete(decoded)
-                        return@launch
+                    throw e
+                }
+            }
+            val flight = InFlightImage()
+            if (inFlightImages.putIfAbsent(memKey, flight) == null) {
+                val lower = url.lowercase()
+                val useRgb565 = lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
+                    lower.contains(".jpg?") || lower.contains(".jpeg?")
+
+                flight.job = diskWriteScope.launch {
+                    try {
+                        val file = cache.imageFile(url)
+                        if (file.exists()) {
+                            val decoded = decodeSemaphore.withPermit {
+                                decodeSampledBitmap(file, useRgb565, maxDim)
+                            }
+                            if (decoded != null) {
+                                memImages.put(memKey, decoded)
+                                flight.deferred.complete(decoded)
+                                return@launch
+                            }
+                        }
+                        val bytes = runCatching {
+                            httpGetBytes(url, maxBytes = MAX_IMAGE_BYTES)
+                        }.getOrNull()
+                        if (bytes == null) {
+                            flight.deferred.complete(null)
+                            return@launch
+                        }
+                        val decoded = decodeSemaphore.withPermit {
+                            decodeSampledBitmap(bytes, useRgb565, maxDim)
+                        }
+                        if (decoded != null) {
+                            memImages.put(memKey, decoded)
+                        }
+                        // Complete waiters before persisting to flash so UI renders immediately.
+                        flight.deferred.complete(decoded)
+                        if (decoded != null) {
+                            diskWriteScope.launch {
+                                cache.saveBytes(file, bytes)
+                                if (imageSaveCount.incrementAndGet() % TRIM_INTERVAL_SAVES == 0) {
+                                    cache.trimImageCacheIfNeeded()
+                                }
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        flight.deferred.cancel(e)
+                        throw e
+                    } catch (_: Throwable) {
+                        flight.deferred.complete(null)
+                    } finally {
+                        inFlightImages.remove(memKey, flight)
                     }
                 }
-                val bytes = runCatching { httpGetBytes(url) }.getOrNull()
-                if (bytes == null) {
-                    deferred.complete(null)
-                    return@launch
-                }
-                val decoded = decodeSemaphore.withPermit {
-                    decodeSampledBitmap(bytes, useRgb565, maxDim)
-                }
-                if (decoded != null) {
-                    memImages.put(memKey, decoded)
-                }
-                // Complete waiters before persisting to flash so UI renders immediately.
-                deferred.complete(decoded)
-                if (decoded != null) {
-                    cache.saveBytes(file, bytes)
-                    if (imageSaveCount.incrementAndGet() % TRIM_INTERVAL_SAVES == 0) {
-                        cache.trimImageCacheIfNeeded()
+                return try {
+                    flight.deferred.await()
+                } catch (e: CancellationException) {
+                    if (flight.waiters.decrementAndGet() <= 0) {
+                        inFlightImages.remove(memKey, flight)
+                        flight.job?.cancel()
                     }
+                    throw e
                 }
-            } catch (_: Throwable) {
-                deferred.complete(null)
-            } finally {
-                inFlightImages.remove(memKey, deferred)
             }
         }
-        return deferred.await()
     }
 }

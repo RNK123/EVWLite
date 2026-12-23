@@ -347,7 +347,8 @@ class AppUpdater(private val context: Context) {
         url: String,
         appVersion: String,
         apiJson: Boolean,
-        acceptGzip: Boolean = apiJson
+        acceptGzip: Boolean = apiJson,
+        ifNoneMatch: String? = null
     ): HttpURLConnection {
         var currentUrl = url
         val maxRedirects = 5
@@ -367,6 +368,9 @@ class AppUpdater(private val context: Context) {
                 if (apiJson) {
                     setRequestProperty("Accept", "application/vnd.github+json")
                     setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                    if (!ifNoneMatch.isNullOrBlank()) {
+                        setRequestProperty("If-None-Match", ifNoneMatch)
+                    }
                 }
             }
             val code = conn.responseCode
@@ -402,6 +406,9 @@ class AppUpdater(private val context: Context) {
         }
     }
 
+    @Volatile private var cachedReleaseEtag: String? = null
+    @Volatile private var cachedReleaseJson: String? = null
+
     suspend fun checkForUpdates(currentVersion: String, userInitiated: Boolean) {
         runUpdateCheck(
             stateFlow = _state,
@@ -409,11 +416,25 @@ class AppUpdater(private val context: Context) {
             userInitiated = userInitiated
         ) { url, cleanCurrent ->
             withContext(Dispatchers.IO) {
-                val conn = openGitHubConnection(url, cleanCurrent, apiJson = true)
+                val prevEtag = cachedReleaseEtag
+                val prevJson = cachedReleaseJson
+                val conn = openGitHubConnection(
+                    url = url,
+                    appVersion = cleanCurrent,
+                    apiJson = true,
+                    ifNoneMatch = if (prevJson != null) prevEtag else null
+                )
                 try {
                     val status = conn.responseCode
+                    if (status == HttpURLConnection.HTTP_NOT_MODIFIED && prevJson != null) {
+                        return@withContext HttpURLConnection.HTTP_OK to prevJson
+                    }
                     val stream = openDecodedStream(conn, status)
                     val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    if (status in 200..299 && text.isNotEmpty()) {
+                        cachedReleaseEtag = conn.getHeaderField("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+                        cachedReleaseJson = text
+                    }
                     status to text
                 } finally {
                     conn.disconnect()
@@ -491,7 +512,7 @@ class AppUpdater(private val context: Context) {
                     }
                     val total = conn.contentLengthLong.takeIf { it > 0L } ?: apkAsset.size
                     val digest = MessageDigest.getInstance("SHA-256")
-                    val buf = ByteArray(16 * 1024)
+                    val buf = ByteArray(64 * 1024)
                     var readTotal = 0L
                     var lastEmitMs = 0L
 
@@ -516,7 +537,6 @@ class AppUpdater(private val context: Context) {
                                     _state.value = UpdateState.Downloading(release, progress, readTotal, total)
                                 }
                             }
-                            output.flush()
                         }
                     }
                     UpdateVersionUtils.bytesToHex(digest.digest())

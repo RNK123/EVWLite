@@ -13,9 +13,28 @@ class DiskCache(context: Context) {
     private val imgDir = File(context.cacheDir, "evwlite_img").apply { mkdirs() }
     private val sha256Local = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
 
-    fun saveText(key: String, text: String) {
-        val target = File(jsonDir, "${key.replace('/', '_')}.cache")
+    data class CacheEntry(
+        val text: String?,
+        val stale: Boolean,
+        val etag: String? = null,
+        val lastModified: String? = null
+    )
+
+    private fun cacheFile(key: String): File = File(jsonDir, "${key.replace('/', '_')}.cache")
+    private fun metaFile(key: String): File = File(jsonDir, "${key.replace('/', '_')}.meta")
+
+    fun saveText(key: String, text: String, etag: String? = null, lastModified: String? = null) {
+        val target = cacheFile(key)
         saveBytes(target, text.toByteArray(Charsets.UTF_8))
+        val meta = metaFile(key)
+        val cleanEtag = etag?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanMod = lastModified?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanEtag != null || cleanMod != null) {
+            val payload = "${cleanEtag.orEmpty()}\n${cleanMod.orEmpty()}"
+            saveBytes(meta, payload.toByteArray(Charsets.UTF_8))
+        } else {
+            runCatching { if (meta.exists()) meta.delete() }
+        }
     }
 
     fun saveBytes(target: File, bytes: ByteArray) {
@@ -30,14 +49,41 @@ class DiskCache(context: Context) {
         }.onFailure { tmp.delete() }
     }
 
-    fun loadText(key: String, maxAgeSeconds: Long): Pair<String?, Boolean> {
-        val f = File(jsonDir, "${key.replace('/', '_')}.cache")
+    fun loadEntry(key: String, maxAgeSeconds: Long): CacheEntry {
+        val f = cacheFile(key)
         val lastMod = f.lastModified()
-        if (lastMod == 0L) return null to true
+        if (lastMod == 0L) return CacheEntry(null, true)
         val ageSec = (System.currentTimeMillis() - lastMod) / 1000L
         val stale = ageSec > maxAgeSeconds
         val content = runCatching { f.readText(Charsets.UTF_8) }.getOrNull()
-        return content to stale
+        val meta = metaFile(key)
+        var etag: String? = null
+        var modifiedHeader: String? = null
+        if (meta.isFile) {
+            val lines = runCatching { meta.readLines(Charsets.UTF_8) }.getOrNull()
+            if (lines != null) {
+                etag = lines.getOrNull(0)?.trim()?.takeIf { it.isNotEmpty() }
+                modifiedHeader = lines.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+            }
+        }
+        return CacheEntry(content, stale, etag, modifiedHeader)
+    }
+
+    fun loadText(key: String, maxAgeSeconds: Long): Pair<String?, Boolean> {
+        val entry = loadEntry(key, maxAgeSeconds)
+        return entry.text to entry.stale
+    }
+
+    fun touch(key: String) {
+        runCatching {
+            val f = cacheFile(key)
+            if (f.exists()) f.setLastModified(System.currentTimeMillis())
+        }
+    }
+
+    fun delete(key: String) {
+        runCatching { cacheFile(key).delete() }
+        runCatching { metaFile(key).delete() }
     }
 
     fun imageFile(url: String): File {

@@ -95,6 +95,7 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
     },
     clickDialogAction(actionIdx) {
       const dlg = findEventDialog();
+      if (!dlg) return false;
       const btns = getDialogActionButtons(dlg);
       const btn = btns[actionIdx];
       if (btn) { btn.click(); return true; }
@@ -224,7 +225,16 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
       if (bp) {
         try {
           const bpLive = typeof bp.isLive === 'function' && !!bp.isLive();
-          if (!bpLive) {
+          if (bpLive && typeof bp.timeShift === 'function' && typeof bp.getTimeShift === 'function' && typeof bp.getMaxTimeShift === 'function') {
+            const maxShift = bp.getMaxTimeShift();
+            const liveTarget = (isFinite(maxShift) && maxShift < 0)
+              ? Math.max(maxShift, Math.min(0, target - (info.duration > 0 ? info.duration : 0)))
+              : 0;
+            if (isFinite(liveTarget)) {
+              bp.timeShift(liveTarget);
+              return;
+            }
+          } else if (!bpLive) {
             const bpDur = bp.getDuration();
             const bpMax = (isFinite(bpDur) && bpDur > 2.0) ? bpDur - 2.0 : (isFinite(bpDur) ? bpDur : maxEnd);
             const bpTarget = (isFinite(bpDur) && bpDur > 0) ? Math.max(0, Math.min(bpMax, relSec)) : target;
@@ -378,8 +388,38 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
   let lastPl = '';
   let lastPlKey = '';
   let lastDlg = '';
+  let domDirty = true;
+  let domObserverInstalled = false;
+  let playerDirty = true;
+  let lastCatObj = null;
+  let lastDlgObj = null;
+  const hookedDirtyVideos = new WeakSet();
   let pollingPaused = false;
   let pushTimer = null;
+
+  function installDomDirtyObserver() {
+    if (domObserverInstalled || !document.body || typeof MutationObserver === 'undefined') return;
+    domObserverInstalled = true;
+    const obs = new MutationObserver(() => { domDirty = true; });
+    obs.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class', 'src', 'style', 'disabled', 'aria-disabled', 'open']
+    });
+  }
+
+  function ensurePlayerDirtyHooks(v) {
+    if (!v || hookedDirtyVideos.has(v)) return;
+    hookedDirtyVideos.add(v);
+    const mark = () => { playerDirty = true; };
+    for (const ev of ['play', 'pause', 'seeking', 'seeked', 'ratechange', 'volumechange', 'loadedmetadata', 'error', 'waiting', 'playing']) {
+      v.addEventListener(ev, mark, { passive: true });
+    }
+  }
+
+  installDomDirtyObserver();
+
   function playerStateKey(ps) {
     return (ps.hasVideo ? '1' : '0') + '|' + (ps.paused ? '1' : '0') + '|' + (ps.buffering ? '1' : '0') + '|' +
       ps.currentTime + '|' + ps.duration + '|' + (ps.isLive ? '1' : '0') + '|' + (ps.muted ? '1' : '0') + '|' +
@@ -387,24 +427,35 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
   }
   function pushUpdates() {
     if (!window.EvwNative) return;
+    installDomDirtyObserver();
     withTickDocs(() => {
       if (document.body && !document.body.classList.contains('evwlite-player-only')) {
-        const cat = JSON.stringify(scrapeCatalog());
-        if (cat !== lastCat) {
-          lastCat = cat;
-          window.EvwNative.onCatalogJson(cat);
-        }
-        if (window.EvwNative.onDialogJson) {
-          const dlg = JSON.stringify(scrapeDialogState());
-          if (dlg !== lastDlg) {
-            lastDlg = dlg;
-            window.EvwNative.onDialogJson(dlg);
+        if (domDirty || !lastCatObj || !lastDlgObj) {
+          lastCatObj = scrapeCatalog();
+          const cat = JSON.stringify(lastCatObj);
+          if (cat !== lastCat) {
+            lastCat = cat;
+            window.EvwNative.onCatalogJson(cat);
           }
+          if (window.EvwNative.onDialogJson) {
+            lastDlgObj = scrapeDialogState();
+            const dlg = JSON.stringify(lastDlgObj);
+            if (dlg !== lastDlg) {
+              lastDlg = dlg;
+              window.EvwNative.onDialogJson(dlg);
+            }
+          } else {
+            lastDlgObj = {};
+          }
+          domDirty = false;
         }
       }
+      const v = activeVideo();
+      if (v) ensurePlayerDirtyHooks(v);
       const ps = scrapePlayerState();
       const plKey = playerStateKey(ps);
-      if (plKey !== lastPlKey) {
+      if (playerDirty || plKey !== lastPlKey) {
+        playerDirty = false;
         lastPlKey = plKey;
         const pl = JSON.stringify(ps);
         if (pl !== lastPl) {
@@ -446,6 +497,7 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
     initObserver.disconnect();
   };
   const initObserver = new MutationObserver(() => {
+    domDirty = true;
     if (document.querySelector('div.schedule-carousel button.schedule-tile')) {
       clearTimeout(obsTimer);
       obsTimer = setTimeout(() => {

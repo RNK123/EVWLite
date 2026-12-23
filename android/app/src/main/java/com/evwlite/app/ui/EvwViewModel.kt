@@ -26,6 +26,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val EVENTS_TTL_MS = 300_000L
+private const val RANKINGS_TTL_MS = 900_000L
+private const val RESULTS_TTL_MS = 300_000L
+private const val MEDIA_TTL_MS = 86_400_000L
+
 data class AthletePhotoIndex(
     val byKey: Map<String, String> = emptyMap(),
     val byLastInit: Map<String, String> = emptyMap()
@@ -143,14 +148,23 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
     private val _resultsLoading = MutableStateFlow(false)
     val resultsLoading: StateFlow<Boolean> = _resultsLoading.asStateFlow()
 
-    private val eventsLoaded = AtomicBoolean(false)
-    private val rankingsLoaded = AtomicBoolean(false)
-    private val resultsLoaded = AtomicBoolean(false)
+    private val eventsInFlight = AtomicBoolean(false)
+    private val rankingsInFlight = AtomicBoolean(false)
+    private val resultsInFlight = AtomicBoolean(false)
+    @Volatile private var eventsLastSuccessMs = 0L
+    @Volatile private var rankingsLastSuccessMs = 0L
+    @Volatile private var resultsLastSuccessMs = 0L
+    @Volatile private var mediaLastSuccessMs = 0L
     private val prefetchedSecondary = AtomicBoolean(false)
     @Volatile private var selectEventJob: Job? = null
     @Volatile private var rebuildIndicesJob: Job? = null
     @Volatile private var selectedEventId: Int? = null
     private val activeResultsLoads = AtomicInteger(0)
+
+    override fun onCleared() {
+        super.onCleared()
+        repo.close()
+    }
 
     fun prefetchSecondaryTabs() {
         if (!prefetchedSecondary.compareAndSet(false, true)) return
@@ -160,24 +174,37 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun ensureEventsLoaded() {
-        if (eventsLoaded.compareAndSet(false, true)) {
+        val now = System.currentTimeMillis()
+        val stale = _events.value.isEmpty() || now - eventsLastSuccessMs >= EVENTS_TTL_MS
+        if (stale && eventsInFlight.compareAndSet(false, true)) {
             loadEvents()
         }
     }
 
     fun ensureRankingsLoaded() {
-        if (rankingsLoaded.compareAndSet(false, true)) {
+        val now = System.currentTimeMillis()
+        val stale = _rankings.value.isEmpty() || now - rankingsLastSuccessMs >= RANKINGS_TTL_MS
+        if (stale && rankingsInFlight.compareAndSet(false, true)) {
             loadRankings()
         }
     }
 
     fun ensureResultsLoaded() {
-        if (resultsLoaded.compareAndSet(false, true)) {
+        val now = System.currentTimeMillis()
+        val hasAnyResults = _evwResults.value.isNotEmpty() || _kottResults.value.isNotEmpty()
+        val stale = !hasAnyResults || now - resultsLastSuccessMs >= RESULTS_TTL_MS
+        if (stale && resultsInFlight.compareAndSet(false, true)) {
             loadResults("EVW")
             loadResults("KOTT")
-            viewModelScope.launch {
-                athleteMedia = repo.getAthleteMedia()
-                rebuildPhotoAndWeightIndices()
+            if (athleteMedia.isEmpty() || now - mediaLastSuccessMs >= MEDIA_TTL_MS) {
+                viewModelScope.launch {
+                    val fetched = repo.getAthleteMedia()
+                    if (fetched.isNotEmpty()) {
+                        athleteMedia = fetched
+                        mediaLastSuccessMs = System.currentTimeMillis()
+                        rebuildPhotoAndWeightIndices()
+                    }
+                }
             }
         }
     }
@@ -185,6 +212,7 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
     private fun rebuildPhotoAndWeightIndices() {
         rebuildIndicesJob?.cancel()
         rebuildIndicesJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(50)
             val divs = _rankings.value
             val media = athleteMedia
             val (idx, weights) = withContext(Dispatchers.Default) {
@@ -235,11 +263,13 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (list.isNotEmpty()) {
+                eventsLastSuccessMs = System.currentTimeMillis()
                 _events.value = list
                 val targetId = selectedEventId?.takeIf { id -> list.any { it.id == id } } ?: list.first().id
                 selectEvent(targetId, force)
             }
         } finally {
+            eventsInFlight.set(false)
             _eventsLoading.value = false
         }
     }
@@ -276,6 +306,7 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (res.isNotEmpty()) {
+                rankingsLastSuccessMs = System.currentTimeMillis()
                 val changed = res != _rankings.value
                 _rankings.value = res
                 if (changed || !rebuilt) {
@@ -283,6 +314,7 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         } finally {
+            rankingsInFlight.set(false)
             _rankingsLoading.value = false
         }
     }
@@ -296,10 +328,14 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
                 else if (promo != "KOTT" && _evwResults.value.isEmpty()) _evwResults.value = cached
             }
             if (res.isNotEmpty()) {
+                resultsLastSuccessMs = System.currentTimeMillis()
                 if (promo == "KOTT") _kottResults.value = res else _evwResults.value = res
             }
         } finally {
             val remaining = activeResultsLoads.decrementAndGet().coerceAtLeast(0)
+            if (remaining == 0) {
+                resultsInFlight.set(false)
+            }
             _resultsLoading.value = remaining > 0
         }
     }

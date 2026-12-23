@@ -143,6 +143,12 @@ class PortalHostFilterAndBridgeTest {
             "setRate(",
             "jumpToLive()",
             "setPollingPaused(",
+            "installDomDirtyObserver()",
+            "ensurePlayerDirtyHooks(",
+            "if (!dlg) return false;",
+            "bp.getMaxTimeShift()",
+            "bp.timeShift(liveTarget)",
+            "watchThrottleTimer",
             "evwlite-player-only",
             "evwlite-fit-cover"
         )
