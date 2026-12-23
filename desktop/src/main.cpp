@@ -36,7 +36,7 @@ int main(int argc, char* argv[]) {
     app.setApplicationVersion(QStringLiteral(EVWLITE_APP_VERSION));
     app.setDesktopFileName(QStringLiteral("evwlite"));
     QIcon appIcon = QIcon::fromTheme(QStringLiteral("evwlite"));
-    if (appIcon.pixmap(64, 64).isNull()) {
+    if (appIcon.isNull()) {
         appIcon = QIcon(QStringLiteral(":/icons/evwlite.png"));
     }
     app.setWindowIcon(appIcon);

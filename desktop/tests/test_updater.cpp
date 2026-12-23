@@ -145,6 +145,22 @@ int main() {
     CHECK(evw::parseSha256ForAsset(sums, QStringLiteral("EVWLite-1.2.0-android.apk")).isEmpty());
     CHECK(evw::parseSha256ForAsset(sums, QStringLiteral("missing.bin")).isEmpty());
 
+    // 5. Unsafe version / asset name rejection & prerelease gating
+    CHECK(!evw::isSafeReleaseAssetName(QStringLiteral("../1.0")));
+    CHECK(!evw::isSafeReleaseAssetName(QStringLiteral("1.0/foo")));
+    CHECK(!evw::isSafeReleaseAssetName(QStringLiteral("1.0\\bar")));
+    CHECK(evw::isSafeReleaseAssetName(QStringLiteral("1.2.3")));
+
+    const QByteArray preJson = R"JSON({
+        "tag_name": "v2.0.0-beta.1",
+        "draft": false,
+        "prerelease": true,
+        "assets": []
+    })JSON";
+    const evw::ReleaseInfo preRel = evw::parseGitHubReleaseJson(preJson);
+    CHECK(preRel.prerelease);
+    CHECK(!preRel.valid());
+
     std::printf("EVWLite AppUpdater tests passed!\n");
     return 0;
 }

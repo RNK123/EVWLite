@@ -40,7 +40,7 @@ struct ReleaseInfo {
     QVector<ReleaseAsset> assets;
 
     bool valid() const {
-        return !version.isEmpty() && !draft;
+        return !version.isEmpty() && !draft && !prerelease;
     }
 };
 

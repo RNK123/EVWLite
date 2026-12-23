@@ -19,11 +19,20 @@ namespace {
 
 std::mutex g_mutex;
 QString g_logPath;
+QString g_logDir;
+bool g_dirCreated = false;
+qint64 g_cachedSize = -1;
 qint64 g_maxBytes = 128 * 1024;
 QtMessageHandler g_prevQtHandler = nullptr;
 std::terminate_handler g_prevTerminate = nullptr;
 bool g_installed = false;
 thread_local bool g_inQtMessageHandler = false;
+
+void resetCacheLocked(const QString& path) {
+    g_logDir = path.isEmpty() ? QString() : QFileInfo(path).absolutePath();
+    g_dirCreated = false;
+    g_cachedSize = -1;
+}
 
 struct ReentrancyGuard {
     bool active = false;
@@ -39,26 +48,42 @@ struct ReentrancyGuard {
 
 void writeLineLocked(const QString& path, qint64 maxBytes, const QString& level, const QString& tag, const QString& msg) {
     if (path.isEmpty()) return;
-    const QFileInfo fi(path);
-    QDir().mkpath(fi.absolutePath());
+    const QString dir = QFileInfo(path).absolutePath();
+    if (dir != g_logDir) {
+        g_logDir = dir;
+        g_dirCreated = false;
+        g_cachedSize = -1;
+    }
+    if (!g_dirCreated) {
+        if (QDir().mkpath(g_logDir)) {
+            g_dirCreated = true;
+        }
+    }
+    if (g_cachedSize < 0) {
+        g_cachedSize = QFileInfo(path).size();
+    }
 
-    if (fi.exists() && fi.size() >= maxBytes) {
+    if (g_cachedSize >= maxBytes) {
         const QString backup = path + QStringLiteral(".1");
         QFile::remove(backup);
         QFile::rename(path, backup);
+        g_cachedSize = 0;
     }
 
     QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Append)) {
         return;
     }
     QString clean = msg;
     clean.replace(QLatin1Char('\r'), QLatin1Char(' '));
     clean.replace(QLatin1Char('\n'), QLatin1Char(' '));
     const QString ts = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
-    QTextStream out(&file);
-    out << '[' << ts << "] " << level << " [" << tag << "] " << clean << '\n';
-    out.flush();
+    const QString line = QStringLiteral("[%1] %2 [%3] %4\n").arg(ts, level, tag, clean);
+    const QByteArray bytes = line.toUtf8();
+    const qint64 written = file.write(bytes);
+    if (written > 0) {
+        g_cachedSize += written;
+    }
 }
 
 void qtMessageHandler(QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
@@ -121,7 +146,11 @@ QString defaultLogPath() {
 
 void install(const QString& customLogPath, qint64 maxBytes) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    g_logPath = customLogPath.isEmpty() ? defaultLogPath() : customLogPath;
+    const QString newPath = customLogPath.isEmpty() ? defaultLogPath() : customLogPath;
+    if (newPath != g_logPath) {
+        g_logPath = newPath;
+        resetCacheLocked(g_logPath);
+    }
     g_maxBytes = maxBytes > 256 ? maxBytes : 128 * 1024;
     if (!g_installed) {
         g_prevQtHandler = qInstallMessageHandler(qtMessageHandler);
@@ -140,12 +169,16 @@ void uninstall() {
         g_installed = false;
     }
     g_logPath.clear();
+    resetCacheLocked(g_logPath);
 }
 
 void record(const QString& level, const QString& tag, const QString& message) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    const QString path = g_logPath.isEmpty() ? defaultLogPath() : g_logPath;
-    writeLineLocked(path, g_maxBytes, level, tag, message);
+    if (g_logPath.isEmpty()) {
+        g_logPath = defaultLogPath();
+        resetCacheLocked(g_logPath);
+    }
+    writeLineLocked(g_logPath, g_maxBytes, level, tag, message);
 }
 
 QStringList readRecent(int maxLines, const QString& customLogPath) {

@@ -199,6 +199,7 @@ inline QString playerEnhancerBridgeJs() {
     },
     clickDialogAction(actionIdx) {
       const dlg = findEventDialog();
+      if (!dlg) return false;
       const btn = getDialogActionButtons(dlg)[actionIdx];
       if (btn) { btn.click(); return true; }
       return false;
@@ -324,7 +325,15 @@ inline QString playerEnhancerBridgeJs() {
       if (bp) {
         try {
           const bpLive = typeof bp.isLive === 'function' && !!bp.isLive();
-          if (!bpLive) {
+          if (bpLive) {
+            if (typeof bp.timeShift === 'function' && typeof bp.getTimeShift === 'function') {
+              const curShift = bp.getTimeShift();
+              if (isFinite(curShift)) {
+                bp.timeShift(curShift + (target - info.currentTime));
+                return;
+              }
+            }
+          } else {
             const bpDur = bp.getDuration();
             const bpMax = (isFinite(bpDur) && bpDur > 2.0) ? bpDur - 2.0 : (isFinite(bpDur) ? bpDur : maxEnd);
             const bpTarget = (isFinite(bpDur) && bpDur > 0) ? Math.max(0, Math.min(bpMax, relSec)) : target;

@@ -84,14 +84,37 @@ void TrackerBlocker::interceptRequest(QWebEngineUrlRequestInfo& info) {
 void configureChromiumFlags() {
     QStringList flags;
     const QByteArray existing = qgetenv("QTWEBENGINE_CHROMIUM_FLAGS");
+    const QStringList requiredFeatures = {
+        QStringLiteral("VaapiVideoDecoder"),
+        QStringLiteral("VaapiVideoDecodeLinuxGL"),
+        QStringLiteral("CanvasOopRasterization"),
+    };
+    bool mergedEnableFeatures = false;
     if (!existing.isEmpty()) {
-        flags.append(QString::fromLocal8Bit(existing));
+        const QStringList existingTokens = QString::fromLocal8Bit(existing)
+            .split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        for (const QString& tok : existingTokens) {
+            if (tok.startsWith(QLatin1String("--enable-features="))) {
+                QStringList feats = tok.mid(18).split(QLatin1Char(','), Qt::SkipEmptyParts);
+                for (const QString& reqFeat : requiredFeatures) {
+                    if (!feats.contains(reqFeat)) {
+                        feats.append(reqFeat);
+                    }
+                }
+                flags.append(QStringLiteral("--enable-features=%1").arg(feats.join(QLatin1Char(','))));
+                mergedEnableFeatures = true;
+            } else {
+                flags.append(tok);
+            }
+        }
     }
     flags << QStringLiteral("--enable-gpu-rasterization")
           << QStringLiteral("--ignore-gpu-blocklist")
-          << QStringLiteral("--disable-background-timer-throttling")
-          << QStringLiteral("--enable-features=VaapiVideoDecoder,VaapiVideoDecodeLinuxGL,CanvasOopRasterization")
-          << QStringLiteral("--enable-zero-copy")
+          << QStringLiteral("--disable-background-timer-throttling");
+    if (!mergedEnableFeatures) {
+        flags << QStringLiteral("--enable-features=%1").arg(requiredFeatures.join(QLatin1Char(',')));
+    }
+    flags << QStringLiteral("--enable-zero-copy")
           << QStringLiteral("--enable-accelerated-video-decode")
           << QStringLiteral("--enable-native-gpu-memory-buffers")
           << QStringLiteral("--enable-smooth-scrolling");
@@ -150,22 +173,17 @@ void EvwWebPage::javaScriptConsoleMessage(JavaScriptConsoleMessageLevel level,
                                           int lineNumber,
                                           const QString& sourceID) {
     if (level == QWebEnginePage::ErrorMessageLevel) {
-        static QString s_lastMsg;
-        static qint64 s_lastMsgMs = 0;
-        static qint64 s_windowStartMs = 0;
-        static int s_countInWindow = 0;
-
         const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
         const QString formatted = QStringLiteral("%1:%2 %3").arg(sourceID).arg(lineNumber).arg(message);
-        const bool isConsecutiveDup = (formatted == s_lastMsg && (nowMs - s_lastMsgMs) < 5000);
-        if (nowMs - s_windowStartMs >= 1000) {
-            s_windowStartMs = nowMs;
-            s_countInWindow = 0;
+        const bool isConsecutiveDup = (formatted == m_lastConsoleMsg && (nowMs - m_lastConsoleMsgMs) < 5000);
+        if (nowMs - m_consoleWindowStartMs >= 1000) {
+            m_consoleWindowStartMs = nowMs;
+            m_consoleCountInWindow = 0;
         }
-        if (!isConsecutiveDup && s_countInWindow < 5) {
-            s_lastMsg = formatted;
-            s_lastMsgMs = nowMs;
-            ++s_countInWindow;
+        if (!isConsecutiveDup && m_consoleCountInWindow < 5) {
+            m_lastConsoleMsg = formatted;
+            m_lastConsoleMsgMs = nowMs;
+            ++m_consoleCountInWindow;
             evw::DiagnosticLogger::record(
                 QStringLiteral("ERROR"),
                 QStringLiteral("webengine-js"),

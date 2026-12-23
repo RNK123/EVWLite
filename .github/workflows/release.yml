@@ -24,7 +24,7 @@ permissions:
 
 concurrency:
   group: release-pipeline
-  cancel-in-progress: false
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   version:
@@ -170,6 +170,14 @@ jobs:
     container:
       image: archlinux:base-devel
     steps:
+      - name: Cache pacman packages
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/pacman/pkg
+          key: pacman-${{ runner.os }}-arch-${{ hashFiles('.github/workflows/release.yml') }}
+          restore-keys: |
+            pacman-${{ runner.os }}-arch-
+
       - name: Install Arch/CachyOS build dependencies
         run: |
           pacman -Syu --noconfirm --needed git cmake ninja qt6-base qt6-webengine tar
@@ -205,6 +213,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Cache apt packages
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives
+          key: apt-${{ runner.os }}-24.04-${{ hashFiles('.github/workflows/release.yml') }}
+          restore-keys: |
+            apt-${{ runner.os }}-24.04-
 
       - name: Install system build and QtWebEngine libraries
         run: |
@@ -263,8 +279,10 @@ jobs:
           RUNNER_TEMP_DIR: ${{ runner.temp }}
         run: |
           if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP_DIR}/evwlite-release.keystore"
-            echo "keystore_path=${RUNNER_TEMP_DIR}/evwlite-release.keystore" >> "$GITHUB_OUTPUT"
+            KEYSTORE_PATH="${RUNNER_TEMP_DIR}/evwlite-release.keystore"
+            echo "::add-mask::${KEYSTORE_PATH}"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${KEYSTORE_PATH}"
+            echo "keystore_path=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
           else
             echo "::warning title=Unsigned Android Release Fallback::ANDROID_KEYSTORE_BASE64 is not set; APK will use an ephemeral debug keystore. Configure ANDROID_KEYSTORE_* secrets for seamless Android in-app updates."
           fi
@@ -324,7 +342,7 @@ jobs:
           make_latest: ${{ needs.version.outputs.prerelease == 'true' && 'false' || 'true' }}
           generate_release_notes: true
           body: |
-            ## Installation rapide & mises à jour automatiques
+            ## Installation rapide & mises à jour automatiques (${{ needs.version.outputs.tag }})
 
             Les versions déjà installées d'EVWLite (CachyOS, AppImage et Android) détectent et installent automatiquement cette mise à jour depuis l'application (**Compte → Mises à jour**).
 

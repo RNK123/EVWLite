@@ -232,6 +232,29 @@ int main() {
     ASSERT_TRUE(evw::localizePortalActionLabel(QStringLiteral("Read more"), QStringLiteral("other")) == QStringLiteral("Lire plus"));
     ASSERT_TRUE(evw::localizePortalActionLabel(QStringLiteral("Read less"), QStringLiteral("other")) == QStringLiteral("Lire moins"));
 
+    // 16. Test CacheStore HttpCacheMeta sidecar & touchJson
+    {
+        QTemporaryDir metaTmp;
+        ASSERT_TRUE(metaTmp.isValid());
+        evw::CacheStore store(metaTmp.path());
+        evw::CacheStore::HttpCacheMeta meta;
+        meta.etag = QByteArray("\"abc123\"");
+        meta.lastModified = QByteArray("Wed, 21 Oct 2015 07:28:00 GMT");
+        store.saveJson(QStringLiteral("etag_test"), QByteArray("{\"ok\":true}"), meta);
+        const evw::CacheStore::HttpCacheMeta loaded = store.loadMeta(QStringLiteral("etag_test"));
+        ASSERT_TRUE(loaded.etag == meta.etag);
+        ASSERT_TRUE(loaded.lastModified == meta.lastModified);
+        ASSERT_TRUE(store.touchJson(QStringLiteral("etag_test")));
+        store.saveMeta(QStringLiteral("etag_test"), {});
+        ASSERT_TRUE(store.loadMeta(QStringLiteral("etag_test")).isEmpty());
+    }
+
+    // 17. Test EvwModels matchTierFromText & formatPlaybackTime clamp
+    ASSERT_TRUE(evw::matchTierFromText(QStringLiteral("Main Card (Free)")) == evw::MatchTier::Main);
+    ASSERT_TRUE(evw::matchTierFromText(QStringLiteral("domain battles")) == evw::MatchTier::Other);
+    ASSERT_TRUE(evw::matchTierFromText(QStringLiteral("Free Prelims")) == evw::MatchTier::Prelim);
+    ASSERT_TRUE(!evw::formatPlaybackTime(1e30).isEmpty());
+
     std::cout << "All EVWLite desktop parser & cache tests passed!\n";
     return 0;
 }

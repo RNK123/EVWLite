@@ -7,9 +7,19 @@ namespace evw {
 
 class CacheStore {
 public:
+    struct HttpCacheMeta {
+        QByteArray etag;
+        QByteArray lastModified;
+        bool isEmpty() const { return etag.isEmpty() && lastModified.isEmpty(); }
+    };
+
     explicit CacheStore(const QString& baseDir = QString());
 
     void saveJson(const QString& key, const QByteArray& data) const;
+    void saveJson(const QString& key, const QByteArray& data, const HttpCacheMeta& meta) const;
+    void saveMeta(const QString& key, const HttpCacheMeta& meta) const;
+    HttpCacheMeta loadMeta(const QString& key) const;
+    bool touchJson(const QString& key) const;
     QByteArray loadJson(const QString& key, qint64 maxAgeSeconds, bool* isStale = nullptr) const;
 
     void saveImage(const QString& url, const QByteArray& data) const;

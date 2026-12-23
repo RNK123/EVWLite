@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace evw {
@@ -42,7 +43,9 @@ bool parseEventSlug(QStringView slug, bool& isEvw, int& num) noexcept {
     int val = 0;
     const qsizetype digitStart = i;
     while (i < slug.size() && isAsciiDigitCh(slug[i].unicode())) {
-        val = val * 10 + (slug[i].unicode() - u'0');
+        const int digit = slug[i].unicode() - u'0';
+        if (val > (std::numeric_limits<int>::max() - digit) / 10) return false;
+        val = val * 10 + digit;
         ++i;
     }
     if (i == digitStart) return false;
@@ -101,7 +104,8 @@ void stripAthleteSuffix(QStringView& sv) noexcept {
     }
 }
 
-bool appendDecodedEntity(QStringView text, qsizetype amp, qsizetype& nextPos, QString& out) noexcept {
+template <typename EmitChar>
+bool appendDecodedEntity(QStringView text, qsizetype amp, qsizetype& nextPos, EmitChar&& sink) noexcept {
     const qsizetype semi = text.indexOf(QLatin1Char(';'), amp + 1);
     if (semi <= amp + 1 || semi - amp > 10) return false;
     const QStringView ent = text.sliced(amp + 1, semi - amp - 1);
@@ -115,9 +119,11 @@ bool appendDecodedEntity(QStringView text, qsizetype amp, qsizetype& nextPos, QS
         }
         if (ok && code > 0 && code <= 0x10FFFF) {
             if (code <= 0xFFFF) {
-                out += QChar(static_cast<char16_t>(code));
+                sink(QChar(static_cast<char16_t>(code)));
             } else {
-                out += QChar::fromUcs4(code);
+                const uint v = code - 0x10000;
+                sink(QChar(static_cast<char16_t>(0xD800 + (v >> 10))));
+                sink(QChar(static_cast<char16_t>(0xDC00 + (v & 0x3FF))));
             }
             nextPos = semi + 1;
             return true;
@@ -144,7 +150,7 @@ bool appendDecodedEntity(QStringView text, qsizetype amp, qsizetype& nextPos, QS
     };
     for (const auto& item : kNamed) {
         if (ent == item.name) {
-            out += QChar(item.ch);
+            sink(QChar(item.ch));
             nextPos = semi + 1;
             return true;
         }
@@ -195,77 +201,29 @@ QString stripHiddenAviaSections(const QString& html) {
 } // namespace
 
 QString decodeHtmlEntities(QString text) {
-    qsizetype amp = text.indexOf(QLatin1Char('&'));
-    if (amp < 0) {
+    const qsizetype firstAmp = text.indexOf(QLatin1Char('&'));
+    if (firstAmp < 0) {
         return text;
     }
 
-    const qsizetype n = text.size();
+    const QStringView view(text);
     QString out;
-    out.reserve(n);
-    qsizetype pos = 0;
+    out.reserve(text.size());
+    const auto emitChar = [&out](QChar c) { out.append(c); };
 
-    while (amp >= 0) {
-        out += QStringView(text).sliced(pos, amp - pos);
-        const qsizetype semi = text.indexOf(QLatin1Char(';'), amp + 1);
-        if (semi > amp + 1 && semi - amp <= 10) {
-            const QStringView ent = QStringView(text).sliced(amp + 1, semi - amp - 1);
-            bool replaced = false;
-            if (ent.startsWith(QLatin1Char('#'))) {
-                bool ok = false;
-                uint code = 0;
-                if (ent.size() >= 2 && (ent[1] == QLatin1Char('x') || ent[1] == QLatin1Char('X'))) {
-                    code = ent.sliced(2).toUInt(&ok, 16);
-                } else {
-                    code = ent.sliced(1).toUInt(&ok, 10);
-                }
-                if (ok && code > 0 && code <= 0x10FFFF) {
-                    if (code <= 0xFFFF) {
-                        out += QChar(static_cast<char16_t>(code));
-                    } else {
-                        out += QChar::fromUcs4(code);
-                    }
-                    replaced = true;
-                }
-            } else {
-                static const struct {
-                    QLatin1StringView name;
-                    char16_t ch;
-                } kNamed[] = {
-                    {QLatin1StringView("amp"),    u'&'},
-                    {QLatin1StringView("lt"),     u'<'},
-                    {QLatin1StringView("gt"),     u'>'},
-                    {QLatin1StringView("quot"),   u'"'},
-                    {QLatin1StringView("apos"),   u'\''},
-                    {QLatin1StringView("nbsp"),   u' '},
-                    {QLatin1StringView("ndash"),  u'\u2013'},
-                    {QLatin1StringView("mdash"),  u'\u2014'},
-                    {QLatin1StringView("rsquo"),  u'\u2019'},
-                    {QLatin1StringView("lsquo"),  u'\u2018'},
-                    {QLatin1StringView("rdquo"),  u'\u201D'},
-                    {QLatin1StringView("ldquo"),  u'\u201C'},
-                    {QLatin1StringView("hellip"), u'\u2026'},
-                };
-                for (const auto& item : kNamed) {
-                    if (ent == item.name) {
-                        out += QChar(item.ch);
-                        replaced = true;
-                        break;
-                    }
-                }
-            }
-            if (replaced) {
-                pos = semi + 1;
-                amp = text.indexOf(QLatin1Char('&'), pos);
-                continue;
-            }
+    qsizetype pos = 0;
+    for (qsizetype amp = firstAmp; amp >= 0; amp = text.indexOf(QLatin1Char('&'), pos)) {
+        out += view.sliced(pos, amp - pos);
+        qsizetype nextPos = amp;
+        if (appendDecodedEntity(view, amp, nextPos, emitChar)) {
+            pos = nextPos;
+        } else {
+            out += QLatin1Char('&');
+            pos = amp + 1;
         }
-        out += QLatin1Char('&');
-        pos = amp + 1;
-        amp = text.indexOf(QLatin1Char('&'), pos);
     }
 
-    out += QStringView(text).sliced(pos);
+    out += view.sliced(pos);
     return out;
 }
 
@@ -290,7 +248,6 @@ QString stripHtmlTags(const QString& html) {
         }
     };
 
-    QString entityTmp;
     qsizetype i = 0;
     while (i < n) {
         const QChar c = hv[i];
@@ -311,10 +268,8 @@ QString stripHtmlTags(const QString& html) {
                 }
             }
         } else if (c == QLatin1Char('&')) {
-            entityTmp.clear();
             qsizetype nextPos = i;
-            if (appendDecodedEntity(hv, i, nextPos, entityTmp)) {
-                for (const QChar ec : entityTmp) emitChar(ec);
+            if (appendDecodedEntity(hv, i, nextPos, emitChar)) {
                 i = nextPos;
                 continue;
             }
@@ -375,20 +330,21 @@ EventDetail parseEventDetail(const QByteArray& wpJson) {
 
     const QString rawHtml = obj.value(QLatin1StringView("content")).toObject().value(QLatin1StringView("rendered")).toString();
     const QString html = stripHiddenAviaSections(rawHtml);
+    const QStringView htmlView(html);
 
     // Extract "Live on ..." date line
     static const QRegularExpression dateRe(
         QStringLiteral("Live on\\s+[^<\\n\\.]+"),
         QRegularExpression::CaseInsensitiveOption);
-    if (const auto dm = dateRe.match(html); dm.hasMatch()) {
-        detail.dateLine = stripHtmlTags(dm.captured(0));
+    if (const auto dm = dateRe.matchView(htmlView); dm.hasMatch()) {
+        detail.dateLine = stripHtmlTags(dm.capturedView(0).toString());
     }
 
     // Extract global timings from headings like "10:00 AM Local", "7:00 PM CET"
     static const QRegularExpression timeRe(
         QStringLiteral("<h[1-6][^>]*>\\s*(\\d{1,2}:\\d{2}\\s*(?:AM|PM)\\s*[A-Za-z]+)\\s*</h[1-6]>"),
         QRegularExpression::CaseInsensitiveOption);
-    auto tit = timeRe.globalMatch(html);
+    auto tit = timeRe.globalMatchView(htmlView);
     while (tit.hasNext()) {
         const QString t = stripHtmlTags(tit.next().captured(1));
         if (!t.isEmpty() && !detail.timings.contains(t)) {
@@ -412,7 +368,7 @@ EventDetail parseEventDetail(const QByteArray& wpJson) {
     static const QRegularExpression timeOnlyRe(
         QStringLiteral("^\\d{1,2}:\\d{2}"), QRegularExpression::CaseInsensitiveOption);
     QVector<QPair<qsizetype, QString>> sectionHeads;
-    auto sit = sectionHeadRe.globalMatch(html);
+    auto sit = sectionHeadRe.globalMatchView(htmlView);
     while (sit.hasNext()) {
         const auto sm = sit.next();
         const QString text = stripHtmlTags(sm.captured(1));
@@ -420,44 +376,43 @@ EventDetail parseEventDetail(const QByteArray& wpJson) {
         if (text.compare(detail.title, Qt::CaseInsensitive) == 0) continue;
         sectionHeads.append({sm.capturedStart(0), text});
     }
-    auto sectionAt = [&sectionHeads](qsizetype pos) -> QString {
-        QString current;
-        for (const auto& h : sectionHeads) {
-            if (h.first > pos) break;
-            current = h.second;
-        }
-        return current.isEmpty() ? QStringLiteral("Main Card") : current;
-    };
+    const QString defaultSection = QStringLiteral("Main Card");
+    qsizetype sectionCursor = 0;
 
-    auto mit = masonryRe.globalMatch(html);
+    auto mit = masonryRe.globalMatchView(htmlView);
     while (mit.hasNext()) {
         const auto m = mit.next();
-        const QString fullTag = m.captured(0);
+        const QStringView fullTag = m.capturedView(0);
         if (isHiddenAllDevices(fullTag)) {
             continue;
         }
-        const QString inner = m.captured(1);
+        const QStringView inner = m.capturedView(1);
 
         QString imgUrl;
-        if (const auto im = imgSrcRe.match(inner); im.hasMatch()) {
+        if (const auto im = imgSrcRe.matchView(inner); im.hasMatch()) {
             imgUrl = im.captured(1);
-        } else if (const auto hm = hrefRe.match(fullTag); hm.hasMatch()) {
+        } else if (const auto hm = hrefRe.matchView(fullTag); hm.hasMatch()) {
             imgUrl = hm.captured(1);
         }
         if (imgUrl.isEmpty()) continue;
 
         QString title;
-        if (const auto tm = titleAttrRe.match(fullTag); tm.hasMatch()) {
+        if (const auto tm = titleAttrRe.matchView(fullTag); tm.hasMatch()) {
             title = decodeHtmlEntities(tm.captured(1).trimmed());
-        } else if (const auto am = ariaRe.match(fullTag); am.hasMatch()) {
+        } else if (const auto am = ariaRe.matchView(fullTag); am.hasMatch()) {
             title = decodeHtmlEntities(am.captured(1).trimmed());
         }
         if (title.isEmpty()) continue;
 
+        const qsizetype matchPos = m.capturedStart(0);
+        while (sectionCursor < sectionHeads.size() && sectionHeads[sectionCursor].first <= matchPos) {
+            ++sectionCursor;
+        }
+
         Matchup mu;
         mu.title = title;
         mu.imageUrl = imgUrl;
-        mu.section = sectionAt(m.capturedStart(0));
+        mu.section = sectionCursor > 0 ? sectionHeads[sectionCursor - 1].second : defaultSection;
         detail.matchups.append(std::move(mu));
     }
 

@@ -289,7 +289,6 @@ inline QString playerEnhancerScrapersJs() {
         if (typeof cachedBitmovinPlayer.isDestroyed === 'function' && cachedBitmovinPlayer.isDestroyed()) {
           cachedBitmovinPlayer = null;
         } else {
-          cachedBitmovinPlayer.getDuration();
           return cachedBitmovinPlayer;
         }
       } catch (e) {
@@ -600,6 +599,7 @@ inline QString playerEnhancerScrapersJs() {
   let activeBootPoll = null;
   let activeWatchObs = null;
   let activeWatchTimer = null;
+  let activeWatchDebounce = null;
   let activeOpenTileTimer = null;
   let activeAutoPlayTimer = null;
 
@@ -609,6 +609,7 @@ inline QString playerEnhancerScrapersJs() {
     if (activeBootPoll) { clearInterval(activeBootPoll); activeBootPoll = null; }
     if (activeWatchObs) { activeWatchObs.disconnect(); activeWatchObs = null; }
     if (activeWatchTimer) { clearTimeout(activeWatchTimer); activeWatchTimer = null; }
+    if (activeWatchDebounce) { clearTimeout(activeWatchDebounce); activeWatchDebounce = null; }
     if (activeAutoPlayTimer) { clearTimeout(activeAutoPlayTimer); activeAutoPlayTimer = null; }
   }
 
@@ -657,6 +658,7 @@ inline QString playerEnhancerScrapersJs() {
     const stopWatch = () => {
       if (activeWatchObs) { activeWatchObs.disconnect(); activeWatchObs = null; }
       if (activeWatchTimer) { clearTimeout(activeWatchTimer); activeWatchTimer = null; }
+      if (activeWatchDebounce) { clearTimeout(activeWatchDebounce); activeWatchDebounce = null; }
     };
     const tryClick = () => {
       if (activeVideo()) { stopWatch(); waitAndBootVideo(); return true; }
@@ -670,9 +672,16 @@ inline QString playerEnhancerScrapersJs() {
       return false;
     };
     if (tryClick()) return;
-    const obs = new MutationObserver(() => { tryClick(); });
+    const obs = new MutationObserver(() => {
+      if (activeWatchDebounce) return;
+      activeWatchDebounce = setTimeout(() => {
+        activeWatchDebounce = null;
+        tryClick();
+      }, 120);
+    });
     activeWatchObs = obs;
-    if (document.body) obs.observe(document.body, {
+    const observeRoot = findEventDialog() || document.querySelector('main') || document.body;
+    if (observeRoot) obs.observe(observeRoot, {
       childList: true,
       subtree: true,
       attributes: true,

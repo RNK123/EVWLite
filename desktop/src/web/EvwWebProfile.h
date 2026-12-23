@@ -28,6 +28,12 @@ protected:
                                   const QString& message,
                                   int lineNumber,
                                   const QString& sourceID) override;
+
+private:
+    QString m_lastConsoleMsg;
+    qint64 m_lastConsoleMsgMs = 0;
+    qint64 m_consoleWindowStartMs = 0;
+    int m_consoleCountInWindow = 0;
 };
 
 void configureChromiumFlags();

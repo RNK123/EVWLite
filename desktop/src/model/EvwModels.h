@@ -116,9 +116,23 @@ enum class MatchTier : int { Main = 0, Extended = 1, Prelim = 2, Other = 3 };
 inline MatchTier matchTierFromText(const QString& text) {
     const QString low = text.toLower();
     if (low.contains(QLatin1String("extended"))) return MatchTier::Extended;
+    if (low.contains(QLatin1String("main card")) || low.contains(QLatin1String("main event"))) {
+        return MatchTier::Main;
+    }
     if (low.contains(QLatin1String("prelim")) || low.contains(QLatin1String("undercard")) ||
         low.contains(QLatin1String("youtube")) || low.contains(QLatin1String("free"))) return MatchTier::Prelim;
-    if (low.contains(QLatin1String("main"))) return MatchTier::Main;
+    auto hasWholeWord = [&](QLatin1StringView word) {
+        qsizetype pos = low.indexOf(word);
+        while (pos >= 0) {
+            const bool leftOk = (pos == 0) || !low[pos - 1].isLetterOrNumber();
+            const qsizetype end = pos + word.size();
+            const bool rightOk = (end >= low.size()) || !low[end].isLetterOrNumber();
+            if (leftOk && rightOk) return true;
+            pos = low.indexOf(word, pos + 1);
+        }
+        return false;
+    };
+    if (hasWholeWord(QLatin1StringView("main"))) return MatchTier::Main;
     return MatchTier::Other;
 }
 
@@ -150,7 +164,8 @@ inline QString matchTierShortBadge(MatchTier t) {
 }
 
 inline QString formatMatchResultKey(const ResultEvent& ev, const MatchResult& m) {
-    return ev.title + QLatin1Char('|') + m.division + QLatin1Char('|') + m.winner + QLatin1Char('|') + m.loser + QLatin1Char('|') + m.score;
+    static constexpr QLatin1Char kSep('\x1f');
+    return ev.title + kSep + m.division + kSep + m.winner + kSep + m.loser + kSep + m.score;
 }
 
 // Alphabetical order so hidden anti-spoiler cards never leak the winner by position.
@@ -161,7 +176,9 @@ inline std::pair<QString, QString> spoilerSafeMatchOrder(const MatchResult& m) {
 
 inline QString formatPlaybackTime(double seconds) {
     if (seconds < 0.0 || !std::isfinite(seconds)) return QStringLiteral("0:00");
-    const qint64 total = static_cast<qint64>(seconds);
+    static constexpr double kMaxSeconds = 3600.0 * 999999.0;
+    const double clamped = seconds > kMaxSeconds ? kMaxSeconds : seconds;
+    const qint64 total = static_cast<qint64>(clamped);
     const qint64 h = total / 3600;
     const qint64 m = (total % 3600) / 60;
     const qint64 s = total % 60;

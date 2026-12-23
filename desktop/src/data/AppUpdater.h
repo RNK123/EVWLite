@@ -8,6 +8,7 @@
 #include <QPointer>
 #include <QString>
 
+#include <atomic>
 #include <memory>
 
 class QNetworkAccessManager;
@@ -76,6 +77,7 @@ private:
     QPointer<QProcess> m_installProc;
 
     InstallKind m_installKind = InstallKind::Standalone;
+    bool m_pacmanAvailable = false;
     State m_state = State::Idle;
     bool m_userInitiated = false;
     int m_progressPercent = 0;
@@ -84,9 +86,12 @@ private:
     ReleaseInfo m_release;
     std::optional<ReleaseAsset> m_selectedAsset;
     std::optional<ReleaseAsset> m_shaAsset;
+    QByteArray m_latestReleaseEtag;
+    QByteArray m_latestReleaseLastModified;
 
     std::unique_ptr<QFile> m_downloadFile;
     std::unique_ptr<QCryptographicHash> m_hasher;
+    std::shared_ptr<std::atomic_bool> m_cancelToken;
     QString m_downloadPartPath;
     QString m_downloadFinalPath;
 };

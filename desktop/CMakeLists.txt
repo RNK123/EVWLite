@@ -18,10 +18,23 @@ if(EVWLITE_SANITIZERS)
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -g1)
     add_link_options(-fsanitize=address,undefined)
 endif()
-if(CMAKE_BUILD_TYPE STREQUAL "Release")
-    add_compile_options(-O3 -march=${EVWLITE_MARCH} -mtune=${EVWLITE_TUNE} -flto=auto -fno-plt -fomit-frame-pointer -ffunction-sections -fdata-sections -fvisibility=hidden -fvisibility-inlines-hidden)
-    add_link_options(-flto=auto -Wl,--as-needed,-O1,--gc-sections,--strip-all)
-endif()
+add_compile_options(
+    $<$<CONFIG:Release>:-O3>
+    $<$<CONFIG:Release>:-march=${EVWLITE_MARCH}>
+    $<$<CONFIG:Release>:-mtune=${EVWLITE_TUNE}>
+    $<$<CONFIG:Release>:-flto=auto>
+    $<$<CONFIG:Release>:-fno-plt>
+    $<$<CONFIG:Release>:-fomit-frame-pointer>
+    $<$<CONFIG:Release>:-ffunction-sections>
+    $<$<CONFIG:Release>:-fdata-sections>
+    $<$<CONFIG:Release>:-fvisibility=hidden>
+    $<$<CONFIG:Release>:-fvisibility-inlines-hidden>
+)
+add_compile_definitions($<$<CONFIG:Release>:QT_NO_DEBUG_OUTPUT>)
+add_link_options(
+    $<$<CONFIG:Release>:-flto=auto>
+    $<$<CONFIG:Release>:-Wl,--as-needed,-O1,--gc-sections,--strip-all>
+)
 
 add_library(evwlite_core STATIC
     src/data/EvwParsers.cpp

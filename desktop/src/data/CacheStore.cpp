@@ -10,7 +10,30 @@
 #include <QVector>
 #include <algorithm>
 
+#ifdef Q_OS_UNIX
+#include <fcntl.h>
+#include <sys/stat.h>
+#endif
+
 namespace evw {
+namespace {
+
+QByteArray sanitizeMetaField(const QByteArray& raw) {
+    QByteArray out;
+    out.reserve(raw.size());
+    for (const char c : raw) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (u == '\r' || u == '\n' || u < 0x20 || u == 0x7f) continue;
+        out.append(c);
+    }
+    return out;
+}
+
+QString metaPathFor(const QString& jsonPath) {
+    return jsonPath + QStringLiteral(".meta");
+}
+
+} // namespace
 
 CacheStore::CacheStore(const QString& baseDir) {
     const QString root = baseDir.isEmpty()
@@ -73,6 +96,68 @@ void CacheStore::saveJson(const QString& key, const QByteArray& data) const {
         f.write(data);
         f.commit();
     }
+}
+
+void CacheStore::saveJson(const QString& key, const QByteArray& data, const HttpCacheMeta& meta) const {
+    saveJson(key, data);
+    saveMeta(key, meta);
+}
+
+void CacheStore::saveMeta(const QString& key, const HttpCacheMeta& meta) const {
+    const QString path = metaPathFor(jsonPathFor(key));
+    if (meta.isEmpty()) {
+        QFile::remove(path);
+        return;
+    }
+    const QByteArray bytes = sanitizeMetaField(meta.etag) + '\n'
+        + sanitizeMetaField(meta.lastModified) + '\n';
+    QSaveFile f(path);
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        f.write(bytes);
+        f.commit();
+    }
+}
+
+CacheStore::HttpCacheMeta CacheStore::loadMeta(const QString& key) const {
+    HttpCacheMeta meta;
+    QFile f(metaPathFor(jsonPathFor(key)));
+    if (!f.open(QIODevice::ReadOnly)) {
+        return meta;
+    }
+    const QByteArray content = f.readAll();
+    const qsizetype firstNl = content.indexOf('\n');
+    if (firstNl < 0) {
+        return meta;
+    }
+    meta.etag = content.left(firstNl);
+    const qsizetype secondStart = firstNl + 1;
+    const qsizetype secondNl = content.indexOf('\n', secondStart);
+    meta.lastModified = secondNl < 0
+        ? content.mid(secondStart)
+        : content.mid(secondStart, secondNl - secondStart);
+    return meta;
+}
+
+bool CacheStore::touchJson(const QString& key) const {
+    const QString path = jsonPathFor(key);
+#ifdef Q_OS_UNIX
+    const QByteArray encoded = QFile::encodeName(path);
+    if (::utimensat(AT_FDCWD, encoded.constData(), nullptr, 0) == 0) {
+        return true;
+    }
+#endif
+    const QFileInfo fi(path);
+    if (!fi.exists() || !fi.isFile()) {
+        return false;
+    }
+    QFile f(path);
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) {
+        return false;
+    }
+    const QDateTime now = QDateTime::currentDateTime();
+    const bool mtimeOk = f.setFileTime(now, QFileDevice::FileModificationTime);
+    const bool atimeOk = f.setFileTime(now, QFileDevice::FileAccessTime);
+    return mtimeOk && atimeOk;
 }
 
 QByteArray CacheStore::loadJson(const QString& key, qint64 maxAgeSeconds, bool* isStale) const {

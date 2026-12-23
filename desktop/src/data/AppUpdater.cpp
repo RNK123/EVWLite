@@ -47,7 +47,8 @@ bool copyFileWithOverwrite(const QString& src, const QString& dst) {
 AppUpdater::AppUpdater(QObject* parent)
     : QObject(parent),
       m_nam(new QNetworkAccessManager(this)),
-      m_installKind(detectInstallKind()) {}
+      m_installKind(detectInstallKind()),
+      m_pacmanAvailable(hasPacmanAndPkexec()) {}
 
 AppUpdater::~AppUpdater() {
     cancel();
@@ -98,6 +99,10 @@ void AppUpdater::setState(State state, const QString& message) {
 }
 
 void AppUpdater::cancel() {
+    if (m_cancelToken) {
+        m_cancelToken->store(true, std::memory_order_release);
+        m_cancelToken.reset();
+    }
     if (m_activeReply) {
         m_activeReply->disconnect(this);
         m_activeReply->abort();
@@ -133,17 +138,44 @@ void AppUpdater::checkForUpdates(bool userInitiated) {
     m_userInitiated = userInitiated;
     setState(State::Checking, QStringLiteral("Vérification des mises à jour…"));
 
-    const QNetworkRequest req = makeGitHubRequest(
+    QNetworkRequest req = makeGitHubRequest(
         QUrl(QLatin1String(kLatestReleaseApiUrl)), currentVersion(), true);
+    if (!m_latestReleaseEtag.isEmpty()) {
+        req.setRawHeader("If-None-Match", m_latestReleaseEtag);
+    }
+    if (!m_latestReleaseLastModified.isEmpty()) {
+        req.setRawHeader("If-Modified-Since", m_latestReleaseLastModified);
+    }
     QNetworkReply* reply = m_nam->get(req);
     m_activeReply = reply;
 
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
         if (m_activeReply == reply) m_activeReply = nullptr;
+        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray respEtag = reply->rawHeader("ETag").trimmed();
+        const QByteArray respLastMod = reply->rawHeader("Last-Modified").trimmed();
+        const QNetworkReply::NetworkError netErr = reply->error();
+        const QString errStr = reply->errorString();
+        const QByteArray body = (netErr == QNetworkReply::NoError && httpStatus != 304) ? reply->readAll() : QByteArray();
         reply->deleteLater();
 
-        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (reply->error() != QNetworkReply::NoError) {
+        if (m_state != State::Checking) {
+            return;
+        }
+        if (httpStatus == 304) {
+            if (!respEtag.isEmpty()) m_latestReleaseEtag = respEtag;
+            if (!respLastMod.isEmpty()) m_latestReleaseLastModified = respLastMod;
+            if (m_release.valid() && isNewerVersion(m_release.version, currentVersion())) {
+                setState(State::UpdateAvailable,
+                         QStringLiteral("Version v%1 disponible").arg(m_release.version));
+                emit updateAvailable(m_release.version, m_release.releaseNotes, m_release.htmlUrl);
+            } else {
+                setState(State::UpToDate,
+                         QStringLiteral("EVWLite v%1 est à jour").arg(currentVersion()));
+            }
+            return;
+        }
+        if (netErr != QNetworkReply::NoError) {
             if (httpStatus == 404) {
                 setState(State::UpToDate,
                          QStringLiteral("À jour (v%1)").arg(currentVersion()));
@@ -152,14 +184,14 @@ void AppUpdater::checkForUpdates(bool userInitiated) {
             if (m_userInitiated) {
                 setState(State::Error,
                          QStringLiteral("Impossible de vérifier les mises à jour (%1).")
-                             .arg(reply->errorString()));
+                             .arg(errStr));
             } else {
                 setState(State::Idle, QString());
             }
             return;
         }
 
-        const ReleaseInfo info = parseGitHubReleaseJson(reply->readAll());
+        const ReleaseInfo info = parseGitHubReleaseJson(body);
         if (!info.valid()) {
             if (m_userInitiated) {
                 setState(State::Error, QStringLiteral("Réponse GitHub Releases invalide."));
@@ -169,9 +201,11 @@ void AppUpdater::checkForUpdates(bool userInitiated) {
             return;
         }
 
+        if (!respEtag.isEmpty()) m_latestReleaseEtag = respEtag;
+        if (!respLastMod.isEmpty()) m_latestReleaseLastModified = respLastMod;
         m_release = info;
         m_shaAsset = findSha256SumsAsset(info);
-        m_selectedAsset = selectDesktopAsset(info, m_installKind, hasPacmanAndPkexec());
+        m_selectedAsset = selectDesktopAsset(info, m_installKind, m_pacmanAvailable);
 
         if (isNewerVersion(info.version, currentVersion())) {
             setState(State::UpdateAvailable,
@@ -274,6 +308,7 @@ void AppUpdater::startAssetDownload(const QString& expectedSha256) {
                 if (m_activeReply == reply) m_activeReply = nullptr;
                 reply->disconnect(this);
                 reply->abort();
+                reply->deleteLater();
                 m_downloadFile->close();
                 m_downloadFile.reset();
                 m_hasher.reset();
@@ -288,6 +323,9 @@ void AppUpdater::startAssetDownload(const QString& expectedSha256) {
 
     connect(reply, &QNetworkReply::downloadProgress, this,
             [this](qint64 received, qint64 total) {
+                if (m_state != State::Downloading && m_state != State::Verifying) {
+                    return;
+                }
                 const qint64 effectiveTotal = total > 0 ? total
                     : (m_selectedAsset ? m_selectedAsset->size : 0);
                 int pct = 0;
@@ -300,6 +338,10 @@ void AppUpdater::startAssetDownload(const QString& expectedSha256) {
 
     connect(reply, &QNetworkReply::finished, this, [this, reply, expectedSha256]() {
         if (m_activeReply == reply) m_activeReply = nullptr;
+        if (m_state != State::Downloading && m_state != State::Verifying) {
+            reply->deleteLater();
+            return;
+        }
         bool writeError = false;
         if (m_downloadFile && m_hasher) {
             const QByteArray rem = reply->readAll();
@@ -408,6 +450,10 @@ void AppUpdater::installAppImage(const QString& downloadedPath) {
         installStandaloneAppImage(downloadedPath);
         return;
     }
+    if (!isSafeReleaseAssetName(m_release.version)) {
+        setState(State::Error, QStringLiteral("Numéro de version invalide pour le fichier temporaire."));
+        return;
+    }
     setState(State::Installing, QStringLiteral("Application de la mise à jour AppImage…"));
 
     const QFileInfo targetInfo(targetPath);
@@ -415,8 +461,14 @@ void AppUpdater::installAppImage(const QString& downloadedPath) {
     const QString stagedPath = QDir(targetDir)
         .filePath(QStringLiteral(".evwlite-update-%1.AppImage").arg(m_release.version));
 
+    auto cancelToken = std::make_shared<std::atomic_bool>(false);
+    m_cancelToken = cancelToken;
     QPointer<AppUpdater> self(this);
-    (void)QtConcurrent::run([self, downloadedPath, stagedPath, targetPath, targetDir]() {
+    QObject* guiReceiver = QCoreApplication::instance();
+    (void)QtConcurrent::run([self, guiReceiver, cancelToken, downloadedPath, stagedPath, targetPath, targetDir]() {
+        if (cancelToken->load(std::memory_order_acquire)) {
+            return;
+        }
         const bool copyOk = copyFileWithOverwrite(downloadedPath, stagedPath);
         if (copyOk) {
             QFile::setPermissions(stagedPath,
@@ -424,14 +476,21 @@ void AppUpdater::installAppImage(const QString& downloadedPath) {
                                       | QFileDevice::ReadGroup | QFileDevice::ExeGroup
                                       | QFileDevice::ReadOther | QFileDevice::ExeOther);
         }
-        if (!self) {
+        if (cancelToken->load(std::memory_order_acquire)) {
             if (copyOk) QFile::remove(stagedPath);
             return;
         }
-        QMetaObject::invokeMethod(self, [self, copyOk, downloadedPath, stagedPath, targetPath, targetDir]() {
-            if (!self) {
+        if (!guiReceiver) {
+            if (copyOk) QFile::remove(stagedPath);
+            return;
+        }
+        QMetaObject::invokeMethod(guiReceiver, [self, cancelToken, copyOk, downloadedPath, stagedPath, targetPath, targetDir]() {
+            if (!self || cancelToken->load(std::memory_order_acquire)) {
                 if (copyOk) QFile::remove(stagedPath);
                 return;
+            }
+            if (self->m_cancelToken == cancelToken) {
+                self->m_cancelToken.reset();
             }
             if (!copyOk) {
                 self->setState(State::Error,
@@ -454,7 +513,7 @@ void AppUpdater::installAppImage(const QString& downloadedPath) {
 }
 
 void AppUpdater::installPacmanPackage(const QString& pkgPath) {
-    if (!hasPacmanAndPkexec()) {
+    if (!m_pacmanAvailable) {
         setState(State::Error,
                  QStringLiteral("pkexec/pacman introuvable. Paquet téléchargé : %1").arg(pkgPath));
         return;
@@ -474,7 +533,7 @@ void AppUpdater::installPacmanPackage(const QString& pkgPath) {
 
                 if (exitStatus == QProcess::NormalExit && exitCode == 0) {
                     QFile::remove(pkgPath);
-                    relaunchAndQuit(QStringLiteral("/usr/bin/evwlite"), false);
+                    relaunchAndQuit(QCoreApplication::applicationFilePath(), false);
                     return;
                 }
                 if (exitCode == 126 || exitCode == 127) {

@@ -43,23 +43,31 @@ signals:
     void errorOccurred(const QString& context, const QString& message);
 
 private:
+    void releaseInFlightFetch(const QString& key);
     void fetchUrl(const QString& url,
-                  const std::function<void(const QByteArray&)>& onSuccess,
+                  const std::function<void(const QByteArray&, const CacheStore::HttpCacheMeta&)>& onSuccess,
                   const QString& context,
                   const std::function<void()>& onFinished = nullptr,
-                  bool bypassCache = false);
+                  bool bypassCache = false,
+                  const CacheStore::HttpCacheMeta& requestMeta = {},
+                  const std::function<void(const CacheStore::HttpCacheMeta&)>& onNotModified = nullptr);
 
     struct CachedPixmap {
         QPixmap pixmap;
         int maxDim = 0;
     };
 
+    struct InFlightImage {
+        int maxDim = 0;
+        int count = 0;
+    };
+
     QNetworkAccessManager m_nam;
     CacheStore m_cache;
     QCache<QString, CachedPixmap> m_pixmapCache;
     QCache<QString, QPixmap> m_scaledCache;
-    QSet<QString> m_inFlightImages;
-    QSet<QString> m_inFlightFetches;
+    QHash<QString, InFlightImage> m_inFlightImages;
+    QHash<QString, int> m_inFlightFetches;
 
     QPair<qint64, QVector<EventSummary>> m_eventsMem;
     QHash<int, QPair<qint64, EventDetail>> m_eventDetailsMem;
