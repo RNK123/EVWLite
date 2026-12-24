@@ -202,4 +202,17 @@ QStringList readRecent(int maxLines, const QString& customLogPath) {
     return lines;
 }
 
+QString escapeForTerminal(const QString& line) {
+    QString escaped;
+    escaped.reserve(line.size());
+    for (const QChar ch : line) {
+        if (ch.category() == QChar::Other_Control) {
+            escaped += QStringLiteral("\\x%1").arg(static_cast<unsigned int>(ch.unicode()), 2, 16, QLatin1Char('0'));
+        } else {
+            escaped += ch;
+        }
+    }
+    return escaped;
+}
+
 } // namespace evw::DiagnosticLogger

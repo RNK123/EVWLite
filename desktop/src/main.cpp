@@ -13,11 +13,12 @@ int main(int argc, char* argv[]) {
         if (argv[i] && std::strcmp(argv[i], "--logs") == 0) {
             const QStringList lines = evw::DiagnosticLogger::readRecent(50);
             if (lines.isEmpty()) {
-                std::printf("Aucun log de diagnostic (%s).\n",
-                            evw::DiagnosticLogger::defaultLogPath().toUtf8().constData());
+                const auto path = evw::DiagnosticLogger::escapeForTerminal(evw::DiagnosticLogger::defaultLogPath());
+                std::printf("Aucun log de diagnostic (%s).\n", path.toUtf8().constData());
             } else {
                 for (const QString& line : lines) {
-                    std::printf("%s\n", line.toUtf8().constData());
+                    const auto escaped = evw::DiagnosticLogger::escapeForTerminal(line);
+                    std::printf("%s\n", escaped.toUtf8().constData());
                 }
             }
             return 0;
