@@ -1,6 +1,8 @@
 package com.evwlite.app
 
 import com.evwlite.app.data.EvwParsers
+import com.evwlite.app.model.EventSummary
+import com.evwlite.app.model.HomeHeroEvent
 import com.evwlite.app.model.MatchTier
 import com.evwlite.app.model.PortalCatalog
 import com.evwlite.app.model.formatPlaybackTime
@@ -12,7 +14,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 
 class EvwParsersTest {
     private val testJson = Json { ignoreUnknownKeys = true }
@@ -225,5 +229,116 @@ class EvwParsersTest {
         assertEquals(2, divs[0].athletes.size)
         assertEquals("Left", divs[1].arm)
         assertEquals("Left Two", divs[1].athletes[0].name)
+    }
+
+    private val evw29HeroHtml = """
+        <div id='av_section_1' class='avia-section av-mxyxfj2j-test home-hero'>
+          <h1 class='av-special-heading-tag' itemprop="headline">EVW <strong>29</strong></h1>
+          <div class='av-subheading'><p><strong>in Almaty, Kazakhstan, starts in</strong></p></div>
+          <div class='av-countdown-timer home-counter'
+               data-year=' 2027' data-month='1' data-day=' 27 '
+               data-hour='18' data-minute='0' data-timezone='300'></div>
+          <a href='https://live.evwsports.com/'><span class='avia_iconbox_title'>Get the PPV</span></a>
+          <a href='https://store.evwsports.com/products/evw28-tickets'><span class='avia_iconbox_title'>Get the tickets</span></a>
+          <a href='https://evwsports.com/evw28/'><span class='avia_iconbox_title'>Event Details</span></a>
+        </div>
+    """.trimIndent()
+
+    private val evw29HeroCss = """
+        .avia-section.av-mxyxfj2j-test{
+        background-image:url(https://evwsports.com/wp-content/uploads/2026/12/EVW29-Hero.jpg);
+        }
+    """.trimIndent()
+
+    @Test
+    fun parseHomeHeroEventExtractsEvw29AndRejectsStaleLinks() {
+        val hero = EvwParsers.parseHomeHeroEvent(evw29HeroHtml, evw29HeroCss)
+        assertEquals("EVW 29", hero?.title)
+        assertEquals("evw29", hero?.slug)
+        assertEquals("evw", hero?.promo)
+        assertEquals(29, hero?.number)
+        assertEquals("Almaty, Kazakhstan", hero?.location)
+        assertEquals(2027, hero?.year)
+        assertEquals(1, hero?.month)
+        assertEquals(27, hero?.day)
+        assertEquals(18, hero?.hour)
+        assertEquals(0, hero?.minute)
+        assertEquals(300, hero?.tzOffsetMin)
+        assertEquals(Instant.parse("2027-01-27T13:00:00Z").toEpochMilli(), hero?.startTimeUtcMs)
+        assertEquals("https://evwsports.com/wp-content/uploads/2026/12/EVW29-Hero.jpg", hero?.bannerUrl)
+        assertEquals("https://live.evwsports.com/", hero?.ppvUrl)
+        assertEquals("", hero?.ticketsUrl)
+        assertEquals("", hero?.detailsUrl)
+    }
+
+    @Test
+    fun extractAviaHeroCssUrlAndBanner() {
+        val cssUrl = "https://evwsports.com/wp-content/uploads/dynamic_avia/avia_posts_css/post-2009.css?ver=123"
+        val html = """
+            <link rel='stylesheet' id='avia-post-css' href='$cssUrl' media='all' />
+            $evw29HeroHtml
+        """.trimIndent()
+        assertEquals(cssUrl, EvwParsers.extractAviaHeroCssUrl(html))
+        assertEquals(
+            "https://evwsports.com/wp-content/uploads/2026/12/EVW29-Hero.jpg",
+            EvwParsers.extractHeroBgFromAviaCss(evw29HeroCss, "av-mxyxfj2j-test")
+        )
+        val hero = EvwParsers.parseHomeHeroEvent(html, evw29HeroCss)
+        assertEquals(cssUrl, hero?.aviaCssUrl)
+        assertEquals("https://evwsports.com/wp-content/uploads/2026/12/EVW29-Hero.jpg", hero?.bannerUrl)
+    }
+
+    @Test
+    fun parseEventsListHandlesBroadSlugsAndSortsByRecency() {
+        val json = """
+            [
+              {"id":1,"slug":"evw-29","title":{"rendered":"EVW 29"},"modified":"2026-12-25","link":"https://evwsports.com/evw-29/"},
+              {"id":2,"slug":"kott14","title":{"rendered":"KOTT14"},"modified":"2026-12-20","link":"https://evwsports.com/kott14/"},
+              {"id":3,"slug":"evw28","title":{"rendered":"EVW28"},"modified":"2026-11-26","link":"https://evwsports.com/evw28/"},
+              {"id":4,"slug":"evw27-card","title":{"rendered":"EVW 27 Card"},"modified":"2026-10-13","link":"https://evwsports.com/evw27-card/"},
+              {"id":5,"slug":"evw27-prediction-contest","title":{"rendered":"Contest"},"modified":"2027-01-01","link":"https://evwsports.com/contest/"}
+            ]
+        """.trimIndent()
+        val list = EvwParsers.parseEventsList(json)
+        assertEquals(listOf("evw-29", "kott14", "evw28", "evw27-card"), list.map { it.slug })
+    }
+
+    @Test
+    fun mergeHeroEventPrependsSyntheticAndEnrichesExisting() {
+        val hero = EvwParsers.parseHomeHeroEvent(evw29HeroHtml, evw29HeroCss)!!
+        val nowMs = Instant.parse("2026-12-27T00:00:00Z").toEpochMilli()
+        assertTrue(nowMs < hero.startTimeUtcMs)
+
+        val wpEvents = listOf(
+            EventSummary(id = 24754, slug = "evw28", title = "EVW28", modifiedIso = "2026-11-26"),
+            EventSummary(id = 24600, slug = "kott14", title = "KOTT14", modifiedIso = "2026-12-20")
+        )
+        val syntheticMerged = EvwParsers.mergeHeroEvent(wpEvents, hero, nowMs)
+        assertEquals(wpEvents.size + 1, syntheticMerged.size)
+        assertEquals(0, syntheticMerged[0].id)
+        assertEquals("evw29", syntheticMerged[0].slug)
+        assertEquals("EVW 29", syntheticMerged[0].title)
+        assertEquals(true, syntheticMerged[0].isUpcoming)
+        assertEquals(hero.startTimeUtcMs, syntheticMerged[0].startTimeUtcMs)
+        assertEquals(hero.bannerUrl, syntheticMerged[0].bannerUrl)
+        assertEquals(hero.ppvUrl, syntheticMerged[0].ppvUrl)
+
+        val existingEvents = listOf(
+            EventSummary(id = 24754, slug = "evw28", title = "EVW28", modifiedIso = "2026-11-26"),
+            EventSummary(id = 99999, slug = "evw29", title = "EVW 29", modifiedIso = "2026-12-25"),
+            EventSummary(id = 24600, slug = "kott14", title = "KOTT14", modifiedIso = "2026-12-20")
+        )
+        val enrichedMerged = EvwParsers.mergeHeroEvent(existingEvents, hero, nowMs)
+        assertEquals(existingEvents.size, enrichedMerged.size)
+        assertEquals(1, enrichedMerged.count { it.id == 99999 })
+        assertEquals(0, enrichedMerged.count { it.id == 0 })
+        val enriched = enrichedMerged.first { it.id == 99999 }
+        assertEquals("evw29", enriched.slug)
+        assertEquals(true, enriched.isUpcoming)
+        assertEquals(hero.location, enriched.location)
+        assertEquals(hero.bannerUrl, enriched.bannerUrl)
+        assertEquals(hero.ppvUrl, enriched.ppvUrl)
+        assertEquals(hero.startTimeUtcMs, enriched.startTimeUtcMs)
+        assertEquals(hero.bannerUrl, enrichedMerged[0].bannerUrl)
     }
 }

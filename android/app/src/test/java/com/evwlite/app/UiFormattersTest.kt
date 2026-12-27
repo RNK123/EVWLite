@@ -4,13 +4,18 @@ import com.evwlite.app.ui.RankMovementKind
 import com.evwlite.app.ui.athleteInitials
 import com.evwlite.app.ui.classifyRankMovement
 import com.evwlite.app.ui.cleanDateSubtitle
+import com.evwlite.app.ui.formatCountdown
 import com.evwlite.app.ui.formatDivisionWithWeight
+import com.evwlite.app.ui.formatEventLocalDateTime
 import com.evwlite.app.ui.localizePortalActionLabel
 import com.evwlite.app.ui.lookupAthletePhoto
 import com.evwlite.app.ui.normalizeAthleteNameKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
 
 class UiFormattersTest {
 
@@ -143,5 +148,35 @@ class UiFormattersTest {
         assertEquals(RankMovementKind.DOWN, classifyRankMovement("▼1"))
         assertEquals(RankMovementKind.NEW, classifyRankMovement("NEW"))
         assertEquals(RankMovementKind.NONE, classifyRankMovement(""))
+    }
+
+    @Test
+    fun formatCountdownFormatsDaysHoursAndMinutes() {
+        val now = 1_800_000_000_000L
+        assertEquals("", formatCountdown(now, now))
+        assertEquals("", formatCountdown(now - 1_000L, now))
+        assertEquals(
+            "31j 16h 38m",
+            formatCountdown(now + (31L * 86_400 + 16L * 3_600 + 38L * 60 + 12L) * 1_000L, now)
+        )
+        assertEquals(
+            "2h 05m 09s",
+            formatCountdown(now + (2L * 3_600 + 5L * 60 + 9L) * 1_000L, now)
+        )
+        assertEquals(
+            "04m 07s",
+            formatCountdown(now + (4L * 60 + 7L) * 1_000L, now)
+        )
+    }
+
+    @Test
+    fun formatEventLocalDateTimeFormatsUtcInZone() {
+        assertEquals("", formatEventLocalDateTime(0L, ZoneId.of("UTC")))
+        val utcMs = Instant.parse("2027-01-27T13:00:00Z").toEpochMilli()
+        val utcFormatted = formatEventLocalDateTime(utcMs, ZoneId.of("UTC"))
+        assertTrue(utcFormatted.contains("27"))
+        assertTrue(utcFormatted.contains("2027"))
+        assertTrue(utcFormatted.contains("13:00"))
+        assertTrue(formatEventLocalDateTime(utcMs, ZoneId.of("Asia/Almaty")).contains("18:00"))
     }
 }

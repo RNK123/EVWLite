@@ -2,6 +2,7 @@ package com.evwlite.app.data
 
 import com.evwlite.app.model.EventDetail
 import com.evwlite.app.model.EventSummary
+import com.evwlite.app.model.HomeHeroEvent
 import com.evwlite.app.model.MatchResult
 import com.evwlite.app.model.DEFAULT_MATCH_SECTION
 import com.evwlite.app.model.Matchup
@@ -16,6 +17,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.text.Normalizer
+import java.util.Calendar
+import java.util.TimeZone
 
 object EvwParsers {
     private val json = Json { ignoreUnknownKeys = true }
@@ -25,7 +28,19 @@ object EvwParsers {
     private val brTagRe = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
     private val pCloseRe = Regex("</p>", RegexOption.IGNORE_CASE)
 
-    private val slugRe = Regex("^(evw|kot)(\\d+)(?:-matches)?$", RegexOption.IGNORE_CASE)
+    private val slugRe = Regex("^(evw|kott?)-?(\\d+)(?:-(?:matches|card|event))?$", RegexOption.IGNORE_CASE)
+    private val heroTitleNumRe = Regex("\\b(evw|kott?|east\\s+vs\\.?\\s+west|king\\s+of\\s+the\\s+table)\\s*[-#]?\\s*(\\d+)\\b", RegexOption.IGNORE_CASE)
+    private val embeddedEventNumRe = Regex("(evw|kott?)-?(\\d+)", RegexOption.IGNORE_CASE)
+    private val aviaCssLinkRe = Regex("<link\\b[^>]*href=[\"']([^\"']*dynamic_avia/avia_posts_css/post-\\d+\\.css[^\"']*)[\"'][^>]*>", RegexOption.IGNORE_CASE)
+    private val avTokenRe = Regex("\\b(av-[a-z0-9-]+)\\b", RegexOption.IGNORE_CASE)
+    private val heroSectionStartRe = Regex("<div\\b[^>]*id=[\"']av_section_1[\"'][^>]*>|<div\\b[^>]*class=[\"'][^\"']*home-hero[^\"']*[\"'][^>]*>", RegexOption.IGNORE_CASE)
+    private val h1Re = Regex("<h1\\b[^>]*>(.*?)</h1>", htmlBlockOpts)
+    private val countdownDivRe = Regex("<div\\b[^>]*class=[\"'][^\"']*av-countdown-timer[^\"']*[\"'][^>]*>", RegexOption.IGNORE_CASE)
+    private val anchorRe = Regex("<a\\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", htmlBlockOpts)
+    private val bgUrlRe = Regex("background-image\\s*:\\s*url\\(\\s*[\"']?([^\"')\\s]+)[\"']?\\s*\\)", RegexOption.IGNORE_CASE)
+    private val isoDatePrefixRe = Regex("^(\\d{4})-(\\d{2})-(\\d{2})(?:[T ](\\d{2}):(\\d{2})(?::(\\d{2}))?)?")
+    private val subheadingStartsInRe = Regex("[,\\s]*starts\\s+in\\s*$", RegexOption.IGNORE_CASE)
+    private val subheadingLeadingInRe = Regex("^in\\s+", RegexOption.IGNORE_CASE)
     private val aviaSectionRe = Regex("<div\\b[^>]*class=[\"'][^\"']*avia-section[^\"']*[\"'][^>]*>", RegexOption.IGNORE_CASE)
     private val dateLineRe = Regex("Live on\\s+[^<\\n\\.]+", RegexOption.IGNORE_CASE)
     private val timingRe = Regex("<h[1-6][^>]*>\\s*(\\d{1,2}:\\d{2}\\s*(?:AM|PM)\\s*[A-Za-z]+)\\s*</h[1-6]>", RegexOption.IGNORE_CASE)
@@ -189,6 +204,237 @@ object EvwParsers {
         return out.toString()
     }
 
+    private fun parseHtmlAttr(tag: String, attrName: String): String? {
+        val re = Regex("\\b${Regex.escape(attrName)}\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE)
+        return re.find(tag)?.groupValues?.get(1)?.trim()
+    }
+
+    private fun parseIsoToUtcMs(iso: String): Long {
+        val m = isoDatePrefixRe.find(iso.trim()) ?: return 0L
+        val year = m.groupValues[1].toIntOrNull() ?: return 0L
+        val month = m.groupValues[2].toIntOrNull() ?: return 0L
+        val day = m.groupValues[3].toIntOrNull() ?: return 0L
+        val hour = m.groupValues[4].toIntOrNull() ?: 0
+        val minute = m.groupValues[5].toIntOrNull() ?: 0
+        val second = m.groupValues[6].toIntOrNull() ?: 0
+        return runCatching {
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+            cal.isLenient = false
+            cal.clear()
+            cal.set(year, month - 1, day, hour, minute, second)
+            cal.timeInMillis
+        }.getOrDefault(0L)
+    }
+
+    private fun computeCountdownUtcMs(
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int,
+        minute: Int,
+        tzOffsetMin: Int
+    ): Long {
+        if (year <= 0 || month !in 1..12 || day !in 1..31) return 0L
+        if (hour !in 0..23 || minute !in 0..59) return 0L
+        return runCatching {
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+            cal.isLenient = false
+            cal.clear()
+            cal.set(year, month - 1, day, hour, minute, 0)
+            cal.timeInMillis - tzOffsetMin * 60_000L
+        }.getOrDefault(0L)
+    }
+
+    fun wpJsonArraySize(wpJson: String): Int =
+        runCatching { json.parseToJsonElement(wpJson).jsonArray.size }.getOrDefault(0)
+
+    private fun isAllowedEvwHttpsUrl(rawUrl: String): Boolean {
+        val uri = runCatching { java.net.URI(rawUrl.trim()) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase() ?: return false
+        return host == "evwsports.com" || host.endsWith(".evwsports.com")
+    }
+
+    private fun canonicalPromo(raw: String): String {
+        val low = raw.lowercase()
+        return if (low.startsWith("evw") || low.startsWith("east")) "evw" else "kott"
+    }
+
+    private fun isUrlStaleForEvent(url: String, expectedPromo: String, expectedNum: Int): Boolean {
+        if (url.isBlank() || expectedNum <= 0) return false
+        for (m in embeddedEventNumRe.findAll(url)) {
+            val foundPromo = canonicalPromo(m.groupValues[1])
+            val foundNum = m.groupValues[2].toIntOrNull() ?: continue
+            if (foundPromo == expectedPromo && foundNum != expectedNum) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun extractAviaHeroCssUrl(html: String): String? =
+        aviaCssLinkRe.find(html)
+            ?.groupValues?.get(1)
+            ?.let { decodeHtmlEntities(it).trim() }
+            ?.takeIf { isAllowedEvwHttpsUrl(it) }
+
+    fun extractHeroBgFromAviaCss(css: String, sectionClass: String): String {
+        if (css.isBlank() || sectionClass.isBlank()) return ""
+        val escaped = Regex.escape(sectionClass.trim())
+        val ruleRe = Regex("[^}]*$escaped[^}]*\\{([^}]*)\\}", htmlBlockOpts)
+        for (m in ruleRe.findAll(css)) {
+            val body = m.groupValues[1]
+            val urlMatch = bgUrlRe.find(body)
+            if (urlMatch != null) {
+                return decodeHtmlEntities(urlMatch.groupValues[1]).trim()
+            }
+        }
+        return ""
+    }
+
+    fun parseHomeHeroEvent(html: String, cssOpt: String? = null): HomeHeroEvent? {
+        if (html.isBlank()) return null
+        val startMatch = heroSectionStartRe.find(html) ?: return null
+        val sectionTag = startMatch.value
+        val sectionStart = startMatch.range.first
+        val nextSection = aviaSectionRe.find(html, startMatch.range.last + 1)
+        val sectionHtml = html.substring(sectionStart, nextSection?.range?.first ?: html.length)
+
+        val title = h1Re.find(sectionHtml)?.groupValues?.get(1)?.let { stripHtmlTags(it) }.orEmpty()
+        if (title.isBlank()) return null
+
+        val promoNumMatch = heroTitleNumRe.find(title)
+        val promo = promoNumMatch?.groupValues?.get(1)?.let(::canonicalPromo).orEmpty()
+        val num = promoNumMatch?.groupValues?.get(2)?.toIntOrNull() ?: 0
+        val slug = if (promo.isNotEmpty() && num > 0) "$promo$num" else ""
+
+        val rawSubheading = subheadingRe.find(sectionHtml)?.groupValues?.get(1)?.let { stripHtmlTags(it) }.orEmpty()
+        val location = rawSubheading
+            .replace(subheadingLeadingInRe, "")
+            .replace(subheadingStartsInRe, "")
+            .trim()
+            .trimEnd(',', '.', ' ')
+
+        val cdTag = countdownDivRe.find(sectionHtml)?.value
+        val year = cdTag?.let { parseHtmlAttr(it, "data-year")?.toIntOrNull() } ?: 0
+        val month = cdTag?.let { parseHtmlAttr(it, "data-month")?.toIntOrNull() } ?: 0
+        val day = cdTag?.let { parseHtmlAttr(it, "data-day")?.toIntOrNull() } ?: 0
+        val hour = cdTag?.let { parseHtmlAttr(it, "data-hour")?.toIntOrNull() } ?: 0
+        val minute = cdTag?.let { parseHtmlAttr(it, "data-minute")?.toIntOrNull() } ?: 0
+        val tzOffsetMin = cdTag?.let { parseHtmlAttr(it, "data-timezone")?.toIntOrNull() } ?: 0
+        val startTimeUtcMs = computeCountdownUtcMs(year, month, day, hour, minute, tzOffsetMin)
+
+        var ppvUrl = ""
+        var ticketsUrl = ""
+        var detailsUrl = ""
+        if (promo.isNotEmpty() && num > 0) {
+            for (a in anchorRe.findAll(sectionHtml)) {
+                val href = decodeHtmlEntities(a.groupValues[1]).trim()
+                val label = stripHtmlTags(a.groupValues[2]).lowercase()
+                if (href.isEmpty() || isUrlStaleForEvent(href, promo, num)) continue
+                when {
+                    ppvUrl.isEmpty() && label.contains("ppv") -> ppvUrl = href
+                    ticketsUrl.isEmpty() && label.contains("ticket") -> ticketsUrl = href
+                    detailsUrl.isEmpty() && (label.contains("event detail") || label.contains("details")) -> detailsUrl = href
+                }
+            }
+        }
+
+        val heroSectionClass = avTokenRe.findAll(sectionTag)
+            .map { it.groupValues[1] }
+            .firstOrNull { tok ->
+                !tok.equals("av-section", ignoreCase = true) &&
+                    !tok.startsWith("av-mini-", ignoreCase = true) &&
+                    !tok.startsWith("av-small-", ignoreCase = true) &&
+                    !tok.startsWith("av-medium-", ignoreCase = true) &&
+                    !tok.startsWith("av-desktop-", ignoreCase = true)
+            }.orEmpty()
+        val aviaCssUrl = extractAviaHeroCssUrl(html).orEmpty()
+        val bannerUrl = if (!cssOpt.isNullOrBlank() && heroSectionClass.isNotEmpty()) {
+            extractHeroBgFromAviaCss(cssOpt, heroSectionClass)
+        } else {
+            ""
+        }
+
+        return HomeHeroEvent(
+            title = title,
+            slug = slug,
+            promo = promo,
+            number = num,
+            location = location,
+            year = year,
+            month = month,
+            day = day,
+            hour = hour,
+            minute = minute,
+            tzOffsetMin = tzOffsetMin,
+            startTimeUtcMs = startTimeUtcMs,
+            bannerUrl = bannerUrl,
+            heroSectionClass = heroSectionClass,
+            aviaCssUrl = aviaCssUrl,
+            ppvUrl = ppvUrl,
+            ticketsUrl = ticketsUrl,
+            detailsUrl = detailsUrl
+        )
+    }
+
+    private fun eventRecencySortKey(ev: EventSummary): Long {
+        if (ev.startTimeUtcMs > 0L) return ev.startTimeUtcMs
+        return parseIsoToUtcMs(ev.modifiedIso)
+    }
+
+    fun sortEvents(events: List<EventSummary>): List<EventSummary> =
+        events.sortedWith(
+            compareByDescending<EventSummary> { it.isUpcoming }
+                .thenByDescending { eventRecencySortKey(it) }
+                .thenByDescending { it.sortOrder }
+        )
+
+    fun mergeHeroEvent(
+        events: List<EventSummary>,
+        hero: HomeHeroEvent?,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<EventSummary> {
+        if (hero == null) return sortEvents(events)
+        val heroUpcoming = hero.startTimeUtcMs > nowMs
+        val matchIdx = events.indexOfFirst { ev ->
+            if (hero.slug.isNotEmpty() && ev.slug.equals(hero.slug, ignoreCase = true)) return@indexOfFirst true
+            val m = slugRe.matchEntire(ev.slug) ?: return@indexOfFirst false
+            val evPromo = canonicalPromo(m.groupValues[1])
+            val evNum = m.groupValues[2].toIntOrNull() ?: 0
+            hero.promo.isNotEmpty() && hero.number > 0 && evPromo == hero.promo && evNum == hero.number
+        }
+        val merged = if (matchIdx >= 0) {
+            events.mapIndexed { idx, ev ->
+                if (idx != matchIdx) ev
+                else ev.copy(
+                    location = hero.location.ifEmpty { ev.location },
+                    bannerUrl = hero.bannerUrl.ifEmpty { ev.bannerUrl },
+                    ppvUrl = hero.ppvUrl.ifEmpty { ev.ppvUrl },
+                    ticketsUrl = hero.ticketsUrl.ifEmpty { ev.ticketsUrl },
+                    startTimeUtcMs = if (hero.startTimeUtcMs > 0L) hero.startTimeUtcMs else ev.startTimeUtcMs,
+                    isUpcoming = heroUpcoming || ev.isUpcoming
+                )
+            }
+        } else {
+            val synthetic = EventSummary(
+                id = 0,
+                slug = hero.slug.ifEmpty { "hero-event" },
+                title = hero.title,
+                sortOrder = (if (hero.promo == "evw") 1 else 0) + hero.number * 10,
+                location = hero.location,
+                bannerUrl = hero.bannerUrl,
+                ppvUrl = hero.ppvUrl,
+                ticketsUrl = hero.ticketsUrl,
+                link = hero.detailsUrl.ifEmpty { "https://evwsports.com/" },
+                startTimeUtcMs = hero.startTimeUtcMs,
+                isUpcoming = heroUpcoming
+            )
+            listOf(synthetic) + events
+        }
+        return sortEvents(merged)
+    }
+
     fun parseEventsList(wpJson: String): List<EventSummary> {
         val arr = runCatching { json.parseToJsonElement(wpJson).jsonArray }.getOrNull() ?: return emptyList()
         val out = mutableListOf<EventSummary>()
@@ -201,12 +447,21 @@ object EvwParsers {
             val title = decodeHtmlEntities(
                 obj["title"]?.jsonObject?.get("rendered")?.jsonPrimitive?.content?.trim().orEmpty()
             )
-            val promo = m.groupValues[1].lowercase()
+            val modifiedIso = obj["modified"]?.jsonPrimitive?.content?.trim().orEmpty()
+            val link = obj["link"]?.jsonPrimitive?.content?.trim().orEmpty()
+            val promo = canonicalPromo(m.groupValues[1])
             val num = m.groupValues[2].toIntOrNull() ?: 0
-            val sortOrder = (if (promo == "evw") 10000 else 0) + num
-            out += EventSummary(id, slug, title, sortOrder)
+            val sortOrder = num * 10 + if (promo == "evw") 1 else 0
+            out += EventSummary(
+                id = id,
+                slug = slug,
+                title = title,
+                sortOrder = sortOrder,
+                link = link,
+                modifiedIso = modifiedIso
+            )
         }
-        return out.sortedByDescending { it.sortOrder }
+        return sortEvents(out)
     }
 
     private fun stripHiddenAviaSections(html: String): String {

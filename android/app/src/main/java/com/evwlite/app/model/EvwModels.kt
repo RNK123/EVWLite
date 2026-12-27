@@ -4,11 +4,42 @@ import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 @Immutable
+@Serializable
 data class EventSummary(
     val id: Int,
     val slug: String,
     val title: String,
-    val sortOrder: Int = 0
+    val sortOrder: Int = 0,
+    val location: String = "",
+    val bannerUrl: String = "",
+    val ppvUrl: String = "",
+    val ticketsUrl: String = "",
+    val link: String = "",
+    val startTimeUtcMs: Long = 0L,
+    val isUpcoming: Boolean = false,
+    val modifiedIso: String = ""
+)
+
+@Immutable
+data class HomeHeroEvent(
+    val title: String,
+    val slug: String = "",
+    val promo: String = "",
+    val number: Int = 0,
+    val location: String = "",
+    val year: Int = 0,
+    val month: Int = 0,
+    val day: Int = 0,
+    val hour: Int = 0,
+    val minute: Int = 0,
+    val tzOffsetMin: Int = 0,
+    val startTimeUtcMs: Long = 0L,
+    val bannerUrl: String = "",
+    val heroSectionClass: String = "",
+    val aviaCssUrl: String = "",
+    val ppvUrl: String = "",
+    val ticketsUrl: String = "",
+    val detailsUrl: String = ""
 )
 
 @Immutable
@@ -69,7 +100,8 @@ data class PortalTile(
     val subtitle: String = "",
     val duration: String = "",
     val thumbnailUrl: String = "",
-    val progress: Float = 0f
+    val progress: Float = 0f,
+    val status: String = ""
 )
 
 @Immutable
