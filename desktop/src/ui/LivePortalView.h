@@ -19,6 +19,7 @@ class EvwRepository;
 class EventNativeWidget;
 class PlayerControlBar;
 class PortalCatalogWidget;
+namespace motion { class LivePulseBadge; }
 
 class LivePortalView : public QWidget {
     Q_OBJECT
@@ -80,7 +81,7 @@ private:
     QWidget* m_webHolder = nullptr;
     QWidget* m_stageTopBar = nullptr;
     QLabel* m_stageTitle = nullptr;
-    QLabel* m_liveBadge = nullptr;
+    motion::LivePulseBadge* m_liveBadge = nullptr;
     QPushButton* m_stageFsBtn = nullptr;
     QVBoxLayout* m_webContainerLayout = nullptr;
     PlayerControlBar* m_playerBar = nullptr;
@@ -116,9 +117,9 @@ private:
     bool m_savedMuted = false;
     bool m_audioAppliedForVideo = false;
     bool m_globalFilterInstalled = false;
+    bool m_pollInFlight = false;
     QString m_lastCatalogSignature;
     int m_lastAuthPublished = -1;
-    QString m_lastDialogSignature;
 };
 
 } // namespace evw

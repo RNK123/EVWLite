@@ -1,6 +1,7 @@
 #include "ui/LivePortalView.h"
 #include "data/EvwRepository.h"
 #include "ui/EventNativeWidget.h"
+#include "ui/Motion.h"
 #include "ui/PlayerControlBar.h"
 #include "ui/PortalBridgeHelpers.h"
 #include "ui/PortalCatalogWidget.h"
@@ -30,7 +31,8 @@
 namespace evw {
 
 void LivePortalView::pollBridgeSnapshot() {
-    if (!m_webView || !m_webView->page()) return;
+    if (!m_webView || !m_webView->page() || m_pollInFlight) return;
+    m_pollInFlight = true;
     QPointer<LivePortalView> self(this);
     const bool playerFastPath = (m_mode == Mode::Player && m_playerState.hasVideo);
     const bool forceFullPoll = (m_mode == Mode::Login) || (m_logoutConfirmCount > 0) || (m_loginConfirmCount > 0);
@@ -41,6 +43,7 @@ void LivePortalView::pollBridgeSnapshot() {
                : QStringLiteral("window.__evwBridge ? window.__evwBridge.snapshotIfChanged() : ''"));
     m_webView->page()->runJavaScript(script, [this, self, playerFastPath](const QVariant& res) {
         if (!self) return;
+        m_pollInFlight = false;
         const QString raw = res.toString();
         if (raw.isEmpty()) return;
         const auto doc = QJsonDocument::fromJson(raw.toUtf8());
@@ -81,7 +84,8 @@ void LivePortalView::pollBridgeSnapshot() {
                 m_catalogWidget->setCatalog(cat);
             }
             publishAuthState();
-            if (m_mode == Mode::Catalog && cat.authKnown && (cat.sections.size() >= 2 || sinceInit >= 8000)) {
+            if (m_mode == Mode::Catalog && cat.authKnown && m_logoutConfirmCount == 0 && m_loginConfirmCount == 0 &&
+                (cat.sections.size() >= 2 || sinceInit >= 8000)) {
                 if (m_pollTimer->interval() != 3000) m_pollTimer->setInterval(3000);
             }
             if (m_mode == Mode::Login && cat.authKnown && !cat.loggedIn) {
@@ -99,12 +103,11 @@ void LivePortalView::pollBridgeSnapshot() {
                 m_loginConfirmCount = 0;
             }
 
-            // Dialog
+            // Dialog (compare parsed fields instead of re-serializing JSON every tick)
             const auto dObj = root.value(QStringLiteral("dialog")).toObject();
-            const QString dSig = QString::fromUtf8(QJsonDocument(dObj).toJson(QJsonDocument::Compact));
-            if (dSig != m_lastDialogSignature) {
-                m_lastDialogSignature = dSig;
-                m_dialogState = parsePortalDialogJson(dObj);
+            const PortalDialogState nextDialog = parsePortalDialogJson(dObj);
+            if (hasPortalDialogChanged(m_dialogState, nextDialog)) {
+                m_dialogState = nextDialog;
                 if (m_mode == Mode::EventNative) {
                     m_eventWidget->setState(m_selectedTile, m_dialogState, m_catalog.loggedIn);
                 }
@@ -333,8 +336,13 @@ void LivePortalView::signOut() {
     publishAuthState();
     m_profile->cookieStore()->deleteAllCookies();
     m_profile->clearHttpCache();
-    if (m_webView) m_webView->setUrl(QUrl(QStringLiteral("https://live.evwsports.com/")));
     setMode(Mode::Catalog);
+    QPointer<LivePortalView> self(this);
+    QTimer::singleShot(120, this, [self]() {
+        if (self && self->m_webView) {
+            self->m_webView->setUrl(QUrl(QStringLiteral("https://live.evwsports.com/")));
+        }
+    });
 }
 
 } // namespace evw

@@ -53,7 +53,8 @@ inline PortalCatalog parsePortalCatalogJson(const QJsonObject& catObj, bool defa
             tile.subtitle = tObj.value(QLatin1StringView("subtitle")).toString();
             tile.duration = tObj.value(QLatin1StringView("duration")).toString();
             tile.thumbnailUrl = tObj.value(QLatin1StringView("thumbnailUrl")).toString();
-            tile.progress = tObj.value(QLatin1StringView("progress")).toDouble();
+            const double rawProgress = tObj.value(QLatin1StringView("progress")).toDouble();
+            tile.progress = std::isfinite(rawProgress) ? std::clamp(rawProgress, 0.0, 1.0) : 0.0;
             sec.tiles.append(std::move(tile));
         }
         cat.sections.append(std::move(sec));
@@ -75,6 +76,8 @@ inline QString effectiveCatalogSignature(const PortalCatalog& cat) {
     sig.append(QLatin1Char('|'));
     sig.append(cat.loggedIn ? QLatin1Char('1') : QLatin1Char('0'));
     sig.append(QLatin1Char('|'));
+    sig.append(cat.hasSignInModal ? QLatin1Char('1') : QLatin1Char('0'));
+    sig.append(QLatin1Char('|'));
     sig.append(cat.loading ? QLatin1Char('1') : QLatin1Char('0'));
     for (const auto& sec : cat.sections) {
         sig.append(QLatin1StringView("\nS:"));
@@ -93,6 +96,24 @@ inline QString effectiveCatalogSignature(const PortalCatalog& cat) {
         }
     }
     return sig;
+}
+
+inline bool hasPortalDialogChanged(const PortalDialogState& a, const PortalDialogState& b) {
+    if (a.open != b.open ||
+        a.title != b.title ||
+        a.description != b.description ||
+        a.imageUrl != b.imageUrl ||
+        a.actions.size() != b.actions.size()) {
+        return true;
+    }
+    for (qsizetype i = 0; i < a.actions.size(); ++i) {
+        const PortalDialogAction& aa = a.actions.at(i);
+        const PortalDialogAction& ba = b.actions.at(i);
+        if (aa.index != ba.index || aa.label != ba.label || aa.kind != ba.kind) {
+            return true;
+        }
+    }
+    return false;
 }
 
 inline PortalDialogState parsePortalDialogJson(const QJsonObject& dObj) {
@@ -119,18 +140,26 @@ inline PlayerState parsePlayerStateJson(const QJsonObject& pObj) {
     st.hasVideo = pObj.value(QLatin1StringView("hasVideo")).toBool();
     st.paused = pObj.value(QLatin1StringView("paused")).toBool(true);
     st.buffering = pObj.value(QLatin1StringView("buffering")).toBool();
-    st.currentTime = pObj.value(QLatin1StringView("currentTime")).toDouble();
-    st.duration = pObj.value(QLatin1StringView("duration")).toDouble();
+    const double cur = pObj.value(QLatin1StringView("currentTime")).toDouble();
+    st.currentTime = std::isfinite(cur) && cur > 0.0 ? cur : 0.0;
+    const double dur = pObj.value(QLatin1StringView("duration")).toDouble();
+    st.duration = std::isfinite(dur) && dur > 0.0 ? dur : 0.0;
     st.isLive = pObj.value(QLatin1StringView("isLive")).toBool();
     st.muted = pObj.value(QLatin1StringView("muted")).toBool();
-    st.volume = std::clamp(pObj.value(QLatin1StringView("volume")).toDouble(1.0), 0.0, 1.0);
-    st.playbackRate = pObj.value(QLatin1StringView("playbackRate")).toDouble(1.0);
-    st.videoHeight = pObj.value(QLatin1StringView("videoHeight")).toInt();
+    const double vol = pObj.value(QLatin1StringView("volume")).toDouble(1.0);
+    st.volume = std::clamp(std::isfinite(vol) ? vol : 1.0, 0.0, 1.0);
+    const double rate = pObj.value(QLatin1StringView("playbackRate")).toDouble(1.0);
+    st.playbackRate = std::isfinite(rate) && rate > 0.0 ? rate : 1.0;
+    const int vh = pObj.value(QLatin1StringView("videoHeight")).toInt();
+    st.videoHeight = vh > 0 ? vh : 0;
     st.errorMessage = pObj.value(QLatin1StringView("errorMessage")).toString();
     return st;
 }
 
 inline bool hasPlayerStateChanged(const PlayerState& a, const PlayerState& b) {
+    const bool videoHeightChanged =
+        ((a.videoHeight == 0) != (b.videoHeight == 0)) ||
+        (std::abs(a.videoHeight - b.videoHeight) >= 16);
     return a.hasVideo != b.hasVideo ||
            a.paused != b.paused ||
            a.buffering != b.buffering ||
@@ -140,7 +169,7 @@ inline bool hasPlayerStateChanged(const PlayerState& a, const PlayerState& b) {
            a.muted != b.muted ||
            static_cast<int>(a.volume * 100.0) != static_cast<int>(b.volume * 100.0) ||
            static_cast<int>(a.playbackRate * 100.0) != static_cast<int>(b.playbackRate * 100.0) ||
-           a.videoHeight != b.videoHeight ||
+           videoHeightChanged ||
            a.errorMessage != b.errorMessage;
 }
 

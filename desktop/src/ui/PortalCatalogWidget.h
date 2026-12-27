@@ -24,6 +24,7 @@ public:
     explicit PortalCatalogWidget(EvwRepository* repo, QWidget* parent = nullptr);
 
     void setCatalog(const PortalCatalog& catalog);
+    void setUpcomingEvent(const EventSummary& ev);
     void updateImage(const QString& url, const QPixmap& px);
     void setSearchQuery(const QString& query);
     // Matches of the upcoming event included in a portal product (Main Card / Extended Pass tile).
@@ -48,6 +49,7 @@ private:
     void render();
     void rebuildMatchupsRow();
     QWidget* buildHero(const PortalTile& tile, const QString& sectionTitle, int availW);
+    QWidget* buildUpcomingSpotlight(const EventSummary& ev, int availW);
     QWidget* buildTileCard(QWidget* parent, const PortalTile& tile, const QString& sectionTitle, int thumbW);
     QWidget* buildLoginBanner(QWidget* parent);
     void trackImage(QLabel* label, const QString& url, const QSize& size, int radius, int requestDim);
@@ -74,6 +76,9 @@ private:
     QString m_lastCatalogSig;
     QString m_lastRenderedQuery;
     QString m_lastRenderedHomeEventSig;
+    EventSummary m_upcomingEvent;
+    QString m_lastUpcomingSig;
+    QString m_lastRenderedUpcomingSig;
 };
 
 } // namespace evw

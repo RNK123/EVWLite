@@ -1,6 +1,7 @@
 #include "ui/LivePortalView.h"
 #include "data/EvwRepository.h"
 #include "ui/EventNativeWidget.h"
+#include "ui/Motion.h"
 #include "ui/PlayerControlBar.h"
 #include "ui/PortalBridgeHelpers.h"
 #include "ui/PortalCatalogWidget.h"
@@ -74,7 +75,7 @@ LivePortalView::LivePortalView(EvwRepository* repo, QWidget* parent)
     backBtn->setFocusPolicy(Qt::NoFocus);
     m_stageTitle = new QLabel(QStringLiteral("Lecteur PPV"), m_stageTopBar);
     m_stageTitle->setObjectName(QStringLiteral("StageTopTitle"));
-    m_liveBadge = makeCompactPill(QStringLiteral("● EN DIRECT"), QStringLiteral("LiveOverlayBadge"), m_stageTopBar, 24);
+    m_liveBadge = new motion::LivePulseBadge(m_stageTopBar);
     m_liveBadge->setVisible(false);
 
     auto* reloadBtn = new QPushButton(m_stageTopBar);
@@ -128,7 +129,6 @@ LivePortalView::LivePortalView(EvwRepository* repo, QWidget* parent)
         ensureInitialized();
         m_playerState = PlayerState{};
         m_dialogState = PortalDialogState{};
-        m_lastDialogSignature.clear();
         m_autoPlaySent = false;
         m_playerOnlyApplied = false;
         m_selectedTile = tile;
@@ -242,6 +242,18 @@ LivePortalView::LivePortalView(EvwRepository* repo, QWidget* parent)
             m_catalogWidget->updateImage(url, px);
             m_eventWidget->updateImage(url, px);
         });
+        connect(m_repo, &EvwRepository::eventsListReady, this,
+                [this](const QVector<EventSummary>& events, bool /*fromCache*/) {
+            EventSummary upcoming;
+            for (const auto& ev : events) {
+                if (ev.isUpcoming) {
+                    upcoming = ev;
+                    break;
+                }
+            }
+            m_catalogWidget->setUpcomingEvent(upcoming);
+        });
+        m_repo->fetchEventsList();
 
         // Load cached portal catalog off the GUI thread so startup never blocks on disk I/O
         const CacheStore cache = m_repo->cache();
@@ -313,6 +325,7 @@ void LivePortalView::ensureInitialized() {
     connect(m_webView, &QWebEngineView::loadStarted, this, [this]() {
         m_pageLoaded = false;
         m_audioAppliedForVideo = false;
+        m_pollInFlight = false;
     });
     connect(m_webView, &QWebEngineView::loadFinished, this, [this](bool ok) {
         if (!ok) return;
@@ -483,6 +496,7 @@ void LivePortalView::setMode(Mode mode) {
     if (mode == Mode::Catalog) {
         m_playerOnlyApplied = false;
         m_audioAppliedForVideo = false;
+        m_autoPlaySent = false;
         m_controlsHideTimer->stop();
         m_controlsVisible = true;
         runJs(QStringLiteral("window.__evwBridge && window.__evwBridge.setCursorHidden(false);"));

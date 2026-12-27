@@ -6,8 +6,10 @@
 class QComboBox;
 class QLabel;
 class QPushButton;
+class QShowEvent;
 
 namespace evw {
+namespace motion { class LivePulseBadge; }
 
 class SeekSlider : public QSlider {
     Q_OBJECT
@@ -84,8 +86,10 @@ signals:
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
+    void showEvent(QShowEvent* event) override;
 
 private:
+    void updateSkipButtonVisibility(int width);
     void updateTimeLabels(double currentSec, double durationSec, bool isLive);
     void updateHoverPill(bool visible, int sliderX, double seconds);
 
@@ -104,6 +108,7 @@ private:
     QLabel* m_timeCurrentLbl = nullptr;
     QLabel* m_timeTotalLbl = nullptr;
     QLabel* m_bufferingBadge = nullptr;
+    motion::LivePulseBadge* m_livePulse = nullptr;
     QPushButton* m_jumpLiveBtn = nullptr;
     QLabel* m_resBadge = nullptr;
     QPushButton* m_muteBtn = nullptr;

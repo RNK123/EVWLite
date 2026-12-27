@@ -1,4 +1,6 @@
+#include "data/EvwParsers.h"
 #include "ui/PortalBridgeHelpers.h"
+#include "ui/PortalCatalogHelpers.h"
 #include "ui/UiFormatters.h"
 
 #include <QJsonDocument>
@@ -65,11 +67,14 @@ int main() {
     ASSERT_TRUE(!emptyLoadingFalse.loading);
     ASSERT_TRUE(emptyLoadingTrue.sections.isEmpty());
 
-    // 2. effectiveCatalogSignature: deterministic, rounds progress to integer %, ignores hasSignInModal
+    // 2. effectiveCatalogSignature: deterministic, rounds progress to integer %, includes hasSignInModal
     evw::PortalCatalog catCopy = cat;
-    catCopy.hasSignInModal = true;
     catCopy.sections[0].tiles[0].progress = 0.424; // rounds to 42 just like 0.42
     ASSERT_TRUE(evw::effectiveCatalogSignature(cat) == evw::effectiveCatalogSignature(catCopy));
+
+    catCopy.hasSignInModal = !cat.hasSignInModal;
+    ASSERT_TRUE(evw::effectiveCatalogSignature(cat) != evw::effectiveCatalogSignature(catCopy));
+    catCopy.hasSignInModal = cat.hasSignInModal;
 
     catCopy.sections[0].tiles[0].progress = 0.43; // integer % changed -> signature changes
     ASSERT_TRUE(evw::effectiveCatalogSignature(cat) != evw::effectiveCatalogSignature(catCopy));
@@ -171,6 +176,66 @@ int main() {
     // normalizeAthleteName ASCII + Unicode fast/slow paths
     ASSERT_TRUE(evw::normalizeAthleteName(QStringLiteral("  Devon   Larratt!  ")) == QStringLiteral("devon larratt"));
     ASSERT_TRUE(evw::normalizeAthleteName(QStringLiteral("Barbora Bajčiová")) == QStringLiteral("barbora bajciova"));
+
+    // 7. New PortalBridgeHelpers regressions: hasSignInModal, progress/time clamp, videoHeight threshold
+    evw::PortalCatalog modalCat;
+    modalCat.authKnown = true;
+    modalCat.loggedIn = false;
+    modalCat.hasSignInModal = false;
+    const QString sigNoModal = evw::effectiveCatalogSignature(modalCat);
+    modalCat.hasSignInModal = true;
+    ASSERT_TRUE(evw::effectiveCatalogSignature(modalCat) != sigNoModal);
+
+    const evw::PortalCatalog clampCat = evw::parsePortalCatalogJson(
+        parseObj(R"JSON({"sections":[{"title":"Replays","tiles":[{"title":"T","progress":2.5},{"title":"U","progress":-0.5}]}]})JSON"), false);
+    ASSERT_TRUE(clampCat.sections[0].tiles[0].progress == 1.0);
+    ASSERT_TRUE(clampCat.sections[0].tiles[1].progress == 0.0);
+
+    const evw::PlayerState negTime = evw::parsePlayerStateJson(
+        parseObj(R"JSON({"currentTime":-12.0,"duration":-5.0,"videoHeight":-100,"playbackRate":-1.0})JSON"));
+    ASSERT_TRUE(negTime.currentTime == 0.0 && negTime.duration == 0.0);
+    ASSERT_TRUE(negTime.videoHeight == 0 && negTime.playbackRate == 1.0);
+
+    evw::PlayerState vhJitter = highVol;
+    vhJitter.videoHeight = 1084; // delta 4 < 16 threshold
+    ASSERT_TRUE(!evw::hasPlayerStateChanged(highVol, vhJitter));
+    vhJitter.videoHeight = 720;  // delta 360 >= 16 threshold
+    ASSERT_TRUE(evw::hasPlayerStateChanged(highVol, vhJitter));
+
+    // 8. LIVE > UPCOMING > REPLAY tile classification (explicit LIVE keyword wins over non-empty duration)
+    evw::PortalTile liveWithDur;
+    liveWithDur.title = QStringLiteral("EVW 29 LIVE NOW");
+    liveWithDur.duration = QStringLiteral("2:10:00");
+    ASSERT_TRUE(evw::classifyPortalTile(liveWithDur, QStringLiteral("Replays")) == evw::TileKind::Live);
+
+    evw::PortalTile upcomingTile;
+    upcomingTile.title = QStringLiteral("EVW 29 Main Card");
+    ASSERT_TRUE(evw::classifyPortalTile(upcomingTile, QStringLiteral("Upcoming Events")) == evw::TileKind::Upcoming);
+
+    evw::PortalTile replayTile;
+    replayTile.title = QStringLiteral("EVW 28 Main Card");
+    replayTile.duration = QStringLiteral("3:45:12");
+    ASSERT_TRUE(evw::classifyPortalTile(replayTile, QStringLiteral("Replays")) == evw::TileKind::Replay);
+    ASSERT_TRUE(evw::tilePriorityRank(evw::TileKind::Live) < evw::tilePriorityRank(evw::TileKind::Upcoming));
+    ASSERT_TRUE(evw::tilePriorityRank(evw::TileKind::Upcoming) < evw::tilePriorityRank(evw::TileKind::Replay));
+
+    // 9. extractAviaHeroCssUrl HTTPS + evwsports.com host allowlist
+    ASSERT_TRUE(evw::extractAviaHeroCssUrl(QStringLiteral(
+        "<link rel='stylesheet' href='http://evwsports.com/wp-content/uploads/dynamic_avia/avia_posts_css/post-2009.css'>")).isEmpty());
+    ASSERT_TRUE(evw::extractAviaHeroCssUrl(QStringLiteral(
+        "<link rel='stylesheet' href='https://evil.example/dynamic_avia/avia_posts_css/post-2009.css'>")).isEmpty());
+    ASSERT_TRUE(evw::extractAviaHeroCssUrl(QStringLiteral(
+        "<link rel='stylesheet' href='https://not-evwsports.com/dynamic_avia/avia_posts_css/post-2009.css'>")).isEmpty());
+    const QString okCss = evw::extractAviaHeroCssUrl(QStringLiteral(
+        "<link rel='stylesheet' href='https://cdn.evwsports.com/wp-content/uploads/dynamic_avia/avia_posts_css/post-2009.css?ver=1'>"));
+    ASSERT_TRUE(okCss.startsWith(QStringLiteral("https://cdn.evwsports.com/")));
+
+    // 10. hasPortalDialogChanged field comparison
+    evw::PortalDialogState d1{true, QStringLiteral("EVW 28"), QStringLiteral("Desc"), QStringLiteral("img"), {{0, QStringLiteral("Watch"), QStringLiteral("watch")}}};
+    evw::PortalDialogState d2 = d1;
+    ASSERT_TRUE(!evw::hasPortalDialogChanged(d1, d2));
+    d2.actions[0].label = QStringLiteral("Buy");
+    ASSERT_TRUE(evw::hasPortalDialogChanged(d1, d2));
 
     std::cout << "All EVWLite desktop portal bridge & formatter tests passed!\n";
     return 0;

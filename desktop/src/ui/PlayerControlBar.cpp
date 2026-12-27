@@ -1,4 +1,6 @@
 #include "ui/PlayerControlBar.h"
+#include "ui/Motion.h"
+#include "ui/Palette.h"
 #include "ui/UiUtils.h"
 
 #include <QAbstractItemView>
@@ -13,6 +15,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -68,7 +71,7 @@ void SeekSlider::paintEvent(QPaintEvent* /*e*/) {
     p.setBrush(QColor(255, 255, 255, active ? 56 : 46));
     p.drawRoundedRect(QRectF(left, trackY, trackW, trackH), trackR, trackR);
 
-    // Subtle hover preview ghost fill
+    // Hover preview ghost fill (forwards bar & backwards seek marker)
     if (m_hovered && !m_dragging && m_hoverRatio >= 0.0) {
         const double hoverW = trackW * std::clamp(m_hoverRatio, 0.0, 1.0);
         if (hoverW > fillW) {
@@ -84,6 +87,17 @@ void SeekSlider::paintEvent(QPaintEvent* /*e*/) {
         grad.setColorAt(1.0, QColor(0xE8, 0x11, 0x2D));
         p.setBrush(grad);
         p.drawRoundedRect(QRectF(left, trackY, fillW, trackH), trackR, trackR);
+    }
+
+    // Backwards hover preview ghost marker drawn above the filled portion
+    if (m_hovered && !m_dragging && m_hoverRatio >= 0.0) {
+        const double hoverW = trackW * std::clamp(m_hoverRatio, 0.0, 1.0);
+        if (hoverW < fillW) {
+            p.setBrush(QColor(0, 0, 0, 88));
+            p.drawRoundedRect(QRectF(left + hoverW, trackY, fillW - hoverW, trackH), trackR, trackR);
+            p.setBrush(QColor(255, 255, 255, 210));
+            p.drawRoundedRect(QRectF(left + hoverW - 1.5, trackY - 2.0, 3.0, trackH + 4.0), 1.5, 1.5);
+        }
     }
 
     // White handle with soft halo on hover/drag
@@ -402,7 +416,10 @@ PlayerControlBar::PlayerControlBar(QWidget* parent) : QWidget(parent) {
     m_bufferingBadge = makeCompactPill(QStringLiteral("Chargement…"), QStringLiteral("BufferingBadge"), this, 24);
     m_bufferingBadge->setVisible(false);
 
-    m_jumpLiveBtn = new QPushButton(QStringLiteral("● EN DIRECT"), this);
+    m_livePulse = new motion::LivePulseBadge(this);
+    m_livePulse->setVisible(false);
+
+    m_jumpLiveBtn = new QPushButton(QStringLiteral("EN DIRECT"), this);
     m_jumpLiveBtn->setObjectName(QStringLiteral("LivePillBtn"));
     m_jumpLiveBtn->setFixedHeight(26);
     m_jumpLiveBtn->setToolTip(QStringLiteral("Revenir au direct"));
@@ -446,6 +463,7 @@ PlayerControlBar::PlayerControlBar(QWidget* parent) : QWidget(parent) {
     leftRow->addSpacing(6);
     leftRow->addLayout(timeRow);
     leftRow->addWidget(m_bufferingBadge, 0, Qt::AlignVCenter);
+    leftRow->addWidget(m_livePulse, 0, Qt::AlignVCenter);
     leftRow->addWidget(m_jumpLiveBtn, 0, Qt::AlignVCenter);
     leftRow->addStretch(1);
 
@@ -508,18 +526,26 @@ PlayerControlBar::PlayerControlBar(QWidget* parent) : QWidget(parent) {
 }
 
 QSize PlayerControlBar::minimumSizeHint() const {
-    return QSize(520, QWidget::minimumSizeHint().height());
+    return QSize(0, QWidget::minimumSizeHint().height());
 }
 
-void PlayerControlBar::resizeEvent(QResizeEvent* event) {
-    QWidget::resizeEvent(event);
-    const int w = event->size().width();
+void PlayerControlBar::updateSkipButtonVisibility(int w) {
     const bool show30 = (w >= 820);
     const bool show10 = (w >= 640);
     if (m_rew30Btn && m_rew30Btn->isVisible() != show30) m_rew30Btn->setVisible(show30);
     if (m_fwd30Btn && m_fwd30Btn->isVisible() != show30) m_fwd30Btn->setVisible(show30);
     if (m_rew10Btn && m_rew10Btn->isVisible() != show10) m_rew10Btn->setVisible(show10);
     if (m_fwd10Btn && m_fwd10Btn->isVisible() != show10) m_fwd10Btn->setVisible(show10);
+}
+
+void PlayerControlBar::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    updateSkipButtonVisibility(event->size().width());
+}
+
+void PlayerControlBar::showEvent(QShowEvent* event) {
+    QWidget::showEvent(event);
+    updateSkipButtonVisibility(width());
 }
 
 void PlayerControlBar::updateTimeLabels(double currentSec, double durationSec, bool isLive) {
@@ -597,6 +623,7 @@ void PlayerControlBar::updateState(const PlayerState& st) {
             QColor(0xFF, 0xFF, 0xFF), 19));
     }
 
+    if (m_livePulse && m_livePulse->isVisible() != st.isLive) m_livePulse->setVisible(st.isLive);
     if (m_jumpLiveBtn->isVisible() != st.isLive) m_jumpLiveBtn->setVisible(st.isLive);
     const bool showSeek = !st.isLive && st.duration > 0.0;
     if (m_seekSlider->isVisible() != showSeek) m_seekSlider->setVisible(showSeek);
