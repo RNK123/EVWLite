@@ -1,6 +1,8 @@
 #include "ui/EventNativeWidget.h"
 #include "data/EvwRepository.h"
 #include "ui/ImageUtils.h"
+#include "ui/Motion.h"
+#include "ui/Palette.h"
 #include "ui/UiUtils.h"
 #include "ui/Widgets.h"
 
@@ -13,6 +15,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -23,6 +26,26 @@ constexpr int kMaxCardWidth = 960;
 constexpr int kWideThreshold = 760;
 constexpr int kPosterRadius = 10;
 constexpr int kDescCollapseChars = 240;
+
+QSize quantizePixmapSize(const QSize& sz) {
+    if (sz.isEmpty()) return sz;
+    auto q = [](int v) { return ((v + 15) / 16) * 16; };
+    return QSize(q(sz.width()), q(sz.height()));
+}
+
+bool isLiveTile(const PortalTile& tile) {
+    const QString hay = (tile.title + QLatin1Char(' ') + tile.subtitle).toLower();
+    if (hay.contains(QLatin1String("en direct")) ||
+        hay.contains(QLatin1String("live now")) ||
+        hay.contains(QLatin1String("watch live")) ||
+        hay.contains(QLatin1String("on air"))) {
+        return true;
+    }
+    return tile.duration.isEmpty() &&
+           !hay.contains(QLatin1String("upcoming")) &&
+           !hay.contains(QLatin1String("à venir")) &&
+           !hay.contains(QLatin1String("bientôt"));
+}
 
 QString truncatedDescription(const QString& full) {
     const qsizetype nlPos = full.indexOf(QLatin1Char('\n'));
@@ -110,6 +133,8 @@ EventNativeWidget::EventNativeWidget(EvwRepository* repo, QWidget* parent)
     metaCol->setContentsMargins(0, 0, 0, 0);
     metaCol->setSpacing(10);
 
+    m_liveBadge = new motion::LivePulseBadge(metaWrap);
+    m_liveBadge->setVisible(false);
     m_badge = makeCompactPill(QString(), QStringLiteral("AccentBadge"), metaWrap, 24);
 
     m_title = new QLabel(metaWrap);
@@ -128,6 +153,7 @@ EventNativeWidget::EventNativeWidget(EvwRepository* repo, QWidget* parent)
     m_actionsLayout->setContentsMargins(0, 8, 0, 0);
     m_actionsLayout->setSpacing(10);
 
+    metaCol->addWidget(m_liveBadge, 0, Qt::AlignLeft);
     metaCol->addWidget(m_badge, 0, Qt::AlignLeft);
     metaCol->addWidget(m_title);
     metaCol->addWidget(m_subtitle);
@@ -181,18 +207,23 @@ EventNativeWidget::EventNativeWidget(EvwRepository* repo, QWidget* parent)
     m_scroll->setWidget(centerWrap);
     root->addWidget(m_scroll, 1);
 
+    m_resizeTimer = new QTimer(this);
+    m_resizeTimer->setSingleShot(true);
+    m_resizeTimer->setInterval(32);
+    connect(m_resizeTimer, &QTimer::timeout, this, &EventNativeWidget::updateResponsiveLayout);
+
     connect(backBtn, &QPushButton::clicked, this, &EventNativeWidget::backRequested);
     updateResponsiveLayout();
 }
 
 void EventNativeWidget::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
-    updateResponsiveLayout();
+    if (m_resizeTimer) m_resizeTimer->start();
 }
 
 bool EventNativeWidget::eventFilter(QObject* watched, QEvent* event) {
     if (m_scroll && watched == m_scroll->viewport() && event->type() == QEvent::Resize) {
-        updateResponsiveLayout();
+        if (m_resizeTimer) m_resizeTimer->start();
     }
     return QWidget::eventFilter(watched, event);
 }
@@ -238,8 +269,9 @@ void EventNativeWidget::applyPosterPixmap() {
     const QSize sz = m_poster->size();
     if (sz.isEmpty()) return;
 
+    const QSize qSz = quantizePixmapSize(sz);
     const QPixmap px = (m_repo && !m_currentImageUrl.isEmpty())
-        ? m_repo->cachedRoundedPixmap(m_currentImageUrl, sz, kPosterRadius)
+        ? m_repo->cachedRoundedPixmap(m_currentImageUrl, qSz, kPosterRadius)
         : QPixmap();
     if (!px.isNull()) {
         m_poster->setPixmap(px);
@@ -282,12 +314,23 @@ void EventNativeWidget::setState(const PortalTile& tile, const PortalDialogState
     const QString cleanSub = cleanDateSubtitle(tile.subtitle);
 
     m_topTitle->setText(title.isEmpty() ? QStringLiteral("Événement") : title);
-    const bool isReplay = !tile.duration.isEmpty();
-    m_badge->setText(isReplay
-        ? QStringLiteral("REPLAY · %1").arg(tile.duration)
-        : QStringLiteral("● ÉVÉNEMENT PPV"));
-    m_badge->setObjectName(isReplay ? QStringLiteral("GoldBadge") : QStringLiteral("AccentBadge"));
-    repolishWidget(m_badge);
+    const bool isLive = isLiveTile(tile);
+    const bool isReplay = !isLive && !tile.duration.isEmpty();
+    if (m_liveBadge) m_liveBadge->setVisible(isLive);
+    if (m_badge) {
+        m_badge->setVisible(!isLive);
+        if (!isLive) {
+            const QString badgeObj = isReplay ? QStringLiteral("GoldBadge") : QStringLiteral("AccentBadge");
+            m_badge->setText(isReplay
+                ? QStringLiteral("REPLAY · %1").arg(tile.duration)
+                : QStringLiteral("PROCHAIN ÉVÉNEMENT"));
+            if (badgeObj != m_lastBadgeKey) {
+                m_lastBadgeKey = badgeObj;
+                m_badge->setObjectName(badgeObj);
+                repolishWidget(m_badge);
+            }
+        }
+    }
 
     m_title->setText(title);
     m_subtitle->setText(cleanSub);
@@ -384,12 +427,17 @@ void EventNativeWidget::setIncludedMatches(MatchTier tier, const QVector<Matchup
     m_includedTier = tier;
     m_includedMatches = matches;
     m_includedTargets.clear();
+    m_includedBox->setUpdatesEnabled(false);
     if (auto* old = m_includedBox->layout()) {
         clearLayout(old);
+        old->setParent(nullptr);
         delete old;
     }
     m_includedBox->setVisible(!matches.isEmpty());
-    if (matches.isEmpty()) return;
+    if (matches.isEmpty()) {
+        m_includedBox->setUpdatesEnabled(true);
+        return;
+    }
 
     auto* v = new QVBoxLayout(m_includedBox);
     v->setContentsMargins(0, 4, 0, 0);
@@ -436,6 +484,7 @@ void EventNativeWidget::setIncludedMatches(MatchTier tier, const QVector<Matchup
         grid->addWidget(rowW, i / cols, i % cols);
     }
     v->addLayout(grid);
+    m_includedBox->setUpdatesEnabled(true);
 }
 
 void EventNativeWidget::updateImage(const QString& url, const QPixmap& px) {
@@ -445,10 +494,11 @@ void EventNativeWidget::updateImage(const QString& url, const QPixmap& px) {
         if (!base.isNull()) {
             for (const auto& lbl : targets) {
                 if (!lbl) continue;
+                const QSize qSz = quantizePixmapSize(lbl->size());
                 const QPixmap rounded = m_repo
-                    ? m_repo->cachedRoundedPixmap(url, lbl->size(), 6)
-                    : roundedRectPixmap(base, lbl->size(), 6);
-                lbl->setPixmap(rounded.isNull() ? roundedRectPixmap(base, lbl->size(), 6) : rounded);
+                    ? m_repo->cachedRoundedPixmap(url, qSz, 6)
+                    : roundedRectPixmap(base, qSz, 6);
+                lbl->setPixmap(rounded.isNull() ? roundedRectPixmap(base, qSz, 6) : rounded);
             }
         }
     }
@@ -458,10 +508,11 @@ void EventNativeWidget::updateImage(const QString& url, const QPixmap& px) {
     if (base.isNull()) return;
     for (const auto& lbl : targets) {
         if (!lbl) continue;
+        const QSize qSz = quantizePixmapSize(lbl->size());
         const QPixmap rounded = m_repo
-            ? m_repo->cachedRoundedPixmap(url, lbl->size(), kPosterRadius)
-            : roundedRectPixmap(base, lbl->size(), kPosterRadius);
-        lbl->setPixmap(rounded.isNull() ? roundedRectPixmap(base, lbl->size(), kPosterRadius) : rounded);
+            ? m_repo->cachedRoundedPixmap(url, qSz, kPosterRadius)
+            : roundedRectPixmap(base, qSz, kPosterRadius);
+        lbl->setPixmap(rounded.isNull() ? roundedRectPixmap(base, qSz, kPosterRadius) : rounded);
     }
 }
 

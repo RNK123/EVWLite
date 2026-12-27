@@ -1,6 +1,10 @@
 #include "ui/PortalCatalogWidget.h"
 #include "data/EvwRepository.h"
 #include "ui/ImageUtils.h"
+#include "ui/Motion.h"
+#include "ui/Palette.h"
+#include "ui/PortalCatalogHelpers.h"
+#include "ui/UiFormatters.h"
 #include "ui/UiUtils.h"
 #include "ui/Widgets.h"
 
@@ -22,22 +26,6 @@ namespace {
 constexpr int kPageMarginH = 32;
 constexpr int kRowGap = 14;
 constexpr int kThumbRadius = 10;
-
-bool isUpcomingSection(const QString& sectionTitle) {
-    const QString s = sectionTitle.toLower();
-    return s.contains(QLatin1String("upcoming")) || s.contains(QLatin1String("venir")) ||
-           s.contains(QLatin1String("schedule")) || s.contains(QLatin1String("soon"));
-}
-
-QString localizeSectionTitle(const QString& raw) {
-    const QString low = raw.trimmed().toLower();
-    if (low.contains(QLatin1String("upcoming"))) return QStringLiteral("À venir");
-    if (low.contains(QLatin1String("live"))) return QStringLiteral("En direct");
-    if (low.contains(QLatin1String("continue"))) return QStringLiteral("Reprendre");
-    if (low.contains(QLatin1String("replay")) || low.contains(QLatin1String("past"))) return QStringLiteral("Replays");
-    if (low.contains(QLatin1String("pay per view")) || low == QLatin1String("ppv")) return QStringLiteral("PPV");
-    return raw;
-}
 } // namespace
 
 PortalCatalogWidget::PortalCatalogWidget(EvwRepository* repo, QWidget* parent)
@@ -114,6 +102,19 @@ void PortalCatalogWidget::setCatalog(const PortalCatalog& catalog) {
     render();
 }
 
+void PortalCatalogWidget::setUpcomingEvent(const EventSummary& ev) {
+    const QString sig = ev.slug + QLatin1Char('|') + ev.title + QLatin1Char('|') + ev.location +
+                        QLatin1Char('|') + ev.bannerUrl + QLatin1Char('|') +
+                        QString::number(ev.startTimeUtcMs) + QLatin1Char('|') +
+                        (ev.isUpcoming ? QLatin1Char('1') : QLatin1Char('0'));
+    if (sig == m_lastUpcomingSig) return;
+    m_lastUpcomingSig = sig;
+    m_upcomingEvent = ev;
+    if (sig != m_lastRenderedUpcomingSig) {
+        render();
+    }
+}
+
 void PortalCatalogWidget::setSearchQuery(const QString& query) {
     const QString q = query.trimmed();
     if (q == m_query) return;
@@ -137,7 +138,8 @@ QVector<Matchup> PortalCatalogWidget::matchesForTile(const PortalTile& tile, Mat
 }
 
 void PortalCatalogWidget::trackImage(QLabel* label, const QString& url, const QSize& size, int radius, int requestDim) {
-    const QPixmap px = (m_repo && !url.isEmpty()) ? m_repo->cachedRoundedPixmap(url, size, radius) : QPixmap();
+    const QSize qSize = quantizePixmapSize(size);
+    const QPixmap px = (m_repo && !url.isEmpty()) ? m_repo->cachedRoundedPixmap(url, qSize, radius) : QPixmap();
     if (!px.isNull()) {
         label->setPixmap(px);
         return;
@@ -160,19 +162,22 @@ void PortalCatalogWidget::updateImage(const QString& url, const QPixmap& px) {
     const auto targets = m_imageTargets.take(url);
     for (const auto& t : targets) {
         if (!t.label) continue;
+        const QSize qSize = quantizePixmapSize(t.label->size());
         const QPixmap rounded = m_repo
-            ? m_repo->cachedRoundedPixmap(url, t.label->size(), t.radius)
-            : roundedRectPixmap(base, t.label->size(), t.radius);
-        t.label->setPixmap(rounded.isNull() ? roundedRectPixmap(base, t.label->size(), t.radius) : rounded);
+            ? m_repo->cachedRoundedPixmap(url, qSize, t.radius)
+            : roundedRectPixmap(base, qSize, t.radius);
+        t.label->setPixmap(rounded.isNull() ? roundedRectPixmap(base, qSize, t.radius) : rounded);
     }
 }
 
 QWidget* PortalCatalogWidget::buildHero(const PortalTile& tile, const QString& sectionTitle, int availW) {
     auto* hero = new HeroBanner(m_container);
     const int heroH = std::clamp(static_cast<int>(availW * 0.36), 300, 460);
-    hero->setFixedHeight(heroH);
+    hero->setMinimumHeight(heroH);
+    hero->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
     hero->setCursor(Qt::PointingHandCursor);
     hero->onClick = [this, tile]() { emit tileSelected(tile); };
+    new motion::HoverGlowFilter(hero);
 
     m_hero = hero;
     m_heroUrl = tile.thumbnailUrl;
@@ -183,8 +188,9 @@ QWidget* PortalCatalogWidget::buildHero(const PortalTile& tile, const QString& s
         m_repo->requestImage(tile.thumbnailUrl, 1600);
     }
 
-    const bool isReplay = !tile.duration.isEmpty();
-    const bool upcoming = !isReplay && isUpcomingSection(sectionTitle);
+    const TileKind kind = classifyPortalTile(tile, sectionTitle);
+    const bool isReplay = (kind == TileKind::Replay);
+    const bool upcoming = (kind == TileKind::Upcoming);
 
     auto* v = new QVBoxLayout(hero);
     v->setContentsMargins(40, 34, 40, 38);
@@ -195,15 +201,13 @@ QWidget* PortalCatalogWidget::buildHero(const PortalTile& tile, const QString& s
     auto* kicker = new QLabel(QStringLiteral("À LA UNE"), hero);
     kicker->setObjectName(QStringLiteral("Kicker"));
     kickRow->addWidget(kicker, 0, Qt::AlignVCenter);
-    QLabel* status = nullptr;
-    if (isReplay) {
-        status = makeCompactPill(QStringLiteral("REPLAY · %1").arg(tile.duration), QStringLiteral("GoldBadge"), hero, 22);
-    } else if (upcoming) {
-        status = makeCompactPill(QStringLiteral("À VENIR"), QStringLiteral("UpcomingOverlayBadge"), hero, 22);
+    if (kind == TileKind::Live) {
+        kickRow->addWidget(new motion::LivePulseBadge(hero), 0, Qt::AlignVCenter);
+    } else if (kind == TileKind::Upcoming) {
+        kickRow->addWidget(makeCompactPill(QStringLiteral("PROCHAIN"), QStringLiteral("UpcomingOverlayBadge"), hero, 22), 0, Qt::AlignVCenter);
     } else {
-        status = makeCompactPill(QStringLiteral("● EN DIRECT"), QStringLiteral("LiveOverlayBadge"), hero, 22);
+        kickRow->addWidget(makeCompactPill(QStringLiteral("REPLAY · %1").arg(tile.duration), QStringLiteral("GoldBadge"), hero, 22), 0, Qt::AlignVCenter);
     }
-    kickRow->addWidget(status, 0, Qt::AlignVCenter);
     kickRow->addStretch(1);
     v->addStretch(1);
     v->addLayout(kickRow);
@@ -290,12 +294,75 @@ QWidget* PortalCatalogWidget::buildHero(const PortalTile& tile, const QString& s
     return hero;
 }
 
+QWidget* PortalCatalogWidget::buildUpcomingSpotlight(const EventSummary& ev, int availW) {
+    auto* card = new ClickableCard(m_container);
+    card->setObjectName(QStringLiteral("UpcomingSpotlightCard"));
+    card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+    card->setStyleSheet(
+        QStringLiteral("#UpcomingSpotlightCard { background: %1; border: 1px solid %2; border-radius: 14px; }")
+            .arg(pal::surfaceElevated().name(), pal::borderSpecular().name(QColor::HexArgb)));
+    card->setCursor(Qt::PointingHandCursor);
+    new motion::HoverGlowFilter(card);
+    connect(card, &QAbstractButton::clicked, this, [this]() { emit openEventsRequested(); });
+
+    auto* row = new QHBoxLayout(card);
+    row->setContentsMargins(16, 14, 20, 14);
+    row->setSpacing(18);
+
+    const int thumbW = std::clamp(static_cast<int>(availW * 0.22), 140, 240);
+    const QSize thumbSize(thumbW, (thumbW * 9) / 16);
+    auto* thumb = new QLabel(card);
+    thumb->setFixedSize(thumbSize);
+    trackImage(thumb, ev.bannerUrl, thumbSize, 10, 640);
+    row->addWidget(thumb, 0, Qt::AlignVCenter);
+
+    auto* info = new QVBoxLayout();
+    info->setSpacing(6);
+
+    auto* kickRow = new QHBoxLayout();
+    kickRow->setSpacing(8);
+    auto* kicker = makeCompactPill(QStringLiteral("PROCHAIN ÉVÉNEMENT"), QStringLiteral("UpcomingOverlayBadge"), card, 22);
+    kickRow->addWidget(kicker, 0, Qt::AlignVCenter);
+    if (ev.startTimeUtcMs > 0) {
+        auto* cd = new motion::CountdownBadge(card);
+        cd->setTargetUtcMs(ev.startTimeUtcMs);
+        kickRow->addWidget(cd, 0, Qt::AlignVCenter);
+    }
+    kickRow->addStretch(1);
+    info->addLayout(kickRow);
+
+    auto* titleLbl = new QLabel(ev.title, card);
+    titleLbl->setObjectName(QStringLiteral("HeroTitle"));
+    titleLbl->setWordWrap(true);
+    info->addWidget(titleLbl);
+
+    QStringList metaParts;
+    if (!ev.location.isEmpty()) metaParts << ev.location;
+    if (ev.startTimeUtcMs > 0) metaParts << formatEventLocalDateTime(ev.startTimeUtcMs);
+    if (!metaParts.isEmpty()) {
+        auto* meta = new QLabel(metaParts.join(QStringLiteral(" · ")), card);
+        meta->setObjectName(QStringLiteral("GoldLabelLg"));
+        meta->setWordWrap(true);
+        info->addWidget(meta);
+    }
+    row->addLayout(info, 1);
+
+    auto* cta = new QPushButton(QStringLiteral("Voir la carte"), card);
+    cta->setObjectName(QStringLiteral("SecondaryBtn"));
+    cta->setMinimumHeight(34);
+    cta->setCursor(Qt::PointingHandCursor);
+    connect(cta, &QPushButton::clicked, this, [this]() { emit openEventsRequested(); });
+    row->addWidget(cta, 0, Qt::AlignVCenter);
+
+    return card;
+}
+
 QWidget* PortalCatalogWidget::buildTileCard(QWidget* parent, const PortalTile& tile, const QString& sectionTitle, int thumbW) {
     auto* card = new ClickableCard(parent);
     card->setObjectName(QStringLiteral("TileCard"));
     card->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     card->setFixedWidth(thumbW + 16);
-    card->setToolTip(tile.title);
+    new motion::HoverGlowFilter(card);
     connect(card, &QAbstractButton::clicked, this, [this, tile]() { emit tileSelected(tile); });
 
     auto* cl = new QVBoxLayout(card);
@@ -310,18 +377,17 @@ QWidget* PortalCatalogWidget::buildTileCard(QWidget* parent, const PortalTile& t
     auto* overlay = new QVBoxLayout(thumb);
     overlay->setContentsMargins(10, 10, 10, 8);
     overlay->setSpacing(0);
-    const bool live = tile.duration.isEmpty();
-    const bool upcoming = live && isUpcomingSection(sectionTitle);
+    const TileKind kind = classifyPortalTile(tile, sectionTitle);
     auto* topRow = new QHBoxLayout();
-    if (live) {
-        topRow->addWidget(makeCompactPill(upcoming ? QStringLiteral("À VENIR") : QStringLiteral("● EN DIRECT"),
-                                          upcoming ? QStringLiteral("UpcomingOverlayBadge") : QStringLiteral("LiveOverlayBadge"),
-                                          thumb, 20), 0, Qt::AlignVCenter);
+    if (kind == TileKind::Live) {
+        topRow->addWidget(new motion::LivePulseBadge(thumb), 0, Qt::AlignVCenter);
+    } else if (kind == TileKind::Upcoming) {
+        topRow->addWidget(makeCompactPill(QStringLiteral("PROCHAIN"), QStringLiteral("UpcomingOverlayBadge"), thumb, 20), 0, Qt::AlignVCenter);
     }
     topRow->addStretch(1);
     overlay->addLayout(topRow);
     overlay->addStretch(1);
-    if (!tile.duration.isEmpty()) {
+    if (kind == TileKind::Replay && !tile.duration.isEmpty()) {
         auto* durRow = new QHBoxLayout();
         durRow->addStretch(1);
         durRow->addWidget(makeCompactPill(tile.duration, QStringLiteral("DurationOverlayBadge"), thumb, 20));
@@ -339,11 +405,10 @@ QWidget* PortalCatalogWidget::buildTileCard(QWidget* parent, const PortalTile& t
         overlay->addWidget(pb);
     }
 
-    auto* t = new QLabel(tile.title, card);
+    auto* t = new QLabel(card);
     t->setObjectName(QStringLiteral("CardTitle"));
-    t->setWordWrap(true);
     t->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-    t->setMaximumHeight(40);
+    t->setText(elideTwoLines(t->font(), tile.title, thumbW));
     cl->addWidget(thumb);
     cl->addWidget(t);
     MatchTier tileTier = MatchTier::Other;
@@ -357,6 +422,8 @@ QWidget* PortalCatalogWidget::buildTileCard(QWidget* parent, const PortalTile& t
         for (const auto& mu : inc) tip << QStringLiteral("• ") + mu.title;
         card->setToolTip(QStringLiteral("%1\n\n%2 :\n%3").arg(tile.title, matchTierAccess(tileTier), tip.join(QLatin1Char('\n'))));
         cl->addWidget(incLbl);
+    } else {
+        card->setToolTip(tile.title);
     }
     const QString sub = cleanDateSubtitle(tile.subtitle);
     if (!sub.isEmpty()) {
@@ -598,36 +665,34 @@ void PortalCatalogWidget::render() {
         return;
     }
 
-    // ── Hero spotlight ──
+    // ── Hero spotlight (LIVE > UPCOMING > REPLAY) ──
+    m_lastRenderedUpcomingSig = m_lastUpcomingSig;
     const PortalTile* featured = nullptr;
     QString featuredSection;
+    int bestRank = 99;
     for (const auto& sec : m_catalog.sections) {
         for (const auto& t : sec.tiles) {
-            if (t.duration.isEmpty()) {
+            const int rank = tilePriorityRank(classifyPortalTile(t, sec.title));
+            if (rank < bestRank) {
+                bestRank = rank;
                 featured = &t;
                 featuredSection = sec.title;
-                break;
+                if (bestRank == 0) break;
             }
         }
-        if (featured) break;
-    }
-    if (!featured) {
-        for (const auto& sec : m_catalog.sections) {
-            if (!sec.tiles.isEmpty()) {
-                featured = &sec.tiles.first();
-                featuredSection = sec.title;
-                break;
-            }
-        }
+        if (bestRank == 0) break;
     }
 
     if (featured) {
         add(buildHero(*featured, featuredSection, availW));
     } else if (m_catalog.loading) {
-        auto* sk = new QFrame(m_container);
-        sk->setObjectName(QStringLiteral("SkeletonHero"));
-        sk->setFixedHeight(std::clamp(static_cast<int>(availW * 0.36), 300, 460));
+        auto* sk = new motion::ShimmerSkeleton(m_container, 14.0, 2);
+        sk->setMinimumHeight(std::clamp(static_cast<int>(availW * 0.36), 300, 460));
         add(sk);
+    }
+
+    if (m_upcomingEvent.isUpcoming && !m_upcomingEvent.title.isEmpty()) {
+        add(buildUpcomingSpotlight(m_upcomingEvent, availW));
     }
 
     if (m_catalog.authKnown && !m_catalog.loggedIn) {
@@ -648,8 +713,8 @@ void PortalCatalogWidget::render() {
         if (m_catalog.loading) {
             auto* row = new CarouselRow(QStringLiteral("PPV & Replays"), QString(), m_container);
             for (int i = 0; i < 5; ++i) {
-                auto* sk = createSkeletonCard(row->contentParent(), (thumbW * 9) / 16, 2);
-                sk->setFixedWidth(thumbW + 16);
+                auto* sk = new motion::ShimmerSkeleton(row->contentParent(), 12.0, 2);
+                sk->setFixedSize(thumbW + 16, (thumbW * 9) / 16 + 56);
                 row->addCard(sk);
             }
             row->finalize();

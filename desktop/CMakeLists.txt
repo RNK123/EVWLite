@@ -42,6 +42,7 @@ add_link_options(
 
 add_library(evwlite_core STATIC
     src/data/EvwParsers.cpp
+    src/data/EvwHomeHeroParser.cpp
     src/data/CacheStore.cpp
     src/data/EvwRepository.cpp
     src/data/AppUpdater.cpp

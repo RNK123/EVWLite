@@ -12,9 +12,11 @@ class QLabel;
 class QPushButton;
 class QResizeEvent;
 class QScrollArea;
+class QTimer;
 class QVBoxLayout;
 
 namespace evw {
+namespace motion { class LivePulseBadge; }
 
 class EvwRepository;
 
@@ -47,6 +49,7 @@ private:
     QFrame* m_card = nullptr;
     QBoxLayout* m_heroSplit = nullptr;
     QLabel* m_poster = nullptr;
+    motion::LivePulseBadge* m_liveBadge = nullptr;
     QLabel* m_badge = nullptr;
     QLabel* m_title = nullptr;
     QLabel* m_subtitle = nullptr;
@@ -67,6 +70,8 @@ private:
     bool m_descExpanded = false;
     bool m_isWide = true;
     int m_lastLayoutHostW = -1;
+    QTimer* m_resizeTimer = nullptr;
+    QString m_lastBadgeKey;
     QHash<QString, QVector<QPointer<QLabel>>> m_imageTargets;
 };
 
