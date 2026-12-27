@@ -16,13 +16,17 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,7 +59,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,11 +107,12 @@ private val NAV_ITEMS = listOf(
 
 @Composable
 private fun EvwBottomBar(selectedTab: Int, onSelect: (Int) -> Unit) {
+    val haptic = LocalHapticFeedback.current
     Column(modifier = Modifier.background(EvwColors.BgBar)) {
         EvwGradientBar(
             modifier = Modifier
                 .fillMaxWidth()
-                .alpha(0.55f),
+                .alpha(0.65f),
             height = 1.dp
         )
         NavigationBar(
@@ -114,10 +122,30 @@ private fun EvwBottomBar(selectedTab: Int, onSelect: (Int) -> Unit) {
         ) {
             NAV_ITEMS.forEach { dest ->
                 val selected = selectedTab == dest.index
+                val iconScale by animateFloatAsState(
+                    targetValue = if (selected) 1.12f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
+                    label = "navIconScale"
+                )
                 NavigationBarItem(
                     selected = selected,
-                    onClick = { onSelect(dest.index) },
-                    icon = { Icon(imageVector = dest.icon, contentDescription = dest.label) },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelect(dest.index)
+                    },
+                    icon = {
+                        Icon(
+                            imageVector = dest.icon,
+                            contentDescription = dest.label,
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                            }
+                        )
+                    },
                     label = {
                         Text(
                             text = dest.label,
@@ -132,7 +160,7 @@ private fun EvwBottomBar(selectedTab: Int, onSelect: (Int) -> Unit) {
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = EvwColors.WestBright,
                         selectedTextColor = EvwColors.Text,
-                        indicatorColor = EvwColors.West.copy(alpha = 0.20f),
+                        indicatorColor = EvwColors.West.copy(alpha = 0.22f),
                         unselectedIconColor = EvwColors.Muted,
                         unselectedTextColor = EvwColors.Muted
                     )
@@ -313,29 +341,37 @@ class MainActivity : ComponentActivity() {
                         // « Carte des combats » sub-page (Home → Tout voir)
                         AnimatedVisibility(
                             visible = selectedTab == 0 && showFightCard,
-                            enter = slideInHorizontally(tween(220)) { it / 3 } + fadeIn(tween(200)),
-                            exit = slideOutHorizontally(tween(180)) { it / 3 } + fadeOut(tween(160)),
+                            enter = slideInHorizontally(tween(240)) { it / 4 } + fadeIn(tween(200)),
+                            exit = slideOutHorizontally(tween(190)) { it / 4 } + fadeOut(tween(160)),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             EventsScreen(
                                 vm = vm,
                                 onBack = { showFightCard = false },
-                                onOpenLive = { showFightCard = false },
+                                onOpenLive = {
+                                    showFightCard = false
+                                    selectedTab = 0
+                                },
                                 gridState = fightCardGridState
                             )
                         }
 
                         AnimatedVisibility(
                             visible = selectedTab != 0,
-                            enter = fadeIn(tween(160)),
-                            exit = fadeOut(tween(160)),
+                            enter = slideInHorizontally(tween(220)) { it / 6 } + fadeIn(tween(180)),
+                            exit = slideOutHorizontally(tween(180)) { it / 6 } + fadeOut(tween(150)),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             Box(modifier = Modifier.fillMaxSize().background(EvwColors.Bg)) {
-                                Crossfade(
+                                AnimatedContent(
                                     targetState = if (selectedTab != 0) selectedTab else lastOverlayTab,
-                                    animationSpec = tween(180),
-                                    label = "tabCrossfade"
+                                    transitionSpec = {
+                                        val forward = targetState > initialState
+                                        val dir = if (forward) 1 else -1
+                                        (slideInHorizontally(tween(220)) { dir * it / 5 } + fadeIn(tween(190))) togetherWith
+                                            (slideOutHorizontally(tween(180)) { -dir * it / 6 } + fadeOut(tween(150)))
+                                    },
+                                    label = "overlayTabContent"
                                 ) { tab ->
                                     when (tab) {
                                         1 -> RankingsScreen(

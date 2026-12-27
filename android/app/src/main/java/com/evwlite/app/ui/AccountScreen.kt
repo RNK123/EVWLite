@@ -4,9 +4,18 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.AlertDialog
@@ -43,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -186,15 +197,47 @@ fun AccountScreen(
                     if (updateState.release != null) onDownloadUpdate else onCheckUpdates
                 )
             }
+            val isReady = updateState is UpdateState.ReadyToInstall
+            val isAvailable = updateState is UpdateState.Available
+            val readyTint by animateColorAsState(
+                targetValue = if (isReady || isAvailable) EvwColors.SuccessBright else EvwColors.EastBright,
+                animationSpec = tween(260),
+                label = "updateIconTint"
+            )
+            val readyScale by animateFloatAsState(
+                targetValue = if (isReady) 1.08f else 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "updateReadyScale"
+            )
             SettingsRow(
-                icon = AppIcons.SystemUpdate,
-                iconTint = if (updateState is UpdateState.Available || updateState is UpdateState.ReadyToInstall) {
-                    EvwColors.SuccessBright
-                } else {
-                    EvwColors.EastBright
-                },
+                icon = if (isReady) Icons.Rounded.CheckCircle else AppIcons.SystemUpdate,
+                iconTint = readyTint,
+                iconScale = readyScale,
                 title = updTitle,
                 subtitle = updSub,
+                titleColor = if (isReady) EvwColors.SuccessBright else EvwColors.Text,
+                rowBgTint = if (isReady) EvwColors.Success.copy(alpha = 0.08f) else Color.Transparent,
+                trailing = if (isReady) {
+                    {
+                        AnimatedContent(
+                            targetState = updateState.release.version,
+                            transitionSpec = {
+                                (scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(tween(220))) togetherWith
+                                    fadeOut(tween(120))
+                            },
+                            label = "updateReadyBadge"
+                        ) { _ ->
+                            EvwBadge(
+                                text = "Prêt",
+                                container = EvwColors.SuccessContainer,
+                                content = EvwColors.SuccessBright
+                            )
+                        }
+                    }
+                } else null,
                 onClick = updClick
             )
             if (updateState is UpdateState.Downloading || updateState is UpdateState.Verifying) {
@@ -319,7 +362,7 @@ private fun ProfileCard(
             .fillMaxWidth()
             .clip(EvwHeroShape)
             .background(ProfileCardBrush)
-            .border(1.dp, EvwColors.Border, EvwHeroShape)
+            .border(1.dp, EvwSpecularBorderGradient, EvwHeroShape)
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -391,7 +434,7 @@ private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> 
                 .fillMaxWidth()
                 .clip(EvwCardShape)
                 .background(EvwColors.Surface)
-                .border(1.dp, EvwColors.Border, EvwCardShape),
+                .border(1.dp, EvwSpecularBorderGradient, EvwCardShape),
             content = content
         )
     }
@@ -405,19 +448,35 @@ private fun SettingsRow(
     subtitle: String?,
     onClick: (() -> Unit)?,
     titleColor: Color = EvwColors.Text,
+    iconScale: Float = 1f,
+    rowBgTint: Color = Color.Transparent,
     trailing: (@Composable () -> Unit)? = null
 ) {
+    val bgTint by animateColorAsState(
+        targetValue = rowBgTint,
+        animationSpec = tween(240),
+        label = "settingsRowBg"
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .background(bgTint)
+            .then(
+                if (onClick != null) {
+                    Modifier.evwPressClickable(pressedScale = 0.985f, haptic = true, onClick = onClick)
+                } else Modifier
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .size(30.dp)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                }
                 .clip(EvwButtonShape)
                 .background(iconTint.copy(alpha = 0.14f))
         ) {

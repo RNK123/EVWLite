@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,8 +41,9 @@ import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -200,7 +203,14 @@ fun RankingsScreen(
 
         if (divisions.isEmpty()) {
             if (rankingsLoading) {
-                RankingsSkeletonContent()
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 4.dp)
+                ) {
+                    repeat(3) {
+                        EvwShimmerCard(modifier = Modifier.fillMaxWidth(), shape = EvwCardShape)
+                    }
+                }
             } else {
                 EvwStateCard(
                     icon = AppIcons.CloudOff,
@@ -339,17 +349,19 @@ private val DivisionBottomShape = RoundedCornerShape(bottomStart = 12.dp, bottom
 private fun Modifier.divisionCardBorder(
     drawTop: Boolean,
     drawBottom: Boolean
-): Modifier = drawBehind {
+): Modifier = drawWithCache {
     val stroke = 1.dp.toPx()
     val half = stroke / 2f
     val color = EvwColors.Border
-    drawLine(color, Offset(half, 0f), Offset(half, size.height), strokeWidth = stroke)
-    drawLine(color, Offset(size.width - half, 0f), Offset(size.width - half, size.height), strokeWidth = stroke)
-    if (drawTop) {
-        drawLine(color, Offset(0f, half), Offset(size.width, half), strokeWidth = stroke)
-    }
-    if (drawBottom) {
-        drawLine(color, Offset(0f, size.height - half), Offset(size.width, size.height - half), strokeWidth = stroke)
+    onDrawBehind {
+        drawLine(color, Offset(half, 0f), Offset(half, size.height), strokeWidth = stroke)
+        drawLine(color, Offset(size.width - half, 0f), Offset(size.width - half, size.height), strokeWidth = stroke)
+        if (drawTop) {
+            drawLine(color, Offset(0f, half), Offset(size.width, half), strokeWidth = stroke)
+        }
+        if (drawBottom) {
+            drawLine(color, Offset(0f, size.height - half), Offset(size.width, size.height - half), strokeWidth = stroke)
+        }
     }
 }
 
@@ -359,14 +371,17 @@ private fun ChampionBanner(
     repo: EvwRepository
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(EvwColors.Gold.copy(alpha = 0.28f)))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(EvwSpecularBorderGradient))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(IntrinsicSize.Min)
                 .background(EvwGoldGradient)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(Modifier.width(3.dp).fillMaxHeight().background(EvwColors.Gold))
+            Spacer(Modifier.width(10.dp))
             Box {
                 AthleteAvatar(
                     name = champion.name,
@@ -437,45 +452,62 @@ private fun ContenderRow(
         3 -> EvwColors.Bronze
         else -> null
     }
+    val podiumGlow = remember(medal) {
+        medal?.let { accent ->
+            Brush.horizontalGradient(
+                listOf(accent.copy(alpha = 0.16f), accent.copy(alpha = 0.05f), Color.Transparent)
+            )
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (medal != null) Modifier.background(medal.copy(alpha = 0.045f)) else Modifier)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .height(IntrinsicSize.Min)
+            .then(if (podiumGlow != null) Modifier.background(podiumGlow) else Modifier),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RankBadge(rank = athlete.rank, medal = medal)
-        Spacer(Modifier.width(10.dp))
-        AthleteAvatar(
-            name = athlete.name,
-            photoUrl = athlete.photoUrl,
-            repo = repo,
-            size = 38.dp,
-            ringColor = medal?.copy(alpha = 0.85f) ?: EvwColors.Border,
-            ringWidth = if (medal != null) 1.5.dp else 1.dp
-        )
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = athlete.name,
-                    fontSize = 14.sp,
-                    fontWeight = if (medal != null) FontWeight.ExtraBold else FontWeight.SemiBold,
-                    color = EvwColors.Text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                MovementBadge(athlete.movement)
-            }
-            if (athlete.country.isNotEmpty()) {
-                Text(
-                    text = athlete.country,
-                    fontSize = 11.sp,
-                    color = EvwColors.Muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+        if (medal != null) {
+            Box(Modifier.width(3.dp).fillMaxHeight().background(medal))
+        }
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RankBadge(rank = athlete.rank, medal = medal)
+            Spacer(Modifier.width(10.dp))
+            AthleteAvatar(
+                name = athlete.name,
+                photoUrl = athlete.photoUrl,
+                repo = repo,
+                size = 38.dp,
+                ringColor = medal?.copy(alpha = 0.85f) ?: EvwColors.Border,
+                ringWidth = if (medal != null) 1.5.dp else 1.dp
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = athlete.name,
+                        fontSize = 14.sp,
+                        fontWeight = if (medal != null) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        color = EvwColors.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    MovementBadge(athlete.movement)
+                }
+                if (athlete.country.isNotEmpty()) {
+                    Text(
+                        text = athlete.country,
+                        fontSize = 11.sp,
+                        color = EvwColors.Muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -518,27 +550,3 @@ private fun MovementBadge(movement: String) {
     EvwBadge(text = trimmed, container = bg, content = fg)
 }
 
-@Composable
-private fun RankingsSkeletonContent() {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier
-            .padding(top = 4.dp)
-            .clip(EvwCardShape)
-            .background(EvwColors.Surface)
-            .border(1.dp, EvwColors.Border, EvwCardShape)
-            .padding(12.dp)
-    ) {
-        EvwSkeletonBox(modifier = Modifier.fillMaxWidth(0.58f).height(18.dp), shape = EvwBadgeShape)
-        EvwSkeletonBox(modifier = Modifier.fillMaxWidth().height(74.dp), shape = EvwCardShape)
-        repeat(6) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-                EvwSkeletonBox(modifier = Modifier.size(width = 36.dp, height = 24.dp), shape = EvwBadgeShape)
-                Spacer(Modifier.width(10.dp))
-                EvwSkeletonBox(modifier = Modifier.size(38.dp), shape = CircleShape)
-                Spacer(Modifier.width(10.dp))
-                EvwSkeletonBox(modifier = Modifier.weight(1f).height(14.dp), shape = EvwBadgeShape)
-            }
-        }
-    }
-}

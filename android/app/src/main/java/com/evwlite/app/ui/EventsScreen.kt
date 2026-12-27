@@ -36,16 +36,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +59,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.evwlite.app.data.EvwRepository
 import com.evwlite.app.model.EventDetail
+import com.evwlite.app.model.EventSummary
 import com.evwlite.app.model.MatchTier
 import com.evwlite.app.model.Matchup
 import com.evwlite.app.model.tier
@@ -67,6 +72,15 @@ private val MatchupPosterTopScrim = Brush.verticalGradient(
     )
 )
 
+private val EventHeroScrim = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to EvwColors.Bg.copy(alpha = 0.35f),
+        0.38f to Color.Transparent,
+        0.68f to EvwColors.Bg.copy(alpha = 0.72f),
+        1.0f to EvwColors.Bg
+    )
+)
+
 /** « Carte des combats » sub-page, opened from the Home screen. */
 @Composable
 fun EventsScreen(
@@ -76,15 +90,27 @@ fun EventsScreen(
     gridState: LazyGridState = rememberLazyGridState()
 ) {
     val events by vm.events.collectAsState()
+    val upcomingHero by vm.upcomingHeroEvent.collectAsState()
     val detail by vm.selectedEventDetail.collectAsState()
     val eventsLoading by vm.eventsLoading.collectAsState()
     val detailLoading by vm.eventDetailLoading.collectAsState()
     var zoomedMatchup by remember { mutableStateOf<Matchup?>(null) }
+    // Synthetic upcoming events (id == 0) have no detail endpoint — show the announcement view.
+    var selectedUpcomingOnly by rememberSaveable { mutableStateOf(false) }
 
     val isLoading = eventsLoading || detailLoading
-    val selectedTitle = detail?.title?.takeIf { it.isNotEmpty() }
-        ?: events.firstOrNull()?.title
-        ?: "Sélectionner un événement"
+    val hero = upcomingHero
+    val currentDetailTitle = detail?.title?.takeIf { it.isNotEmpty() }
+    val showAnnouncement = hero != null && (selectedUpcomingOnly || (detail == null && !isLoading && hero.id == 0))
+    val selectedTitle = when {
+        showAnnouncement -> hero?.title?.takeIf { it.isNotEmpty() } ?: "Événement à venir"
+        currentDetailTitle != null -> currentDetailTitle
+        else -> events.firstOrNull()?.title ?: "Sélectionner un événement"
+    }
+
+    val heroScrollOffset by remember(gridState) {
+        derivedStateOf { if (gridState.firstVisibleItemIndex == 0) gridState.firstVisibleItemScrollOffset.toFloat() else 0f }
+    }
 
     Column(
         modifier = Modifier
@@ -105,99 +131,143 @@ fun EventsScreen(
             EvwDropdownSelector(
                 selectedLabel = selectedTitle,
                 items = events,
-                isSelected = { it.id == detail?.id },
+                isSelected = { item ->
+                    if (selectedUpcomingOnly && hero != null && item.id == hero.id) true else item.id == detail?.id
+                },
                 itemLabel = { it.title },
-                onSelect = { vm.selectEvent(it.id) },
+                onSelect = { item ->
+                    if (item.id == 0) {
+                        selectedUpcomingOnly = true
+                    } else {
+                        selectedUpcomingOnly = false
+                        vm.selectEvent(item.id)
+                    }
+                },
                 contentDescription = "Choisir un événement",
                 modifier = Modifier.fillMaxWidth()
             )
-            if (detail != null && isLoading) {
+            if (detail != null && isLoading && !showAnnouncement) {
                 Spacer(Modifier.height(6.dp))
                 EvwThinProgressBar()
             }
         }
 
         val currentDetail = detail
-        if (currentDetail == null) {
-            Box(Modifier.padding(horizontal = 16.dp)) {
-                if (isLoading) {
-                    EventsSkeletonContent()
-                } else {
-                    EvwStateCard(
-                        icon = AppIcons.CloudOff,
-                        title = "Événements indisponibles",
-                        message = "Impossible de charger la carte officielle. Vérifie ta connexion puis réessaie.",
-                        actionLabel = "Réessayer",
-                        onAction = { vm.loadEvents(force = true) },
-                        isError = true
-                    )
-                }
-            }
-        } else {
-            val groupedByTier = remember(currentDetail.matchups) {
-                currentDetail.matchups.groupBy { it.tier }.toList()
-            }
-            val keyedGroups = remember(currentDetail.id, groupedByTier) {
-                groupedByTier.map { (tier, list) ->
-                    val counts = mutableMapOf<String, Int>()
-                    val keyedMatchups = list.map { mu ->
-                        val base = "${currentDetail.id}_${tier.name}_${mu.title}_${mu.imageUrl}"
-                        val seen = counts.getOrDefault(base, 0)
-                        counts[base] = seen + 1
-                        val key = if (seen == 0) base else "${base}#$seen"
-                        key to mu
+        when {
+            showAnnouncement && hero != null -> {
+                val ev = hero
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Adaptive(minSize = 152.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    item(key = "upcoming_announcement_${ev.id}_${ev.title}", span = { GridItemSpan(maxLineSpan) }, contentType = "upcoming_announcement") {
+                        UpcomingEventAnnouncement(
+                            event = ev,
+                            repo = vm.repo,
+                            onOpenLive = onOpenLive,
+                            onBackToCard = if (currentDetail != null) ({ selectedUpcomingOnly = false }) else null
+                        )
                     }
-                    tier to keyedMatchups
                 }
             }
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Adaptive(minSize = 152.dp),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                item(key = "hero_${currentDetail.id}", span = { GridItemSpan(maxLineSpan) }, contentType = "event_hero") {
-                    EventHeroCard(detail = currentDetail, onOpenLive = onOpenLive)
-                }
-                if (currentDetail.matchups.isEmpty()) {
-                    item(key = "empty_${currentDetail.id}", span = { GridItemSpan(maxLineSpan) }, contentType = "empty_state") {
-                        Box(Modifier.padding(top = 24.dp)) {
-                            EvwStateCard(
-                                icon = AppIcons.EventBusy,
-                                title = "Aucune affiche",
-                                message = "Les affiches officielles de cet événement n'ont pas encore été publiées.",
-                                actionLabel = "Actualiser",
-                                onAction = { vm.selectEvent(currentDetail.id, force = true) }
-                            )
-                        }
+            currentDetail == null -> {
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    if (isLoading) {
+                        EventsSkeletonContent()
+                    } else {
+                        EvwStateCard(
+                            icon = AppIcons.CloudOff,
+                            title = "Événements indisponibles",
+                            message = "Impossible de charger la carte officielle. Vérifie ta connexion puis réessaie.",
+                            actionLabel = "Réessayer",
+                            onAction = { vm.loadEvents(force = true) },
+                            isError = true
+                        )
                     }
-                } else {
-                    keyedGroups.forEachIndexed { gIdx, (tier, list) ->
-                        item(
-                            key = "tier_${currentDetail.id}_${tier.name}",
-                            span = { GridItemSpan(maxLineSpan) },
-                            contentType = "tier_header"
-                        ) {
-                            EvwTierSectionHeader(
-                                tier = tier,
-                                count = list.size,
-                                modifier = Modifier.padding(top = if (gIdx == 0) 2.dp else 12.dp)
-                            )
+                }
+            }
+            else -> {
+                val groupedByTier = remember(currentDetail.matchups) {
+                    currentDetail.matchups.groupBy { it.tier }.toList()
+                }
+                val keyedGroups = remember(currentDetail.id, groupedByTier) {
+                    groupedByTier.map { (tier, list) ->
+                        val counts = mutableMapOf<String, Int>()
+                        val keyedMatchups = list.map { mu ->
+                            val base = "${currentDetail.id}_${tier.name}_${mu.title}_${mu.imageUrl}"
+                            val seen = counts.getOrDefault(base, 0)
+                            counts[base] = seen + 1
+                            val key = if (seen == 0) base else "${base}#$seen"
+                            key to mu
                         }
-                        itemsIndexed(
-                            items = list,
-                            key = { _, (muKey, _) -> muKey },
-                            contentType = { _, _ -> "matchup_card" }
-                        ) { idx, (_, mu) ->
-                            MatchupPosterCard(
-                                matchup = mu,
-                                tier = tier,
-                                isMainEvent = gIdx == 0 && idx == 0 && tier == MatchTier.MAIN,
+                        tier to keyedMatchups
+                    }
+                }
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Adaptive(minSize = 152.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (hero != null) {
+                        item(key = "broadcast_spotlight_${hero.id}_${hero.title}", span = { GridItemSpan(maxLineSpan) }, contentType = "broadcast_hero") {
+                            BroadcastHeroSpotlight(
+                                event = hero,
                                 repo = vm.repo,
-                                onClick = { zoomedMatchup = mu }
+                                scrollOffset = heroScrollOffset,
+                                onOpenLive = onOpenLive,
+                                onClick = { selectedUpcomingOnly = true }
                             )
+                        }
+                    }
+                    item(key = "hero_${currentDetail.id}", span = { GridItemSpan(maxLineSpan) }, contentType = "event_hero") {
+                        EventHeroCard(detail = currentDetail, onOpenLive = onOpenLive)
+                    }
+                    if (currentDetail.matchups.isEmpty()) {
+                        item(key = "empty_${currentDetail.id}", span = { GridItemSpan(maxLineSpan) }, contentType = "empty_state") {
+                            Box(Modifier.padding(top = 24.dp)) {
+                                EvwStateCard(
+                                    icon = AppIcons.EventBusy,
+                                    title = "Aucune affiche",
+                                    message = "Les affiches officielles de cet événement n'ont pas encore été publiées.",
+                                    actionLabel = "Actualiser",
+                                    onAction = { vm.selectEvent(currentDetail.id, force = true) },
+                                    isError = true
+                                )
+                            }
+                        }
+                    } else {
+                        keyedGroups.forEachIndexed { gIdx, (tier, list) ->
+                            item(
+                                key = "tier_${currentDetail.id}_${tier.name}",
+                                span = { GridItemSpan(maxLineSpan) },
+                                contentType = "tier_header"
+                            ) {
+                                EvwTierSectionHeader(
+                                    tier = tier,
+                                    count = list.size,
+                                    modifier = Modifier.padding(top = if (gIdx == 0) 2.dp else 12.dp)
+                                )
+                            }
+                            itemsIndexed(
+                                items = list,
+                                key = { _, (muKey, _) -> muKey },
+                                contentType = { _, _ -> "matchup_card" }
+                            ) { idx, (_, mu) ->
+                                MatchupPosterCard(
+                                    matchup = mu,
+                                    tier = tier,
+                                    isMainEvent = gIdx == 0 && idx == 0 && tier == MatchTier.MAIN,
+                                    repo = vm.repo,
+                                    onClick = { zoomedMatchup = mu }
+                                )
+                            }
                         }
                     }
                 }
@@ -207,6 +277,202 @@ fun EventsScreen(
 
     zoomedMatchup?.let { mu ->
         MatchupZoomDialog(matchup = mu, repo = vm.repo, onDismiss = { zoomedMatchup = null })
+    }
+}
+
+@Composable
+private fun EventHeroBadges(event: EventSummary) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        EvwStatusBadge(EvwEventStatus.UPCOMING)
+        if (event.location.isNotBlank()) {
+            EvwInfoChip(text = event.location)
+        }
+    }
+}
+
+/** Weighted broadcast CTAs shared by the spotlight and the announcement view. */
+@Composable
+private fun EventHeroCtas(
+    event: EventSummary,
+    onOpenLive: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val uriHandler = LocalUriHandler.current
+    val link = event.link.trim()
+    val ticketsUrl = event.ticketsUrl.trim()
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        EvwPrimaryButton(
+            text = "Regarder / PPV",
+            icon = Icons.Rounded.PlayArrow,
+            onClick = onOpenLive,
+            modifier = Modifier.weight(1f)
+        )
+        if (link.isNotBlank()) {
+            EvwGlassButton(
+                text = "Site officiel",
+                icon = AppIcons.OpenInNew,
+                onClick = { runCatching { uriHandler.openUri(link) } },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        if (ticketsUrl.isNotBlank()) {
+            EvwGlassButton(
+                text = "Billets",
+                icon = AppIcons.ConfirmationNumber,
+                onClick = { runCatching { uriHandler.openUri(ticketsUrl) } },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+/** Full-bleed broadcast hero for the next upcoming event, with scroll parallax. */
+@Composable
+private fun BroadcastHeroSpotlight(
+    event: EventSummary,
+    repo: EvwRepository,
+    scrollOffset: Float,
+    onOpenLive: () -> Unit,
+    onClick: () -> Unit
+) {
+    val dateText = remember(event.startTimeUtcMs) { formatEventLocalDateTime(event.startTimeUtcMs) }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 9f)
+            .clip(EvwHeroShape)
+            .border(1.dp, EvwSpecularBorderGradient, EvwHeroShape)
+            .evwPressClickable(pressedScale = 0.99f, haptic = true, onClick = onClick)
+    ) {
+        EvwAsyncImage(
+            url = event.bannerUrl,
+            contentDescription = event.title,
+            repo = repo,
+            maxDim = 1080,
+            showMonogram = true,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationY = scrollOffset * 0.22f
+                    alpha = 1f - (scrollOffset / 900f).coerceIn(0f, 0.18f)
+                }
+        )
+        Box(Modifier.fillMaxSize().background(EventHeroScrim))
+        Column(
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            EventHeroBadges(event)
+            Text(
+                text = event.title,
+                style = EvwHeroTitleStyle,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (dateText.isNotEmpty()) {
+                    Text(
+                        text = dateText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = EvwColors.Gold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+                EvwCountdownPill(startTimeUtcMs = event.startTimeUtcMs)
+            }
+            EventHeroCtas(event = event, onOpenLive = onOpenLive)
+        }
+    }
+}
+
+/** Rich announcement for a synthetic upcoming event with no fight card yet (id == 0). */
+@Composable
+private fun UpcomingEventAnnouncement(
+    event: EventSummary,
+    repo: EvwRepository,
+    onOpenLive: () -> Unit,
+    onBackToCard: (() -> Unit)? = null
+) {
+    val dateText = remember(event.startTimeUtcMs) { formatEventLocalDateTime(event.startTimeUtcMs) }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(4f / 3f)
+            .clip(EvwHeroShape)
+            .border(1.dp, EvwSpecularBorderGradient, EvwHeroShape)
+    ) {
+        EvwAsyncImage(
+            url = event.bannerUrl,
+            contentDescription = event.title,
+            repo = repo,
+            maxDim = 1080,
+            showMonogram = true,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(Modifier.fillMaxSize().background(EventHeroScrim))
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 16.dp)
+        ) {
+            EventHeroBadges(event)
+            Text(
+                text = event.title,
+                style = EvwHeroTitleStyle,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (dateText.isNotEmpty()) {
+                Text(
+                    text = dateText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = EvwColors.Gold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            EvwCountdownPill(startTimeUtcMs = event.startTimeUtcMs)
+            Text(
+                text = "La carte complète des matchs sera publiée dès son annonce officielle.",
+                style = MaterialTheme.typography.bodySmall,
+                color = EvwColors.TextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            EventHeroCtas(event = event, onOpenLive = onOpenLive)
+            if (onBackToCard != null) {
+                Text(
+                    text = "Voir la carte actuelle",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = EvwColors.GoldSoft,
+                    modifier = Modifier
+                        .clip(EvwPillShape)
+                        .evwPressClickable(pressedScale = 0.97f, haptic = true, onClick = onBackToCard)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
     }
 }
 
@@ -301,15 +567,18 @@ private fun MatchupPosterCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .evwPressClickable(onClick = onClick)
+            .evwPressClickable(pressedScale = 0.97f, haptic = true, onClick = onClick)
     ) {
-        val borderColor = if (isMainEvent) EvwColors.Gold.copy(alpha = 0.55f) else EvwColors.Border
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(0.8f)
                 .clip(EvwCardShape)
-                .border(1.dp, borderColor, EvwCardShape)
+                .border(
+                    width = 1.dp,
+                    brush = if (isMainEvent) EvwGoldGradient else EvwSpecularBorderGradient,
+                    shape = EvwCardShape
+                )
         ) {
             EvwAsyncImage(
                 url = matchup.imageUrl,
@@ -419,21 +688,12 @@ internal fun MatchupZoomDialog(
 @Composable
 private fun EventsSkeletonContent() {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        EvwSkeletonBox(modifier = Modifier.fillMaxWidth().height(120.dp), shape = EvwHeroShape)
+        EvwShimmerCard(modifier = Modifier.fillMaxWidth(), shape = EvwHeroShape)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             repeat(2) {
-                Column(Modifier.weight(1f)) {
-                    EvwSkeletonBox(modifier = Modifier.fillMaxWidth().aspectRatio(0.8f), shape = EvwCardShape)
-                    Spacer(Modifier.height(8.dp))
-                    EvwSkeletonBox(modifier = Modifier.fillMaxWidth(0.85f).height(12.dp), shape = EvwBadgeShape)
-                }
+                EvwShimmerCard(modifier = Modifier.weight(1f), shape = EvwCardShape)
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            repeat(2) {
-                EvwSkeletonBox(modifier = Modifier.weight(1f).aspectRatio(0.8f), shape = EvwCardShape)
-            }
-        }
+        EvwShimmerCard(modifier = Modifier.fillMaxWidth(), shape = EvwCardShape)
     }
 }
-
