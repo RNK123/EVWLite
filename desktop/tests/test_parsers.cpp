@@ -1,9 +1,13 @@
 #include "data/CacheStore.h"
 #include "data/EvwParsers.h"
+#include "ui/SmoothScroll.h"
+#include "ui/UiFormatters.h"
 #include "ui/UiUtils.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QTemporaryDir>
+#include <QTimeZone>
 #include <iostream>
 
 #define ASSERT_TRUE(cond)                                                          \
@@ -254,6 +258,97 @@ int main() {
     ASSERT_TRUE(evw::matchTierFromText(QStringLiteral("domain battles")) == evw::MatchTier::Other);
     ASSERT_TRUE(evw::matchTierFromText(QStringLiteral("Free Prelims")) == evw::MatchTier::Prelim);
     ASSERT_TRUE(!evw::formatPlaybackTime(1e30).isEmpty());
+
+    // 18. Test EVW 29 homepage hero HTML + dynamic Avia CSS fixture
+    {
+        const QString heroHtml = QStringLiteral(R"HTML(
+<link rel='stylesheet' href='https://evwsports.com/wp-content/uploads/dynamic_avia/avia_posts_css/post-2009.css?ver=123' />
+<div id='av_section_1' class='avia-section av-mxyxfj2j-test home-hero'>
+  <h1 class='av-special-heading-tag' itemprop="headline">EVW <strong>29</strong></h1>
+  <div class='av-subheading'><p><strong>in Almaty, Kazakhstan, starts in</strong></p></div>
+  <div class='av-countdown-timer home-counter'
+       data-year=' 2027' data-month='1' data-day=' 27 '
+       data-hour='18' data-minute='0' data-timezone='300'></div>
+  <a href='https://live.evwsports.com/'><span class='avia_iconbox_title'>Get the PPV</span></a>
+  <a href='https://store.evwsports.com/products/evw28-tickets'><span class='avia_iconbox_title'>Get the tickets</span></a>
+  <a href='https://evwsports.com/evw28/'><span class='avia_iconbox_title'>Event Details</span></a>
+</div>
+)HTML");
+        const QString heroCss = QStringLiteral(R"CSS(
+.avia-section.av-mxyxfj2j-test{
+background-image:url(https://evwsports.com/wp-content/uploads/2026/12/EVW29-Hero.jpg);
+}
+)CSS");
+        const qint64 nowMs = QDateTime(QDate(2026, 12, 27), QTime(21, 0), QTimeZone::UTC).toMSecsSinceEpoch();
+        const qint64 expectedUtcMs = QDateTime(QDate(2027, 1, 27), QTime(13, 0), QTimeZone::UTC).toMSecsSinceEpoch();
+
+        ASSERT_TRUE(evw::extractAviaHeroCssUrl(heroHtml).contains(QLatin1String("post-2009.css")));
+        ASSERT_TRUE(evw::extractHeroBgFromAviaCss(heroCss, QStringLiteral("av-mxyxfj2j-test")) ==
+                    QLatin1String("https://evwsports.com/wp-content/uploads/2026/12/EVW29-Hero.jpg"));
+
+        const auto hero = evw::parseHomeHeroEvent(heroHtml, heroCss, nowMs);
+        ASSERT_TRUE(hero.title == QLatin1String("EVW 29"));
+        ASSERT_TRUE(hero.slug == QLatin1String("evw29"));
+        ASSERT_TRUE(hero.location == QLatin1String("Almaty, Kazakhstan"));
+        ASSERT_TRUE(hero.startTimeUtcMs == expectedUtcMs);
+        ASSERT_TRUE(hero.isUpcoming);
+        ASSERT_TRUE(hero.bannerUrl == QLatin1String("https://evwsports.com/wp-content/uploads/2026/12/EVW29-Hero.jpg"));
+        ASSERT_TRUE(hero.ppvUrl == QLatin1String("https://live.evwsports.com/"));
+        ASSERT_TRUE(hero.ticketsUrl.isEmpty()); // stale evw28 link rejected
+        ASSERT_TRUE(hero.link == QLatin1String("https://evwsports.com/")); // stale /evw28/ details rejected
+
+        // Merge into existing WP list (synthetic prepend)
+        auto list = evw::parseEventsList(R"JSON([
+            {"id":24754,"slug":"evw28","title":{"rendered":"EVW28"},"modified":"2026-11-26","link":"https://evwsports.com/evw28/"},
+            {"id":15584,"slug":"kott14","title":{"rendered":"KoTT 14"},"modified":"2026-12-01","link":"https://evwsports.com/kott14/"}
+        ])JSON");
+        ASSERT_TRUE(list.size() == 2);
+        ASSERT_TRUE(list[0].slug == QLatin1String("kott14")); // more recent modifiedIso wins over EVW28
+        evw::mergeHeroEventIntoList(list, hero, nowMs);
+        ASSERT_TRUE(list.size() == 3);
+        ASSERT_TRUE(list[0].slug == QLatin1String("evw29"));
+        ASSERT_TRUE(list[0].isUpcoming);
+        ASSERT_TRUE(list[0].id == 0);
+    }
+
+    // 19. Test broadened parseEventSlug & dateLine with periods
+    {
+        bool isEvw = false; int num = 0;
+        ASSERT_TRUE(evw::parseEventSlug(u"evw-29", isEvw, num) && isEvw && num == 29);
+        ASSERT_TRUE(evw::parseEventSlug(u"evw29-event", isEvw, num) && isEvw && num == 29);
+        ASSERT_TRUE(evw::parseEventSlug(u"kott14", isEvw, num) && !isEvw && num == 14);
+        ASSERT_TRUE(evw::parseEventSlug(u"kott-14-card", isEvw, num) && !isEvw && num == 14);
+        ASSERT_TRUE(evw::parseEventSlug(u"kot14-matches", isEvw, num) && !isEvw && num == 14);
+        ASSERT_TRUE(!evw::parseEventSlug(u"evw27-prediction-contest", isEvw, num));
+
+        const QByteArray periodDateJson = R"JSON({
+            "id": 99, "slug": "evw28", "title": {"rendered": "EVW28"},
+            "content": {"rendered": "<p>Live on Dec. 19, 2026.</p>"}
+        })JSON";
+        const auto d = evw::parseEventDetail(periodDateJson);
+        ASSERT_TRUE(d.dateLine == QLatin1String("Live on Dec. 19, 2026"));
+    }
+
+    // 20. Test UiFormatters countdown/duration/edge fixes & refresh interval
+    {
+        const qint64 base = 1700000000000LL;
+        ASSERT_TRUE(evw::formatCountdown(base, base) == QLatin1String("EN DIRECT"));
+        ASSERT_TRUE(evw::formatCountdown(base + 30000, base) == QStringLiteral("Bient\u00F4t"));
+        ASSERT_TRUE(evw::formatCountdown(base + (2 * 3600 + 14 * 60 + 8) * 1000LL, base) == QLatin1String("2h 14m 08s"));
+        ASSERT_TRUE(evw::formatCountdown(base + (30 * 86400 + 15 * 3600 + 42 * 60) * 1000LL, base) == QLatin1String("30j 15h 42m"));
+        ASSERT_TRUE(evw::formatDurationHms(3661.0) == QLatin1String("1:01:01"));
+        ASSERT_TRUE(evw::formatDurationHms(125.0) == QLatin1String("2:05"));
+        ASSERT_TRUE(evw::formatDurationHms(-5.0) == QLatin1String("0:00"));
+        ASSERT_TRUE(!evw::formatEventLocalDateTime(base).isEmpty());
+        ASSERT_TRUE(evw::formatEventLocalDateTime(0).isEmpty());
+        ASSERT_TRUE(evw::formatDivisionWithWeight(QStringLiteral("Open Weight")) == QLatin1String("Open Weight"));
+        ASSERT_TRUE(evw::formatDivisionWithWeight(QStringLiteral("CW")) == QLatin1String("CW"));
+        ASSERT_TRUE(evw::formatDivisionWithWeight(QStringLiteral("Women Welterweight")) == QStringLiteral("Women Welterweight \u00B7 65 kg"));
+        ASSERT_TRUE(evw::formatDivisionWithWeight(QStringLiteral("Women Featherweight")) == QStringLiteral("Women Featherweight \u00B7 55 kg"));
+        ASSERT_TRUE(evw::detail::endsWithTimeExpr(QStringView(u"12:34"), 5));
+        ASSERT_TRUE(!evw::detail::endsWithTimeExpr(QStringView(u"foo12:34"), 8));
+        ASSERT_TRUE(evw::frameIntervalMsForRefreshRate(180.0) == 5);
+    }
 
     std::cout << "All EVWLite desktop parser & cache tests passed!\n";
     return 0;

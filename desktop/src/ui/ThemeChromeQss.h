@@ -24,9 +24,10 @@ QWidget#ScrollContent {
     background-color: #06080C;
 }
 
-/* ── Top navigation bar ── */
+/* ── Top navigation bar (hairline specular + deeper base) ── */
 QWidget#TopBar {
     background-color: #090C12;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
     border-bottom: 1px solid #1C2331;
 }
 QPushButton#TabBtn {
@@ -51,6 +52,9 @@ QPushButton#TabBtn:focus {
 }
 QPushButton#TabBtn[active="true"] {
     color: #FFFFFF;
+    background-color: rgba(30, 107, 255, 0.16);
+    border: 1px solid rgba(76, 141, 255, 0.38);
+    font-weight: 900;
 }
 QFrame#TabIndicator {
     border: none;
@@ -223,13 +227,20 @@ QLabel#Kicker {
 
 /* ── Badges (sport: italic caps, 4px corners) ── */
 QLabel#CountPill {
-    background-color: #161B25;
+    background-color: #141923;
     color: #C3CAD6;
-    border: 1px solid #232A37;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 11px;
     padding: 1px 9px;
     font-size: 11px;
     font-weight: 800;
+}
+QLabel#CountPill:hover {
+    background-color: #1B2230;
+    color: #F5F7FA;
+    border-color: rgba(255, 255, 255, 0.18);
+    border-top-color: rgba(255, 255, 255, 0.24);
 }
 QLabel#AccentBadge {
     background-color: #E8112D;
@@ -329,6 +340,7 @@ QWidget#PlayerBar {
 }
 QWidget#StageTopBar {
     background-color: #090C12;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
     border-bottom: 1px solid #1C2331;
 }
 QWidget#StageTopBar[playerMode="true"] {
@@ -336,6 +348,7 @@ QWidget#StageTopBar[playerMode="true"] {
         stop:0 rgba(4, 6, 10, 232),
         stop:0.58 rgba(4, 6, 10, 118),
         stop:1 rgba(0, 0, 0, 0));
+    border-top: 1px solid transparent;
     border-bottom: none;
 }
 QWidget#ErrorBanner {
@@ -363,7 +376,8 @@ QLabel#LoginBannerIcon {
 QPushButton#PrimaryBtn {
     background-color: #E8112D;
     color: #FFFFFF;
-    border: none;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-top: 1px solid rgba(255, 255, 255, 0.20);
     border-radius: 10px;
     padding: 10px 20px;
     font-weight: 900;
@@ -372,9 +386,11 @@ QPushButton#PrimaryBtn {
 }
 QPushButton#PrimaryBtn:hover {
     background-color: #FF3B4E;
+    border-top-color: rgba(255, 255, 255, 0.30);
 }
 QPushButton#PrimaryBtn:pressed {
     background-color: #B00D22;
+    border-top-color: rgba(255, 255, 255, 0.10);
 }
 QPushButton#PrimaryBtn:focus {
     border: 2px solid #FFB3BC;
@@ -382,11 +398,13 @@ QPushButton#PrimaryBtn:focus {
 QPushButton#PrimaryBtn:disabled {
     background-color: #3A0F18;
     color: #8A94A6;
+    border-top-color: rgba(255, 255, 255, 0.06);
 }
 QPushButton#GlassBtn {
     background-color: rgba(255, 255, 255, 0.11);
     color: #FFFFFF;
     border: 1px solid rgba(255, 255, 255, 0.24);
+    border-top: 1px solid rgba(255, 255, 255, 0.34);
     border-radius: 10px;
     padding: 10px 18px;
     font-weight: 800;
@@ -395,9 +413,11 @@ QPushButton#GlassBtn {
 QPushButton#GlassBtn:hover {
     background-color: rgba(255, 255, 255, 0.20);
     border-color: rgba(255, 255, 255, 0.44);
+    border-top-color: rgba(255, 255, 255, 0.56);
 }
 QPushButton#GlassBtn:pressed {
     background-color: rgba(255, 255, 255, 0.08);
+    border-top-color: rgba(255, 255, 255, 0.18);
 }
 QPushButton#GlassBtn:focus {
     border: 2px solid #4C8DFF;
@@ -405,7 +425,8 @@ QPushButton#GlassBtn:focus {
 QPushButton#GoldBtn {
     background-color: #FFB81C;
     color: #06080C;
-    border: none;
+    border: 1px solid rgba(255, 255, 255, 0.30);
+    border-top: 1px solid rgba(255, 255, 255, 0.46);
     border-radius: 10px;
     padding: 10px 20px;
     font-weight: 900;
@@ -413,29 +434,34 @@ QPushButton#GoldBtn {
 }
 QPushButton#GoldBtn:hover {
     background-color: #FFD15C;
+    border-top-color: rgba(255, 255, 255, 0.58);
 }
 QPushButton#GoldBtn:pressed {
     background-color: #D99A0E;
+    border-top-color: rgba(255, 255, 255, 0.18);
 }
 QPushButton#GoldBtn:focus {
     border: 2px solid #FFE7A3;
 }
 QPushButton#SecondaryBtn {
-    background-color: #161B25;
+    background-color: #141923;
     color: #E6EAF0;
     border: 1px solid #2A3240;
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
     border-radius: 10px;
     padding: 8px 15px;
     font-weight: 700;
     font-size: 12px;
 }
 QPushButton#SecondaryBtn:hover {
-    background-color: #1E2532;
+    background-color: #1B2230;
     border-color: #3D485C;
+    border-top-color: rgba(255, 255, 255, 0.18);
     color: #FFFFFF;
 }
 QPushButton#SecondaryBtn:pressed {
-    background-color: #12161E;
+    background-color: #10151F;
+    border-top-color: rgba(255, 255, 255, 0.06);
 }
 QPushButton#SecondaryBtn:focus {
     border: 1px solid #1E6BFF;
@@ -444,6 +470,7 @@ QPushButton#DangerBtn {
     background-color: transparent;
     color: #FF6B7A;
     border: 1px solid rgba(232, 17, 45, 0.45);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 10px;
     padding: 8px 15px;
     font-weight: 800;
@@ -452,10 +479,12 @@ QPushButton#DangerBtn {
 QPushButton#DangerBtn:hover {
     background-color: rgba(232, 17, 45, 0.16);
     border-color: #FF3B4E;
+    border-top-color: rgba(255, 255, 255, 0.16);
     color: #FFFFFF;
 }
 QPushButton#DangerBtn:pressed {
     background-color: rgba(232, 17, 45, 0.28);
+    border-top-color: rgba(255, 255, 255, 0.06);
 }
 QPushButton#DangerBtn:focus {
     border: 2px solid #FF6B7A;
@@ -466,6 +495,7 @@ QPushButton#PillBtn {
     background-color: #10141C;
     color: #C3CAD6;
     border: 1px solid #232A37;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 17px;
     padding: 7px 16px;
     font-weight: 800;
@@ -475,6 +505,7 @@ QPushButton#PillBtn {
 QPushButton#PillBtn:hover {
     background-color: #161B25;
     border-color: #333D4F;
+    border-top-color: rgba(255, 255, 255, 0.16);
     color: #FFFFFF;
 }
 QPushButton#PillBtn:focus {
@@ -483,6 +514,7 @@ QPushButton#PillBtn:focus {
 QPushButton#PillBtn[active="true"] {
     background-color: #F5F7FA;
     border-color: #F5F7FA;
+    border-top-color: #FFFFFF;
     color: #06080C;
     font-weight: 900;
 }
@@ -490,6 +522,7 @@ QPushButton#SpoilerPill {
     background-color: #10141C;
     color: #8A94A6;
     border: 1px solid #232A37;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 17px;
     padding: 7px 15px;
     font-weight: 800;
@@ -499,11 +532,13 @@ QPushButton#SpoilerPill {
 QPushButton#SpoilerPill:hover {
     background-color: #161B25;
     border-color: #333D4F;
+    border-top-color: rgba(255, 255, 255, 0.16);
     color: #FFFFFF;
 }
 QPushButton#SpoilerPill[active="true"] {
     background-color: rgba(30, 107, 255, 0.16);
     border-color: rgba(30, 107, 255, 0.55);
+    border-top-color: rgba(76, 141, 255, 0.70);
     color: #7FB0FF;
 }
 QPushButton#GhostLinkBtn, QPushButton#SeeAllBtn {
@@ -598,6 +633,7 @@ QFrame#HeroIncluded {
     background: rgba(6, 8, 12, 165);
     border-radius: 8px;
     border-left: 3px solid #333D4F;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
 QFrame#HeroIncluded[tier="main"] { border-left: 3px solid #E8112D; }
 QFrame#HeroIncluded[tier="extended"] { border-left: 3px solid #FFB81C; }
@@ -643,6 +679,10 @@ QFrame#TierSep[tier="prelim"] {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(30, 107, 255, 46), stop:1 #0D1118);
     border: 1px solid rgba(30, 107, 255, 120);
     border-top: 4px solid rgb(30, 107, 255);
+}
+QFrame#TierSep:hover {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(51, 61, 79, 90), stop:1 #12161E);
+    border-color: rgba(76, 141, 255, 140);
 }
 QLabel#TierSepTitle {
     font-size: 17px;

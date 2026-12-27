@@ -17,6 +17,18 @@ inline QColor surfaceHi()     { return QColor(0x1E, 0x25, 0x32); }
 inline QColor border()        { return QColor(0x1E, 0x26, 0x36); }
 inline QColor borderStrong()  { return QColor(0x33, 0x3D, 0x4F); }
 
+// Layered surfaces for the premium broadcast-sports dark aesthetic.
+// Deeper base -> card -> elevated, each one step lighter with a hairline specular top border.
+inline QColor bgDeep()          { return QColor(0x09, 0x0C, 0x12); }
+inline QColor surfaceElevated() { return QColor(0x14, 0x19, 0x23); }
+inline QColor surfaceCard()     { return QColor(0x0D, 0x11, 0x1A); }
+inline QColor borderSpecular()  { return QColor(255, 255, 255, 20); } // hairline top highlight rgba(255,255,255,20)
+
+// West (red) / East (blue) ambient glows and the live accent.
+inline QColor westGlow()   { return QColor(0xE8, 0x11, 0x2D); }
+inline QColor eastGlow()   { return QColor(0x1E, 0x6B, 0xFF); }
+inline QColor liveRed()    { return QColor(0xFF, 0x3B, 0x4E); }
+
 // Text
 inline QColor text()          { return QColor(0xF5, 0xF7, 0xFA); }
 inline QColor textSecondary() { return QColor(0xC3, 0xCA, 0xD6); }
@@ -44,6 +56,16 @@ inline QLinearGradient brandGradient(const QPointF& from, const QPointF& to) {
     QLinearGradient g(from, to);
     g.setColorAt(0.0, east());
     g.setColorAt(1.0, west());
+    return g;
+}
+
+// Vertical accent-glow gradient used behind hero cards / active tabs:
+// a soft brand halo fading into the deep background.
+inline QLinearGradient accentGlowGradient(const QPointF& from, const QPointF& to) {
+    QLinearGradient g(from, to);
+    g.setColorAt(0.0, withAlpha(eastGlow(), 150));
+    g.setColorAt(0.52, withAlpha(westGlow(), 96));
+    g.setColorAt(1.0, withAlpha(bg(), 0));
     return g;
 }
 

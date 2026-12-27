@@ -6,6 +6,8 @@
 #include <QDateTime>
 #include <QImage>
 #include <QImageReader>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QMetaObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -23,6 +25,8 @@ constexpr qint64 kEventsTtl = 300;     // 5 min
 constexpr qint64 kDetailTtl = 300;     // 5 min
 constexpr qint64 kRankingsTtl = 900;   // 15 min
 constexpr qint64 kResultsTtl = 300;    // 5 min
+constexpr qint64 kHomeHeroTtl = 300;   // 5 min
+constexpr qint64 kHeroCssTtl = 900;    // 15 min
 constexpr qint64 kMediaTtl = 86400;    // 24 h
 constexpr int kRawPixmapCacheKb = 48 * 1024;    // 48 MiB
 constexpr int kScaledPixmapCacheKb = 48 * 1024; // 48 MiB
@@ -31,6 +35,16 @@ int pixmapCostKb(const QPixmap& px) {
     if (px.isNull()) return 1;
     const qint64 bytes = static_cast<qint64>(px.width()) * px.height() * std::max(1, px.depth() / 8);
     return static_cast<int>(std::max<qint64>(1, (bytes + 1023) / 1024));
+}
+
+// Snaps a requested max dimension up to the nearest bucket so decode/scaling
+// work and cache keys are shared across similar requests.
+int quantizeMaxDim(int d) {
+    static constexpr int kBuckets[] = {320, 640, 960, 1600};
+    for (const int b : kBuckets) {
+        if (d <= b) return b;
+    }
+    return 1600;
 }
 
 template <typename Map>
@@ -214,33 +228,131 @@ void EvwRepository::fetchEventsList(bool forceRefresh) {
     if (!forceRefresh && m_inFlightFetches.value(key) > 0) return;
     ++m_inFlightFetches[key];
 
-    auto startNetworkFetch = [this, key, forceRefresh](const CacheStore::HttpCacheMeta& reqMeta) {
-        const QString url = QStringLiteral("https://evwsports.com/wp-json/wp/v2/pages?per_page=40&_fields=id,slug,title,modified,link");
+    // Emit the WP list, then merge the homepage hero event when available.
+    // Non-blocking: the hero pass runs on the worker pool / network and falls
+    // back to emitting the WP list as-is if the homepage or CSS fetch fails.
+    auto finalizeList = [this](QVector<EventSummary> events) {
+        if (!events.isEmpty()) m_eventsMem = {QDateTime::currentMSecsSinceEpoch(), events};
+        const QPointer<EvwRepository> self(this);
         const CacheStore cache = m_cache;
-        fetchUrl(url, [this, cache, key](const QByteArray& data, const CacheStore::HttpCacheMeta& respMeta) {
-            QPointer<EvwRepository> self(this);
-            (void)QtConcurrent::run(&m_workerPool, [self, cache, key, data, respMeta]() {
-                const auto parsed = parseEventsList(data);
-                if (!parsed.isEmpty()) cache.saveJson(key, data, respMeta);
-                QMetaObject::invokeMethod(self, [self, key, parsed]() {
-                    if (!self) return;
-                    self->releaseInFlightFetch(key);
-                    if (!parsed.isEmpty()) self->m_eventsMem = {QDateTime::currentMSecsSinceEpoch(), parsed};
-                    emit self->eventsListReady(parsed, false);
-                }, Qt::QueuedConnection);
-            });
-        }, QStringLiteral("Événements"), [this, key]() {
-            releaseInFlightFetch(key);
-        }, forceRefresh, reqMeta, [this, cache, key](const CacheStore::HttpCacheMeta& respMeta) {
-            releaseInFlightFetch(key);
-            if (!m_eventsMem.second.isEmpty()) {
-                m_eventsMem.first = QDateTime::currentMSecsSinceEpoch();
+        auto deliver = [self, cache, events](const QString& html, const QString& css) {
+            if (!self) return;
+            EventSummary hero;
+            if (!html.isEmpty()) hero = parseHomeHeroEvent(html, css, QDateTime::currentMSecsSinceEpoch());
+            auto merged = events;
+            if (!hero.slug.isEmpty() || hero.startTimeUtcMs > 0) {
+                mergeHeroEventIntoList(merged, hero, QDateTime::currentMSecsSinceEpoch());
             }
-            (void)QtConcurrent::run(&m_workerPool, [cache, key, respMeta]() {
-                cache.touchJson(key);
-                if (!respMeta.isEmpty()) cache.saveMeta(key, respMeta);
-            });
+            if (!merged.isEmpty()) self->m_eventsMem = {QDateTime::currentMSecsSinceEpoch(), merged};
+            emit self->eventsListReady(merged, false);
+            self->releaseInFlightFetch(QStringLiteral("events_list"));
+        };
+        (void)QtConcurrent::run(&m_workerPool, [self, cache, deliver]() {
+            if (!self) return;
+            bool stale = true;
+            const QByteArray cachedHtml = cache.loadJson(QStringLiteral("home_hero_html"), kHomeHeroTtl, &stale);
+            const QString html = cachedHtml.isEmpty() ? QString() : QString::fromUtf8(cachedHtml);
+            if (!html.isEmpty()) {
+                const QString cssUrl = extractAviaHeroCssUrl(html);
+                if (cssUrl.isEmpty()) {
+                    QMetaObject::invokeMethod(self, [self, deliver, html]() {
+                        if (self) deliver(html, QString());
+                    }, Qt::QueuedConnection);
+                    return;
+                }
+                QMetaObject::invokeMethod(self, [self, deliver, html, cssUrl, cache]() {
+                    if (!self) return;
+                    QNetworkReply* reply = self->m_nam.get(makeRequest(cssUrl));
+                    connect(reply, &QNetworkReply::finished, self, [self, reply, cache, deliver, html]() {
+                        reply->deleteLater();
+                        if (!self) return;
+                        QString css;
+                        if (reply->error() == QNetworkReply::NoError) css = QString::fromUtf8(reply->readAll());
+                        if (!css.isEmpty()) cache.saveJson(QStringLiteral("home_hero_css"), css.toUtf8());
+                        deliver(html, css);
+                    });
+                }, Qt::QueuedConnection);
+                return;
+            }
+            // No cached homepage: fetch it (300s TTL), cache, then run the hero pass.
+            QMetaObject::invokeMethod(self, [self, deliver, cache]() {
+                if (!self) return;
+                QNetworkReply* reply = self->m_nam.get(makeRequest(QStringLiteral("https://evwsports.com/")));
+                connect(reply, &QNetworkReply::finished, self, [self, reply, cache, deliver]() {
+                    reply->deleteLater();
+                    if (!self) return;
+                    QString html;
+                    if (reply->error() == QNetworkReply::NoError) {
+                        html = QString::fromUtf8(reply->readAll());
+                        if (!html.isEmpty()) cache.saveJson(QStringLiteral("home_hero_html"), html.toUtf8());
+                    }
+                    const QString cssUrl = html.isEmpty() ? QString() : extractAviaHeroCssUrl(html);
+                    if (cssUrl.isEmpty()) {
+                        deliver(html, QString());
+                        return;
+                    }
+                    QNetworkReply* cssReply = self->m_nam.get(makeRequest(cssUrl));
+                    connect(cssReply, &QNetworkReply::finished, self, [self, cssReply, cache, deliver, html]() {
+                        cssReply->deleteLater();
+                        if (!self) return;
+                        QString css;
+                        if (cssReply->error() == QNetworkReply::NoError) css = QString::fromUtf8(cssReply->readAll());
+                        if (!css.isEmpty()) cache.saveJson(QStringLiteral("home_hero_css"), css.toUtf8());
+                        deliver(html, css);
+                    });
+                });
+            }, Qt::QueuedConnection);
         });
+    };
+
+    auto startNetworkFetch = [this, key, finalizeList, forceRefresh](const CacheStore::HttpCacheMeta& reqMeta) {
+        const QString base = QStringLiteral(
+            "https://evwsports.com/wp-json/wp/v2/pages?per_page=100&orderby=date&order=desc"
+            "&_fields=id,slug,title,modified,link");
+        const CacheStore cache = m_cache;
+        fetchUrl(base + QLatin1String("&page=1"),
+            [this, key, base, cache, finalizeList](const QByteArray& data, const CacheStore::HttpCacheMeta& respMeta) {
+                QPointer<EvwRepository> self(this);
+                const QJsonArray page1 = QJsonDocument::fromJson(data).array();
+                auto parseAndFinish = [self, cache, key, finalizeList](const QByteArray& json, const CacheStore::HttpCacheMeta& meta) {
+                    if (!self) return;
+                    (void)QtConcurrent::run(&self->m_workerPool, [self, cache, key, json, meta, finalizeList]() {
+                        const auto parsed = parseEventsList(json);
+                        if (!parsed.isEmpty()) cache.saveJson(key, json, meta);
+                        QMetaObject::invokeMethod(self, [self, parsed, finalizeList]() {
+                            if (self) finalizeList(parsed);
+                        }, Qt::QueuedConnection);
+                    });
+                };
+                if (page1.size() < 100) {
+                    parseAndFinish(data, respMeta);
+                    return;
+                }
+                fetchUrl(base + QLatin1String("&page=2"),
+                    [parseAndFinish, page1](const QByteArray& data2, const CacheStore::HttpCacheMeta&) {
+                        const QJsonArray page2 = QJsonDocument::fromJson(data2).array();
+                        QJsonArray combined;
+                        for (const auto& v : page1) combined.append(v);
+                        for (const auto& v : page2) combined.append(v);
+                        parseAndFinish(QJsonDocument(combined).toJson(QJsonDocument::Compact), {});
+                    },
+                    QStringLiteral("Événements"), [self, key]() {
+                        if (self) self->releaseInFlightFetch(key);
+                    }, false, {}, nullptr);
+            },
+            QStringLiteral("Événements"), [this, key]() {
+                releaseInFlightFetch(key);
+            }, forceRefresh, reqMeta, [this, cache, key](const CacheStore::HttpCacheMeta& respMeta) {
+                releaseInFlightFetch(key);
+                if (!m_eventsMem.second.isEmpty()) {
+                    m_eventsMem.first = QDateTime::currentMSecsSinceEpoch();
+                    emit eventsListReady(m_eventsMem.second, true);
+                }
+                (void)QtConcurrent::run(&m_workerPool, [cache, key, respMeta]() {
+                    cache.touchJson(key);
+                    if (!respMeta.isEmpty()) cache.saveMeta(key, respMeta);
+                });
+            });
     };
 
     const QPointer<EvwRepository> self(this);
@@ -535,6 +647,7 @@ QPixmap EvwRepository::cachedCircularAvatar(const QString& url, int diameter, co
 
 void EvwRepository::requestImage(const QString& url, int maxDim) {
     if (url.isEmpty()) return;
+    maxDim = quantizeMaxDim(maxDim);
     if (auto* entry = m_pixmapCache.object(url);
         entry && !entry->pixmap.isNull() && entry->maxDim >= maxDim) {
         emit imageReady(url, entry->pixmap);

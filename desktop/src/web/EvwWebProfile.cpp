@@ -25,7 +25,7 @@ namespace evw {
 
 namespace {
 
-QString findWidevineLibrary() {
+QString scanWidevineLibrary() {
     const QByteArray envPath = qgetenv("EVWLITE_WIDEVINE_PATH");
     if (!envPath.isEmpty() && QFileInfo::exists(QString::fromLocal8Bit(envPath))) {
         return QString::fromLocal8Bit(envPath);
@@ -43,10 +43,12 @@ QString findWidevineLibrary() {
         QFile ptr(base + QStringLiteral("/latest-component-updated-widevine-cdm"));
         if (ptr.open(QIODevice::ReadOnly)) {
             const auto doc = QJsonDocument::fromJson(ptr.readAll());
-            const QString p = doc.object().value(QStringLiteral("Path")).toString();
-            if (!p.isEmpty()) {
-                const QString lib = p + QStringLiteral("/_platform_specific/linux_x64/libwidevinecdm.so");
-                if (QFileInfo::exists(lib)) return lib;
+            if (doc.isObject()) {
+                const QString p = doc.object().value(QStringLiteral("Path")).toString();
+                if (!p.isEmpty()) {
+                    const QString lib = p + QStringLiteral("/_platform_specific/linux_x64/libwidevinecdm.so");
+                    if (QFileInfo::exists(lib)) return lib;
+                }
             }
         }
         QDir dir(base);
@@ -69,6 +71,12 @@ QString findWidevineLibrary() {
         if (QFileInfo::exists(p)) return p;
     }
     return {};
+}
+
+// Scans the filesystem once; the result is stable for the process lifetime.
+QString findWidevineLibrary() {
+    static const QString cached = scanWidevineLibrary();
+    return cached;
 }
 } // namespace
 

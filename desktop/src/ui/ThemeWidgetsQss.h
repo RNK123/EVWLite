@@ -98,7 +98,8 @@ QFrame#PlayerDivider {
 QPushButton#LivePillBtn {
     background-color: #E8112D;
     color: #FFFFFF;
-    border: none;
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    border-top: 1px solid rgba(255, 255, 255, 0.32);
     border-radius: 4px;
     padding: 3px 10px;
     font-weight: 900;
@@ -108,24 +109,29 @@ QPushButton#LivePillBtn {
 }
 QPushButton#LivePillBtn:hover {
     background-color: #FF3B4E;
+    border-top-color: rgba(255, 255, 255, 0.44);
 }
 QPushButton#LivePillBtn:pressed {
     background-color: #B80D24;
+    border-top-color: rgba(255, 255, 255, 0.14);
 }
 
-/* ── Cards & Containers ── */
+/* ── Cards & Containers (layered surfaces + hairline specular top borders) ── */
 QAbstractButton#ClickableCard {
     background-color: #10151F;
     border: 1px solid #1E2636;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 12px;
 }
 QAbstractButton#ClickableCard:hover {
     background-color: #161D2B;
     border-color: #E8112D;
+    border-top-color: rgba(255, 255, 255, 0.20);
 }
 QAbstractButton#ClickableCard:pressed {
     background-color: #111620;
     border-color: #B80D24;
+    border-top-color: rgba(255, 255, 255, 0.06);
 }
 QAbstractButton#ClickableCard:focus {
     border: 2px solid #1E6BFF;
@@ -133,15 +139,18 @@ QAbstractButton#ClickableCard:focus {
 QAbstractButton#TileCard {
     background-color: transparent;
     border: 1px solid transparent;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
     border-radius: 12px;
 }
 QAbstractButton#TileCard:hover {
-    background-color: #111622;
+    background-color: #141923;
     border-color: #2E384B;
+    border-top-color: rgba(255, 255, 255, 0.16);
 }
 QAbstractButton#TileCard:pressed {
     background-color: #0C1018;
     border-color: #1E6BFF;
+    border-top-color: rgba(255, 255, 255, 0.06);
 }
 QAbstractButton#TileCard:focus {
     border: 2px solid #1E6BFF;
@@ -149,6 +158,7 @@ QAbstractButton#TileCard:focus {
 QFrame#StaticCard, QFrame#SettingsCard {
     background-color: #0D111A;
     border: 1px solid #1E2636;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 14px;
 }
 QPushButton#PrimaryBtn:focus, QPushButton#SecondaryBtn:focus,
@@ -158,17 +168,20 @@ QPushButton#DangerBtn:focus, QPushButton#ArrowBtn:focus {
 QFrame#ProfileCard {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0F2040, stop:0.52 #0D111A, stop:1 #2E0B14);
     border: 1px solid #2A3548;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 16px;
 }
 QFrame#StateCard {
     background-color: #0D111A;
     border: 1px dashed #2A3446;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
     border-radius: 14px;
 }
 QFrame#SkeletonCard {
     background-color: #0D111A;
     border: 1px solid #182030;
-    border-radius: 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 14px;
 }
 QFrame#SkeletonBlock {
     background-color: #171E2B;
@@ -181,8 +194,9 @@ QFrame#SkeletonHero {
     border-radius: 16px;
 }
 QLabel#StateCardIcon {
-    background-color: #161B25;
+    background-color: #141923;
     border: 1px solid #333D4F;
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
     border-radius: 28px;
 }
 QLabel#StateCardTitle {
@@ -240,41 +254,49 @@ QLabel#AccountStatusBadge[connected="true"] {
 QFrame#ChampCard {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2D2106, stop:0.58 #16140D, stop:1 #0D111A);
     border: 1px solid rgba(255, 184, 28, 0.58);
+    border-top: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: 12px;
 }
 QFrame#HeroCard {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0F2040, stop:0.56 #0D111A, stop:1 #240A12);
     border: 1px solid #263042;
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
     border-radius: 14px;
 }
 QFrame#LaunchPanel {
     background-color: #10151F;
     border: 1px solid rgba(30, 107, 255, 0.45);
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
     border-radius: 12px;
 }
 QFrame#RankRow {
     background-color: transparent;
     border: 1px solid transparent;
+    border-top: 1px solid transparent;
     border-radius: 9px;
 }
 QFrame#RankRow:hover {
     background-color: #141B28;
     border-color: #263042;
+    border-top-color: rgba(255, 255, 255, 0.10);
 }
 QFrame#MatchRow {
     background-color: #0A0E16;
     border: 1px solid #1B2230;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
     border-radius: 11px;
 }
 QFrame#MatchRow:hover {
     background-color: #0F141F;
     border-color: #2E384B;
+    border-top-color: rgba(255, 255, 255, 0.12);
 }
 QFrame#WinnerBox {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
         stop:0 rgba(255, 184, 28, 0.16),
         stop:1 rgba(255, 184, 28, 0.02));
     border: 1px solid rgba(255, 184, 28, 0.42);
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 10px;
 }
 QFrame#Divider {
@@ -288,6 +310,7 @@ QFrame#Divider {
 QLineEdit, QComboBox {
     background-color: #10141C;
     border: 1px solid #232A37;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
     border-radius: 10px;
     padding: 7px 12px;
     color: #F5F7FA;
@@ -297,6 +320,7 @@ QLineEdit, QComboBox {
 }
 QLineEdit:hover, QComboBox:hover {
     border-color: #333D4F;
+    border-top-color: rgba(255, 255, 255, 0.12);
     background-color: #131820;
 }
 QLineEdit:focus, QComboBox:focus {
@@ -467,7 +491,8 @@ QLabel#TimeTotalLabel {
 QLabel#SeekPreviewPill {
     background-color: #F5F7FA;
     color: #06080C;
-    border: none;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    border-top: 1px solid #FFFFFF;
     border-radius: 5px;
     padding: 2px 8px;
     font-size: 11px;
@@ -477,6 +502,7 @@ QLabel#PlayerMetaPill {
     background-color: rgba(255, 255, 255, 0.10);
     color: #FFFFFF;
     border: 1px solid rgba(255, 255, 255, 0.16);
+    border-top: 1px solid rgba(255, 255, 255, 0.28);
     border-radius: 4px;
     padding: 2px 8px;
     font-size: 11px;
@@ -487,6 +513,7 @@ QLabel#BufferingBadge {
     background-color: rgba(255, 184, 28, 0.16);
     color: #FFD15C;
     border: 1px solid rgba(255, 184, 28, 0.45);
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 4px;
     padding: 2px 9px;
     font-size: 11px;
@@ -536,6 +563,7 @@ QLabel#WinnerName {
 QFrame#WinnerBadgeWrap {
     background-color: #FFB81C;
     border: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.40);
     border-radius: 4px;
 }
 QLabel#WinnerPillText {
@@ -550,7 +578,8 @@ QLabel#WinnerPillText {
 QLabel#ScorePill {
     background-color: #F5F7FA;
     color: #06080C;
-    border: none;
+    border: 1px solid rgba(255, 255, 255, 0.34);
+    border-top: 1px solid #FFFFFF;
     border-radius: 6px;
     padding: 0px 12px;
     font-size: 15px;
@@ -568,8 +597,9 @@ QLabel#DivisionChip {
     font-size: 11px;
     font-weight: 800;
     color: #C3CAD6;
-    background-color: #161B25;
+    background-color: #141923;
     border: 1px solid #232A37;
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
     border-radius: 4px;
     padding: 2px 8px;
 }
@@ -588,6 +618,7 @@ QLabel#RankBadgeGold {
     background-color: #FFB81C;
     color: #06080C;
     border: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.44);
     border-radius: 5px;
     font-size: 13px;
     font-weight: 900;
@@ -597,6 +628,7 @@ QLabel#RankBadgeSilver {
     background-color: #D5DBE5;
     color: #06080C;
     border: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.52);
     border-radius: 5px;
     font-size: 13px;
     font-weight: 900;
@@ -606,15 +638,17 @@ QLabel#RankBadgeBronze {
     background-color: #E08A3C;
     color: #06080C;
     border: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.34);
     border-radius: 5px;
     font-size: 13px;
     font-weight: 900;
     font-style: italic;
 }
 QLabel#RankBadgeDefault {
-    background-color: #161B25;
+    background-color: #141923;
     color: #C3CAD6;
     border: 1px solid #232A37;
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
     border-radius: 5px;
     font-size: 12px;
     font-weight: 900;
@@ -624,6 +658,7 @@ QLabel#MoveBadgeNew {
     color: #FFD15C;
     background-color: rgba(255, 184, 28, 0.15);
     border: 1px solid rgba(255, 184, 28, 0.45);
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 4px;
     padding: 0px 7px;
     font-size: 10px;
@@ -634,6 +669,7 @@ QLabel#MoveBadgeDown {
     color: #FF6B7A;
     background-color: rgba(232, 17, 45, 0.14);
     border: 1px solid rgba(232, 17, 45, 0.40);
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
     border-radius: 4px;
     padding: 0px 7px;
     font-size: 10px;
@@ -643,6 +679,7 @@ QLabel#MoveBadgeUp {
     color: #4ADE80;
     background-color: rgba(34, 197, 94, 0.14);
     border: 1px solid rgba(34, 197, 94, 0.40);
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
     border-radius: 4px;
     padding: 0px 7px;
     font-size: 10px;
@@ -693,11 +730,14 @@ QLabel#RankCountry {
 QFrame#UpdateBanner {
     background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
         stop:0 #101A32, stop:0.5 #121722, stop:1 #2A1019);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
     border-bottom: 1px solid #263147;
 }
 QLabel#UpdateBannerBadge {
     color: #FFFFFF;
     background-color: #0B5FFF;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    border-top: 1px solid rgba(255, 255, 255, 0.42);
     border-radius: 4px;
     padding: 2px 8px;
     font-size: 10px;

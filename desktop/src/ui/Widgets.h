@@ -429,7 +429,7 @@ private:
     }
 
     void tickScroll() {
-        if (!m_scroll) {
+        if (!m_scroll || !isVisible() || (window() && window()->isMinimized())) {
             if (m_scrollTimer) m_scrollTimer->stop();
             return;
         }

@@ -13,6 +13,36 @@ struct EventSummary {
     QString slug;
     QString title;
     int sortOrder = 0;
+    QString location;
+    QString bannerUrl;
+    QString ppvUrl;
+    QString ticketsUrl;
+    QString link;
+    qint64 startTimeUtcMs = 0;
+    bool isUpcoming = false;
+    QString modifiedIso;
+};
+
+struct HomeHeroEvent {
+    QString title;
+    QString slug;
+    QString location;
+    QString bannerUrl;
+    QString ppvUrl;
+    QString ticketsUrl;
+    QString detailsUrl;
+    QString aviaSectionClass;
+    QString aviaCssUrl;
+    qint64 startTimeUtcMs = 0;
+    int year = 0;
+    int month = 0;
+    int day = 0;
+    int hour = 0;
+    int minute = 0;
+    int tzOffsetMin = 0;
+    bool isEvw = true;
+    int eventNum = 0;
+    bool valid() const { return !title.isEmpty(); }
 };
 
 struct Matchup {

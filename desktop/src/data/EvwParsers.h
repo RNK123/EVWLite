@@ -12,6 +12,12 @@ QString decodeHtmlEntities(QString text);
 QString stripHtmlTags(const QString& html);
 
 QVector<EventSummary> parseEventsList(const QByteArray& wpJson);
+QString extractAviaHeroCssUrl(const QString& html);
+QString extractHeroBgFromAviaCss(const QString& css, const QString& sectionClass);
+EventSummary parseHomeHeroEvent(const QString& html, const QString& cssOpt = {}, qint64 nowUtcMs = 0);
+void mergeHeroEventIntoList(QVector<EventSummary>& events, const EventSummary& hero, qint64 nowUtcMs = 0);
+bool parseEventSlug(QStringView slug, bool& isEvw, int& num) noexcept;
+void sortEventsList(QVector<EventSummary>& list);
 EventDetail parseEventDetail(const QByteArray& wpJson);
 QVector<RankingDivision> parseRankingsHtml(const QString& html);
 QVector<ResultEvent> parseResultsWpJson(const QByteArray& wpJson);

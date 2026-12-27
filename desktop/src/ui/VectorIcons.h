@@ -53,18 +53,28 @@ enum class UiIcon : std::uint8_t {
     Trash,
     Keyboard,
     Info,
-    Download
+    Download,
+    Clock,
+    Home,
+    Ticket,
+    CheckCircle,
+    Warning,
+    Filter,
+    Star,
+    Lock,
+    Spinner
 };
 
 inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size = 18) {
     const qreal dpr = std::clamp(qGuiApp ? qGuiApp->devicePixelRatio() : 1.0, 1.0, 2.0);
+    const int clampedSize = std::clamp(size, 1, 256);
     const std::uint8_t dprBucket = static_cast<std::uint8_t>(std::lround(dpr * 10.0));
     constexpr int kMaxIconCache = 256;
     static std::list<quint64> s_lruOrder;
     static QHash<quint64, std::pair<QPixmap, std::list<quint64>::iterator>> s_iconCache;
     const quint64 cacheKey = (static_cast<quint64>(static_cast<std::uint8_t>(icon)) << 56)
                            | (static_cast<quint64>(dprBucket) << 48)
-                           | (static_cast<quint64>(static_cast<std::uint16_t>(std::clamp(size, 1, 256))) << 32)
+                           | (static_cast<quint64>(static_cast<std::uint16_t>(clampedSize)) << 32)
                            | static_cast<quint64>(color.rgba());
     if (auto it = s_iconCache.find(cacheKey); it != s_iconCache.end()) {
         s_lruOrder.splice(s_lruOrder.begin(), s_lruOrder, it.value().second);
@@ -75,14 +85,14 @@ inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size
         s_lruOrder.pop_back();
     }
 
-    const int pxSize = std::max(1, static_cast<int>(std::ceil(size * dpr)));
+    const int pxSize = std::max(1, static_cast<int>(std::ceil(clampedSize * dpr)));
     QPixmap pm(pxSize, pxSize);
     pm.setDevicePixelRatio(dpr);
     pm.fill(Qt::transparent);
 
     QPainter p(&pm);
     p.setRenderHint(QPainter::Antialiasing, true);
-    p.scale(size / 24.0, size / 24.0);
+    p.scale(clampedSize / 24.0, clampedSize / 24.0);
 
     QPen pen(color, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     p.setPen(pen);
@@ -342,6 +352,94 @@ inline QPixmap renderVectorIconPixmap(UiIcon icon, const QColor& color, int size
         p.drawPath(kTray);
         break;
     }
+    case UiIcon::Clock: {
+        p.drawEllipse(QPointF(12.0, 12.0), 9.0, 9.0);
+        p.drawLine(QPointF(12.0, 7.0), QPointF(12.0, 12.0));
+        p.drawLine(QPointF(12.0, 12.0), QPointF(15.5, 14.2));
+        break;
+    }
+    case UiIcon::Home: {
+        QPainterPath roof;
+        roof.moveTo(3.5, 11.5);
+        roof.lineTo(12.0, 4.0);
+        roof.lineTo(20.5, 11.5);
+        p.drawPath(roof);
+        QPainterPath body;
+        body.moveTo(6.0, 10.0);
+        body.lineTo(6.0, 19.5);
+        body.lineTo(18.0, 19.5);
+        body.lineTo(18.0, 10.0);
+        p.drawPath(body);
+        break;
+    }
+    case UiIcon::Ticket: {
+        QPainterPath t;
+        t.addRoundedRect(QRectF(3.0, 7.0, 18.0, 10.0), 2.0, 2.0);
+        p.drawPath(t);
+        p.setPen(QPen(color, 1.8, Qt::DashLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawLine(QPointF(9.0, 7.5), QPointF(9.0, 16.5));
+        p.setPen(pen);
+        break;
+    }
+    case UiIcon::CheckCircle: {
+        p.drawEllipse(QPointF(12.0, 12.0), 9.0, 9.0);
+        QPainterPath chk;
+        chk.moveTo(8.2, 12.4);
+        chk.lineTo(10.8, 15.0);
+        chk.lineTo(16.0, 9.2);
+        p.drawPath(chk);
+        break;
+    }
+    case UiIcon::Warning: {
+        QPainterPath tri;
+        tri.moveTo(12.0, 3.8);
+        tri.lineTo(21.0, 19.6);
+        tri.lineTo(3.0, 19.6);
+        tri.closeSubpath();
+        p.drawPath(tri);
+        p.drawLine(QPointF(12.0, 9.8), QPointF(12.0, 14.0));
+        p.setBrush(color);
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(12.0, 16.8), 1.15, 1.15);
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        break;
+    }
+    case UiIcon::Filter: {
+        QPainterPath flt;
+        flt.moveTo(4.0, 5.5);
+        flt.lineTo(20.0, 5.5);
+        flt.lineTo(14.0, 12.5);
+        flt.lineTo(14.0, 19.0);
+        flt.lineTo(10.0, 17.0);
+        flt.lineTo(10.0, 12.5);
+        flt.closeSubpath();
+        p.drawPath(flt);
+        break;
+    }
+    case UiIcon::Star: {
+        QPainterPath st;
+        for (int i = 0; i < 10; ++i) {
+            const double ang = -M_PI / 2.0 + i * M_PI / 5.0;
+            const double rad = (i % 2 == 0) ? 9.0 : 4.0;
+            const QPointF pt(12.0 + rad * std::cos(ang), 12.0 + rad * std::sin(ang));
+            if (i == 0) st.moveTo(pt); else st.lineTo(pt);
+        }
+        st.closeSubpath();
+        p.drawPath(st);
+        break;
+    }
+    case UiIcon::Lock: {
+        p.drawRoundedRect(QRectF(5.5, 10.5, 13.0, 9.5), 2.0, 2.0);
+        p.drawArc(QRectF(8.0, 4.5, 8.0, 11.0), 0, 180 * 16);
+        break;
+    }
+    case UiIcon::Spinner: {
+        p.drawArc(QRectF(4.0, 4.0, 16.0, 16.0), 40 * 16, 260 * 16);
+        break;
+    }
+    default:
+        break;
     }
     s_lruOrder.push_front(cacheKey);
     s_iconCache.insert(cacheKey, {pm, s_lruOrder.begin()});
@@ -360,12 +458,14 @@ struct PlaceholderKey {
     int h;
     int radius;
     int dprPct;
+    QRgb bgRgba;
     QString label;
     bool operator==(const PlaceholderKey& o) const {
-        return w == o.w && h == o.h && radius == o.radius && dprPct == o.dprPct && label == o.label;
+        return w == o.w && h == o.h && radius == o.radius && dprPct == o.dprPct &&
+               bgRgba == o.bgRgba && label == o.label;
     }
     friend size_t qHash(const PlaceholderKey& k, size_t seed = 0) noexcept {
-        return qHashMulti(seed, k.w, k.h, k.radius, k.dprPct, k.label);
+        return qHashMulti(seed, k.w, k.h, k.radius, k.dprPct, k.bgRgba, k.label);
     }
 };
 } // namespace detail
@@ -374,7 +474,8 @@ inline QPixmap createEvwPlaceholderPixmap(const QSize& target, int radius = 10, 
     if (target.isEmpty()) return {};
     const qreal dpr = std::clamp(qGuiApp ? qGuiApp->devicePixelRatio() : 1.0, 1.0, 2.0);
     static QHash<detail::PlaceholderKey, QPixmap> s_placeholderCache;
-    const detail::PlaceholderKey key{target.width(), target.height(), radius, static_cast<int>(std::lround(dpr * 100)), label};
+    const QRgb bgToken = pal::surface().rgba();
+    const detail::PlaceholderKey key{target.width(), target.height(), radius, static_cast<int>(std::lround(dpr * 100)), bgToken, label};
     if (auto it = s_placeholderCache.constFind(key); it != s_placeholderCache.constEnd()) {
         return it.value();
     }

@@ -5,10 +5,10 @@
 
 namespace evw {
 
-// Pure refresh-rate -> timer interval calculation (240Hz->4ms, 180Hz->5ms, 144Hz->6ms, 120Hz->8ms, 60Hz->16ms).
+// Pure refresh-rate -> timer interval calculation (240Hz->4ms, 180Hz->5ms, 144Hz->7ms, 120Hz->8ms, 60Hz->16ms).
 inline int frameIntervalMsForRefreshRate(double refreshRateHz) {
     const double hz = (std::isfinite(refreshRateHz) && refreshRateHz >= 30.0) ? refreshRateHz : 60.0;
-    return std::clamp(static_cast<int>(std::floor(1000.0 / hz)), 4, 16);
+    return std::clamp(static_cast<int>(std::floor(1000.0 / hz + 0.05)), 4, 16);
 }
 
 } // namespace evw

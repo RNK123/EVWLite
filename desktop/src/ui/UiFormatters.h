@@ -1,7 +1,11 @@
 #pragma once
 
+#include <QDateTime>
 #include <QHash>
+#include <QLocale>
 #include <QString>
+#include <algorithm>
+#include <cmath>
 #include <string_view>
 
 namespace evw {
@@ -50,14 +54,21 @@ inline bool endsWithTimeExpr(QStringView sv, qsizetype end) noexcept {
     auto parseTwoDigits = [&](qsizetype idx) noexcept {
         return idx >= 0 && idx + 1 < end && isAsciiDigit(sv[idx]) && isAsciiDigit(sv[idx + 1]);
     };
+    auto validLeftBoundary = [&](qsizetype start) noexcept {
+        if (start <= 0) return true;
+        const QChar c = sv[start - 1];
+        return c.isSpace() || isDateEdgeSep(c) || c == QLatin1Char('(') || c == QLatin1Char('[');
+    };
     // Try H:MM:SS / HH:MM:SS (min 7 chars)
     if (end >= 7 && sv[end - 3] == QLatin1Char(':') && sv[end - 6] == QLatin1Char(':') &&
         parseTwoDigits(end - 2) && parseTwoDigits(end - 5) && isAsciiDigit(sv[end - 7])) {
-        return true;
+        const qsizetype start = (end >= 8 && isAsciiDigit(sv[end - 8])) ? (end - 8) : (end - 7);
+        if (validLeftBoundary(start)) return true;
     }
     // Try H:MM / HH:MM (min 4 chars)
     if (end >= 4 && sv[end - 3] == QLatin1Char(':') && parseTwoDigits(end - 2) && isAsciiDigit(sv[end - 4])) {
-        return true;
+        const qsizetype start = (end >= 5 && isAsciiDigit(sv[end - 5])) ? (end - 5) : (end - 4);
+        if (validLeftBoundary(start)) return true;
     }
     return false;
 }
@@ -327,6 +338,7 @@ inline QString athleteInitials(const QString& name) {
         const bool quoted = inQuote || startsQ;
         if (startsQ && !endsQ) inQuote = true;
         else if (inQuote && endsQ) inQuote = false;
+        else if (startsQ && endsQ) inQuote = false;
 
         QChar tok1, tok2;
         bool has1 = false;
@@ -434,13 +446,15 @@ inline QString formatDivisionWithWeight(const QString& division,
 
     const bool isWomen = low.contains(QLatin1StringView("women")) || low.contains(QLatin1StringView("femme"));
     QLatin1StringView weight;
+    if (low.contains(QLatin1StringView("open weight")) || low == QLatin1StringView("open")) return trimmed;
+    if (low == QLatin1StringView("cw") || low.contains(QLatin1StringView("catchweight"))) return trimmed;
     if (low.contains(QLatin1StringView("super heavyweight"))) weight = isWomen ? QLatin1StringView("80+ kg") : QLatin1StringView("115+ kg");
-    else if (low.contains(QLatin1StringView("light heavyweight"))) weight = QLatin1StringView("105 kg");
+    else if (low.contains(QLatin1StringView("light heavyweight"))) weight = isWomen ? QLatin1StringView("80 kg") : QLatin1StringView("105 kg");
     else if (low.contains(QLatin1StringView("heavyweight"))) weight = isWomen ? QLatin1StringView("80+ kg") : QLatin1StringView("115 kg");
     else if (low.contains(QLatin1StringView("middleweight"))) weight = isWomen ? QLatin1StringView("70 kg") : QLatin1StringView("95 kg");
-    else if (low.contains(QLatin1StringView("welterweight"))) weight = QLatin1StringView("85 kg");
+    else if (low.contains(QLatin1StringView("welterweight"))) weight = isWomen ? QLatin1StringView("65 kg") : QLatin1StringView("85 kg");
     else if (low.contains(QLatin1StringView("lightweight"))) weight = isWomen ? QLatin1StringView("60 kg") : QLatin1StringView("77 kg");
-    else if (low.contains(QLatin1StringView("featherweight"))) weight = QLatin1StringView("70 kg");
+    else if (low.contains(QLatin1StringView("featherweight"))) weight = isWomen ? QLatin1StringView("55 kg") : QLatin1StringView("70 kg");
     return weight.isEmpty() ? trimmed : formatPair(trimmed, weight);
 }
 
@@ -457,43 +471,70 @@ inline QString localizePortalActionLabel(const QString& rawLabel, const QString&
         return (kind == QLatin1StringView("watch")) ? QStringLiteral("Regarder") : QString();
     }
 
+    auto matchLabel = [](const auto& low) -> QString {
+        if (low == "buy ticket" || low == "buy tickets" || low == "buy ppv" ||
+            low == "buy now" || low == "purchase") return QStringLiteral("Acheter le PPV");
+        if (low == "sign in" || low == "log in" || low == "login") return QStringLiteral("Se connecter");
+        if (low == "watch now" || low == "watch" || low == "watch live" ||
+            low == "play" || low == "enter stream") return QStringLiteral("Regarder");
+        if (low == "resume" || low == "continue" || low == "continue watching") return QStringLiteral("Reprendre");
+        if (low == "rewatch" || low == "watch replay") return QStringLiteral("Regarder le replay");
+        if (low == "sign up" || low == "register" || low == "create account") return QStringLiteral("Cr\u00E9er un compte");
+        if (low == "subscribe") return QStringLiteral("S'abonner");
+        if (low == "share") return QStringLiteral("Partager");
+        if (low == "read more") return QStringLiteral("Lire plus");
+        if (low == "read less") return QStringLiteral("Lire moins");
+        return {};
+    };
+
     char buf[64];
     std::string_view low;
     if (detail::toAsciiLowerStack(trimmed, buf, sizeof(buf), low)) {
-        if (low == "buy ticket" || low == "buy tickets" || low == "buy ppv" ||
-            low == "buy now" || low == "purchase") {
-            return QStringLiteral("Acheter le PPV");
-        }
-        if (low == "sign in" || low == "log in" || low == "login") {
-            return QStringLiteral("Se connecter");
-        }
-        if (low == "watch now" || low == "watch" || low == "watch live" ||
-            low == "play" || low == "enter stream") {
-            return QStringLiteral("Regarder");
-        }
-        if (low == "resume" || low == "continue" || low == "continue watching") {
-            return QStringLiteral("Reprendre");
-        }
-        if (low == "rewatch" || low == "watch replay") {
-            return QStringLiteral("Regarder le replay");
-        }
-        if (low == "sign up" || low == "register" || low == "create account") {
-            return QStringLiteral("Cr\u00E9er un compte");
-        }
-        if (low == "subscribe") {
-            return QStringLiteral("S'abonner");
-        }
-        if (low == "share") {
-            return QStringLiteral("Partager");
-        }
-        if (low == "read more") {
-            return QStringLiteral("Lire plus");
-        }
-        if (low == "read less") {
-            return QStringLiteral("Lire moins");
-        }
+        const QString mapped = matchLabel(low);
+        if (!mapped.isEmpty()) return mapped;
+    } else {
+        const QString mapped = matchLabel(trimmed.toLower().toUtf8());
+        if (!mapped.isEmpty()) return mapped;
     }
     return trimmed;
+}
+
+inline QString formatCountdown(qint64 targetUtcMs, qint64 nowUtcMs = 0) {
+    if (targetUtcMs <= 0) return {};
+    const qint64 now = nowUtcMs > 0 ? nowUtcMs : QDateTime::currentMSecsSinceEpoch();
+    const qint64 diffMs = targetUtcMs - now;
+    if (diffMs <= 0) return QStringLiteral("EN DIRECT");
+    const qint64 totalSec = diffMs / 1000;
+    if (totalSec < 60) return QStringLiteral("Bient\u00F4t");
+    const qint64 days = totalSec / 86400;
+    const qint64 hours = (totalSec % 86400) / 3600;
+    const qint64 mins = (totalSec % 3600) / 60;
+    const qint64 secs = totalSec % 60;
+    if (days >= 1) {
+        return QStringLiteral("%1j %2h %3m").arg(days).arg(hours, 2, 10, QLatin1Char('0')).arg(mins, 2, 10, QLatin1Char('0'));
+    }
+    if (hours >= 1) {
+        return QStringLiteral("%1h %2m %3s").arg(hours).arg(mins, 2, 10, QLatin1Char('0')).arg(secs, 2, 10, QLatin1Char('0'));
+    }
+    return QStringLiteral("%1m %2s").arg(mins).arg(secs, 2, 10, QLatin1Char('0'));
+}
+
+inline QString formatEventLocalDateTime(qint64 utcMs) {
+    if (utcMs <= 0) return {};
+    const QDateTime dt = QDateTime::fromMSecsSinceEpoch(utcMs).toLocalTime();
+    if (!dt.isValid()) return {};
+    return QLocale().toString(dt, QStringLiteral("dd MMM yyyy \u00B7 HH:mm"));
+}
+
+inline QString formatDurationHms(double secs) {
+    const qint64 total = std::isfinite(secs) ? std::max<qint64>(0, static_cast<qint64>(std::floor(secs))) : 0;
+    const qint64 h = total / 3600;
+    const qint64 m = (total % 3600) / 60;
+    const qint64 s = total % 60;
+    if (h > 0) {
+        return QStringLiteral("%1:%2:%3").arg(h).arg(m, 2, 10, QLatin1Char('0')).arg(s, 2, 10, QLatin1Char('0'));
+    }
+    return QStringLiteral("%1:%2").arg(m).arg(s, 2, 10, QLatin1Char('0'));
 }
 
 } // namespace evw

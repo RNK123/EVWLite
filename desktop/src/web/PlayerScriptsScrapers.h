@@ -193,6 +193,15 @@ inline QString playerEnhancerScrapersJs() {
         if (pBar && pBar.style && pBar.style.width && pBar.style.width.endsWith('%')) {
           progress = Math.max(0, Math.min(1, parseFloat(pBar.style.width) / 100));
         }
+        const tileText = ((btn.textContent || '') + ' ' + (btn.className || '')).toLowerCase();
+        let status = 'replay';
+        if (/\blive\b/.test(tileText) || /en direct/.test(tileText)) {
+          status = 'live';
+        } else if (/upcoming|soon|starts? in|à venir|commence/.test(tileText)) {
+          status = 'upcoming';
+        } else if (progress > 0 || /watched|replay|rewatch|continue|regarder|reprendre/.test(tileText)) {
+          status = 'replay';
+        }
         const title = tEl ? tEl.textContent.trim() : '';
         if (title) {
           tiles.push({
@@ -202,7 +211,8 @@ inline QString playerEnhancerScrapersJs() {
             subtitle: pEl ? pEl.textContent.trim() : '',
             duration: duration,
             thumbnailUrl: thumb,
-            progress: isFinite(progress) ? progress : 0
+            progress: isFinite(progress) ? progress : 0,
+            status: status
           });
         }
       });
@@ -552,7 +562,9 @@ inline QString playerEnhancerScrapersJs() {
 
   function findEventDialog() {
     return Array.from(document.querySelectorAll('[role="dialog"]'))
-      .find(d => d.id !== 'cookiescript_injected' && !d.querySelector('input[type="email"]')) || null;
+      .find(d => d.id !== 'cookiescript_injected' &&
+                 !d.querySelector('input[type="email"]') &&
+                 !d.querySelector('input[type="password"]')) || null;
   }
 
   const expandedReadMoreBtns = new WeakSet();
