@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -103,79 +104,64 @@ internal fun NativePlayerHudOverlay(
         initial = remember(playerStateFlow) { toChromeState(playerStateFlow.value) }
     )
     val resolvedTitle = title.ifEmpty { chrome.title }
-
-    var hudVisible by remember { mutableStateOf(true) }
-    var locked by remember { mutableStateOf(false) }
-    var lockControlsVisible by remember { mutableStateOf(true) }
-    var fitCover by remember { mutableStateOf(false) }
-    var speedMenu by remember { mutableStateOf(false) }
-    var isScrubbing by remember { mutableStateOf(false) }
-    var scrubVal by remember { mutableFloatStateOf(0f) }
-    var seekFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-    var lastSeekFeedback by remember { mutableStateOf(true to "+10s") }
-    var statusHint by remember { mutableStateOf<String?>(null) }
-    var lastStatusHint by remember { mutableStateOf("") }
-    var showNoVideoHint by remember { mutableStateOf(false) }
-    var lastTapMs by remember { mutableLongStateOf(0L) }
-    var lastTapRight by remember { mutableStateOf(false) }
-    var hudBeforeLastTap by remember { mutableStateOf(true) }
+    val hud = rememberPlayerHudState()
 
     val handleSurfaceTap by rememberUpdatedState<(Boolean) -> Unit> { isRight ->
-        if (locked) {
-            lockControlsVisible = !lockControlsVisible
+        if (hud.locked) {
+            hud.lockControlsVisible = !hud.lockControlsVisible
             return@rememberUpdatedState
         }
         val now = System.currentTimeMillis()
-        if (chrome.hasVideo && now - lastTapMs < 280L && lastTapRight == isRight) {
+        if (chrome.hasVideo && now - hud.lastTapMs < 280L && hud.lastTapRight == isRight) {
             onSeekBy(if (isRight) 10.0 else -10.0)
             val fb = isRight to (if (isRight) "+10s" else "-10s")
-            lastSeekFeedback = fb
-            seekFeedback = fb
-            hudVisible = hudBeforeLastTap
-            lastTapMs = 0L
+            hud.lastSeekFeedback = fb
+            hud.seekFeedback = fb
+            hud.hudVisible = hud.hudBeforeLastTap
+            hud.lastTapMs = 0L
         } else {
-            hudBeforeLastTap = hudVisible
-            hudVisible = !hudVisible
-            lastTapMs = now
-            lastTapRight = isRight
+            hud.hudBeforeLastTap = hud.hudVisible
+            hud.hudVisible = !hud.hudVisible
+            hud.lastTapMs = now
+            hud.lastTapRight = isRight
         }
     }
 
-    LaunchedEffect(locked, lockControlsVisible) {
-        if (locked && lockControlsVisible) {
+    LaunchedEffect(hud.locked, hud.lockControlsVisible) {
+        if (hud.locked && hud.lockControlsVisible) {
             delay(3000)
-            lockControlsVisible = false
+            hud.lockControlsVisible = false
         }
     }
 
-    LaunchedEffect(hudVisible, chrome.paused, isScrubbing, speedMenu) {
-        if (hudVisible && !chrome.paused && !isScrubbing && !speedMenu) {
+    LaunchedEffect(hud.hudVisible, chrome.paused, hud.isScrubbing, hud.speedMenu) {
+        if (hud.hudVisible && !chrome.paused && !hud.isScrubbing && !hud.speedMenu) {
             delay(3500)
-            hudVisible = false
+            hud.hudVisible = false
         }
     }
 
     LaunchedEffect(chrome.hasVideo) {
         if (chrome.hasVideo) {
-            showNoVideoHint = false
+            hud.showNoVideoHint = false
         } else {
             delay(4500)
-            if (!chrome.hasVideo) showNoVideoHint = true
+            if (!chrome.hasVideo) hud.showNoVideoHint = true
         }
     }
 
-    LaunchedEffect(seekFeedback) {
-        if (seekFeedback != null) {
+    LaunchedEffect(hud.seekFeedback) {
+        if (hud.seekFeedback != null) {
             delay(750)
-            seekFeedback = null
+            hud.seekFeedback = null
         }
     }
 
-    LaunchedEffect(statusHint) {
-        if (statusHint != null) {
-            lastStatusHint = statusHint.orEmpty()
+    LaunchedEffect(hud.statusHint) {
+        if (hud.statusHint != null) {
+            hud.lastStatusHint = hud.statusHint.orEmpty()
             delay(1100)
-            statusHint = null
+            hud.statusHint = null
         }
     }
 
@@ -222,14 +208,14 @@ internal fun NativePlayerHudOverlay(
 
         // Left/Right double-tap seek feedback
         AnimatedVisibility(
-            visible = seekFeedback != null,
+            visible = hud.seekFeedback != null,
             enter = fadeIn(tween(110)),
             exit = fadeOut(tween(180)),
             modifier = Modifier
-                .align(if (lastSeekFeedback.first) Alignment.CenterEnd else Alignment.CenterStart)
+                .align(if (hud.lastSeekFeedback.first) Alignment.CenterEnd else Alignment.CenterStart)
                 .padding(horizontal = 36.dp)
         ) {
-            val (isForward, label) = seekFeedback ?: lastSeekFeedback
+            val (isForward, label) = hud.seekFeedback ?: hud.lastSeekFeedback
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -250,7 +236,7 @@ internal fun NativePlayerHudOverlay(
         }
 
         AnimatedVisibility(
-            visible = statusHint != null,
+            visible = hud.statusHint != null,
             enter = fadeIn(tween(120)),
             exit = fadeOut(tween(180)),
             modifier = Modifier
@@ -265,7 +251,7 @@ internal fun NativePlayerHudOverlay(
                 .padding(top = 64.dp)
         ) {
             Text(
-                text = statusHint ?: lastStatusHint,
+                text = hud.statusHint ?: hud.lastStatusHint,
                 color = Color.White,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -278,7 +264,7 @@ internal fun NativePlayerHudOverlay(
         }
 
         // Subtle buffering indicator even when HUD is hidden
-        if (chrome.buffering && chrome.hasVideo && !hudVisible) {
+        if (chrome.buffering && chrome.hasVideo && !hud.hudVisible) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -294,7 +280,7 @@ internal fun NativePlayerHudOverlay(
             }
         }
 
-        if (showNoVideoHint && !chrome.hasVideo) {
+        if (hud.showNoVideoHint && !chrome.hasVideo) {
             PlayerNoVideoCard(
                 onBack = onBack,
                 onRetry = onRetry,
@@ -302,9 +288,9 @@ internal fun NativePlayerHudOverlay(
             )
         }
 
-        if (locked) {
+        if (hud.locked) {
             AnimatedVisibility(
-                visible = lockControlsVisible,
+                visible = hud.lockControlsVisible,
                 enter = fadeIn(tween(150)),
                 exit = fadeOut(tween(200)),
                 modifier = Modifier
@@ -322,8 +308,8 @@ internal fun NativePlayerHudOverlay(
             ) {
                 PlayerLockChip(
                     onUnlock = {
-                        locked = false
-                        hudVisible = true
+                        hud.locked = false
+                        hud.hudVisible = true
                     }
                 )
             }
@@ -331,7 +317,7 @@ internal fun NativePlayerHudOverlay(
         }
 
         AnimatedVisibility(
-            visible = hudVisible,
+            visible = hud.hudVisible,
             enter = fadeIn(tween(120)),
             exit = fadeOut(tween(120)),
             modifier = Modifier.fillMaxSize()
@@ -344,8 +330,8 @@ internal fun NativePlayerHudOverlay(
                     isFullscreen = isFullscreen,
                     onBack = onBack,
                     onLock = {
-                        locked = true
-                        lockControlsVisible = true
+                        hud.locked = true
+                        hud.lockControlsVisible = true
                     },
                     modifier = Modifier.align(Alignment.TopCenter)
                 )
@@ -358,8 +344,8 @@ internal fun NativePlayerHudOverlay(
                         onSeekStep = { forward ->
                             onSeekBy(if (forward) 10.0 else -10.0)
                             val fb = forward to (if (forward) "+10s" else "-10s")
-                            lastSeekFeedback = fb
-                            seekFeedback = fb
+                            hud.lastSeekFeedback = fb
+                            hud.seekFeedback = fb
                         },
                         modifier = Modifier.align(Alignment.Center)
                     )
@@ -373,29 +359,29 @@ internal fun NativePlayerHudOverlay(
                     muted = chrome.muted,
                     playbackRate = chrome.playbackRate,
                     isFullscreen = isFullscreen,
-                    isScrubbing = isScrubbing,
-                    scrubVal = scrubVal,
-                    speedMenu = speedMenu,
-                    fitCover = fitCover,
+                    isScrubbing = hud.isScrubbing,
+                    scrubVal = hud.scrubVal,
+                    speedMenu = hud.speedMenu,
+                    fitCover = hud.fitCover,
                     onScrub = {
-                        isScrubbing = true
-                        scrubVal = it
+                        hud.isScrubbing = true
+                        hud.scrubVal = it
                     },
                     onScrubEnd = {
-                        if (isScrubbing) {
-                            isScrubbing = false
-                            onSeekTo(scrubVal * playerStateFlow.value.duration)
+                        if (hud.isScrubbing) {
+                            hud.isScrubbing = false
+                            onSeekTo(hud.scrubVal * playerStateFlow.value.duration)
                         }
                     },
-                    onScrubCancel = { isScrubbing = false },
+                    onScrubCancel = { hud.isScrubbing = false },
                     onJumpToLive = onJumpToLive,
                     onToggleMute = onToggleMute,
-                    onSpeedMenuChange = { speedMenu = it },
+                    onSpeedMenuChange = { hud.speedMenu = it },
                     onSetRate = onSetRate,
                     onToggleFitCover = {
-                        fitCover = !fitCover
-                        onSetFitCover(fitCover)
-                        statusHint = if (fitCover) "Mode : Remplir" else "Mode : Adapter"
+                        hud.fitCover = !hud.fitCover
+                        onSetFitCover(hud.fitCover)
+                        hud.statusHint = if (hud.fitCover) "Mode : Remplir" else "Mode : Adapter"
                     },
                     onToggleFullscreen = onToggleFullscreen,
                     modifier = Modifier.align(Alignment.BottomCenter)
@@ -404,3 +390,25 @@ internal fun NativePlayerHudOverlay(
         }
     }
 }
+
+@Stable
+internal class PlayerHudState {
+    var hudVisible by mutableStateOf(true)
+    var locked by mutableStateOf(false)
+    var lockControlsVisible by mutableStateOf(true)
+    var fitCover by mutableStateOf(false)
+    var speedMenu by mutableStateOf(false)
+    var isScrubbing by mutableStateOf(false)
+    var scrubVal by mutableFloatStateOf(0f)
+    var seekFeedback by mutableStateOf<Pair<Boolean, String>?>(null)
+    var lastSeekFeedback by mutableStateOf(true to "+10s")
+    var statusHint by mutableStateOf<String?>(null)
+    var lastStatusHint by mutableStateOf("")
+    var showNoVideoHint by mutableStateOf(false)
+    var lastTapMs by mutableLongStateOf(0L)
+    var lastTapRight by mutableStateOf(false)
+    var hudBeforeLastTap by mutableStateOf(true)
+}
+
+@Composable
+private fun rememberPlayerHudState(): PlayerHudState = remember { PlayerHudState() }

@@ -226,4 +226,39 @@ class PortalHostFilterAndBridgeTest {
         assertFalse(shouldBlockTrackerHost("accounts.google.com."))
         assertFalse(shouldBlockTrackerHost("."))
     }
+
+    @Test
+    fun portalTileStatusChecksExplicitAndLiveBeforeDuration() {
+        val T = com.evwlite.app.ui.TileStatus::class.java
+        assertEquals(com.evwlite.app.ui.TileStatus.LIVE, com.evwlite.app.ui.portalTileStatus(com.evwlite.app.model.PortalTile(0, 0, "Old", duration = "1:20:00", status = "live")))
+        assertEquals(com.evwlite.app.ui.TileStatus.UPCOMING, com.evwlite.app.ui.portalTileStatus(com.evwlite.app.model.PortalTile(0, 1, "EVW 29 Live", status = " upcoming ")))
+        assertEquals(com.evwlite.app.ui.TileStatus.REPLAY, com.evwlite.app.ui.portalTileStatus(com.evwlite.app.model.PortalTile(0, 2, "EVW 28 Live Now", status = "REPLAY")))
+        assertEquals(com.evwlite.app.ui.TileStatus.LIVE, com.evwlite.app.ui.portalTileStatus(com.evwlite.app.model.PortalTile(0, 3, "EVW 29", subtitle = "LIVE NOW", duration = "0:42:10")))
+        assertEquals(com.evwlite.app.ui.TileStatus.LIVE, com.evwlite.app.ui.portalTileStatus(com.evwlite.app.model.PortalTile(0, 4, "EVW 29 En Direct", duration = "0:15:00")))
+        assertEquals(com.evwlite.app.ui.TileStatus.REPLAY, com.evwlite.app.ui.portalTileStatus(com.evwlite.app.model.PortalTile(0, 5, "EVW 28", duration = "2:15:00")))
+        assertEquals(com.evwlite.app.ui.TileStatus.UPCOMING, com.evwlite.app.ui.portalTileStatus(com.evwlite.app.model.PortalTile(0, 6, "EVW 29", subtitle = "Jan 27, 2027")))
+        assertTrue(T.isEnum)
+    }
+
+    @Test
+    fun pickFeaturedTileAndHoistPrioritizeLiveUpcomingReplay() {
+        val replay = com.evwlite.app.model.PortalTile(0, 0, "EVW 28 Replay", duration = "2:10:00")
+        val replay2 = com.evwlite.app.model.PortalTile(0, 1, "EVW 27 Replay", duration = "1:50:00")
+        val upcoming = com.evwlite.app.model.PortalTile(0, 2, "EVW 29", subtitle = "Jan 27, 2027")
+        val live = com.evwlite.app.model.PortalTile(0, 3, "EVW 29 Live", subtitle = "LIVE NOW", duration = "0:25:00")
+        val sec = com.evwlite.app.model.PortalSection("Events", listOf(replay, replay2, upcoming, live))
+        assertEquals(live, com.evwlite.app.ui.pickFeaturedTile(listOf(sec)))
+        assertEquals(upcoming, com.evwlite.app.ui.pickFeaturedTile(listOf(sec.copy(tiles = listOf(replay, replay2, upcoming)))))
+        assertEquals(replay, com.evwlite.app.ui.pickFeaturedTile(listOf(sec.copy(tiles = listOf(replay, replay2)))))
+        assertEquals(listOf(live, upcoming, replay, replay2), com.evwlite.app.ui.hoistTilesByStatus(sec.tiles))
+    }
+
+    @Test
+    fun bridgeScriptExtractsTileStatusAndUses2800msIdlePoll() {
+        assertTrue(PORTAL_BRIDGE_JS.contains("inferTileStatus("))
+        assertTrue(PORTAL_BRIDGE_JS.contains("UPCOMING_STATUS_RE"))
+        assertTrue(PORTAL_BRIDGE_JS.contains("domMutationTimer"))
+        assertTrue(PORTAL_BRIDGE_JS.contains("isLaunching ? 250 : 2800"))
+        assertFalse(PORTAL_BRIDGE_JS.contains("isLaunching ? 250 : 1200"))
+    }
 }

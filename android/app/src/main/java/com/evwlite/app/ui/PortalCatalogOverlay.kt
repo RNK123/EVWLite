@@ -1,5 +1,6 @@
 package com.evwlite.app.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,10 +50,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.evwlite.app.data.EvwRepository
+import com.evwlite.app.model.EventSummary
 import com.evwlite.app.model.Matchup
 import com.evwlite.app.model.PortalCatalog
 import com.evwlite.app.model.PortalSection
@@ -60,19 +65,32 @@ import kotlinx.coroutines.delay
 
 internal enum class TileStatus { LIVE, UPCOMING, REPLAY }
 
-private val LIVE_WORD_RE = Regex("""(?i)\b(live now|en direct|live|direct)\b""")
+internal val LIVE_WORD_RE = Regex("""(?i)\b(live now|en direct|live|direct)\b""")
 
 internal fun portalTileStatus(tile: PortalTile): TileStatus = when {
-    tile.duration.isNotEmpty() -> TileStatus.REPLAY
+    tile.status.lowercase().trim() == "live" -> TileStatus.LIVE
+    tile.status.lowercase().trim() == "upcoming" -> TileStatus.UPCOMING
+    tile.status.lowercase().trim() == "replay" -> TileStatus.REPLAY
     LIVE_WORD_RE.containsMatchIn(tile.subtitle) || LIVE_WORD_RE.containsMatchIn(tile.title) -> TileStatus.LIVE
+    tile.duration.isNotEmpty() -> TileStatus.REPLAY
     else -> TileStatus.UPCOMING
 }
 
-/** DIRECT first, then À VENIR, otherwise the latest replay (first in portal order). */
-internal fun pickFeaturedTile(sections: List<PortalSection>): PortalTile? {
+internal fun hoistTilesByStatus(tiles: List<PortalTile>, statusMap: Map<PortalTile, TileStatus> = emptyMap()): List<PortalTile> {
+    return tiles.sortedBy {
+        when (statusMap[it] ?: portalTileStatus(it)) {
+            TileStatus.LIVE -> 0
+            TileStatus.UPCOMING -> 1
+            TileStatus.REPLAY -> 2
+        }
+    }
+}
+
+internal fun pickFeaturedTile(sections: List<PortalSection>, statusMap: Map<PortalTile, TileStatus> = emptyMap()): PortalTile? {
     val all = sections.flatMap { it.tiles }
-    return all.firstOrNull { portalTileStatus(it) == TileStatus.LIVE }
-        ?: all.firstOrNull { portalTileStatus(it) == TileStatus.UPCOMING }
+    val statuses = all.map { it to (statusMap[it] ?: portalTileStatus(it)) }
+    return statuses.firstOrNull { it.second == TileStatus.LIVE }?.first
+        ?: statuses.firstOrNull { it.second == TileStatus.UPCOMING }?.first
         ?: all.firstOrNull()
 }
 
@@ -98,8 +116,6 @@ internal fun NativeCatalogOverlay(
     onOpenAccount: () -> Unit,
     listState: LazyListState = rememberLazyListState()
 ) {
-    val fightCard by vm.selectedEventDetail.collectAsState()
-    val fightCardLoading by vm.eventDetailLoading.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     var debouncedQuery by remember { mutableStateOf(query) }
     LaunchedEffect(query) {
@@ -111,12 +127,14 @@ internal fun NativeCatalogOverlay(
         }
     }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
-    var zoomedMatchup by remember { mutableStateOf<Matchup?>(null) }
 
+    val statusByTile = remember(catalog.sections) {
+        catalog.sections.flatMap { it.tiles }.associateWith(::portalTileStatus)
+    }
     val trimmedQuery = debouncedQuery.trim()
-    val filteredSections = remember(catalog.sections, trimmedQuery) {
+    val filteredSections = remember(catalog.sections, trimmedQuery, statusByTile) {
         catalog.sections.mapNotNull { sec ->
-            val tiles = if (trimmedQuery.isEmpty()) {
+            val matched = if (trimmedQuery.isEmpty()) {
                 sec.tiles
             } else {
                 sec.tiles.filter {
@@ -124,20 +142,24 @@ internal fun NativeCatalogOverlay(
                         it.subtitle.contains(trimmedQuery, ignoreCase = true)
                 }
             }
-            if (tiles.isNotEmpty()) FilteredCatalogSection(sec, tiles) else null
+            val hoisted = hoistTilesByStatus(matched, statusByTile)
+            if (hoisted.isNotEmpty()) FilteredCatalogSection(sec, hoisted) else null
         }
     }
     val keyedSections = remember(filteredSections) {
-        val titleCounts = mutableMapOf<String, Int>()
+        val used = mutableSetOf<String>()
         filteredSections.map { entry ->
-            val title = entry.section.title
-            val seen = titleCounts.getOrDefault(title, 0)
-            titleCounts[title] = seen + 1
-            val stableKey = if (seen == 0) "sec_$title" else "sec_${title}#$seen"
-            stableKey to entry
+            val base = "sec_${entry.section.title}"
+            var key = base
+            var n = 2
+            while (!used.add(key)) {
+                key = "${base}_$n"
+                n++
+            }
+            key to entry
         }
     }
-    val featured = remember(catalog.sections) { pickFeaturedTile(catalog.sections) }
+    val featured = remember(catalog.sections, statusByTile) { pickFeaturedTile(catalog.sections, statusByTile) }
     val isSearching = trimmedQuery.isNotEmpty()
 
     Column(
@@ -157,11 +179,13 @@ internal fun NativeCatalogOverlay(
                 searchOpen = !searchOpen
                 if (!searchOpen) query = ""
             }) {
-                Icon(
-                    imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                    contentDescription = if (searchOpen) "Fermer la recherche" else "Rechercher",
-                    tint = if (searchOpen) EvwColors.Text else EvwColors.TextSecondary
-                )
+                AnimatedContent(targetState = searchOpen, label = "search_icon") { open ->
+                    Icon(
+                        imageVector = if (open) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = if (open) "Fermer la recherche" else "Rechercher",
+                        tint = if (open) EvwColors.Text else EvwColors.TextSecondary
+                    )
+                }
             }
             IconButton(onClick = onRefresh) {
                 Icon(Icons.Rounded.Refresh, contentDescription = "Actualiser le catalogue", tint = EvwColors.TextSecondary)
@@ -194,25 +218,25 @@ internal fun NativeCatalogOverlay(
         ) {
             if (!isSearching) {
                 item(key = "hero", contentType = "hero") {
-                    when {
-                        featured != null -> HomeHero(
-                            tile = featured,
-                            fightCard = fightCard,
-                            repo = repo,
-                            onPlay = { onPlayTile(featured) },
-                            onOpenFightCard = onOpenFightCard
-                        )
-                        catalog.loading -> HeroSkeleton()
-                        else -> Box(Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
-                            EvwStateCard(
-                                icon = AppIcons.CloudOff,
-                                title = "Catalogue indisponible",
-                                message = "Aucun PPV ni replay n'a pu être chargé pour le moment.",
-                                actionLabel = "Actualiser",
-                                onAction = onRefresh
-                            )
-                        }
-                    }
+                    HeroSlot(
+                        featured = featured,
+                        featuredStatus = featured?.let { statusByTile[it] },
+                        loading = catalog.loading,
+                        vm = vm,
+                        repo = repo,
+                        listState = listState,
+                        onPlay = onPlayTile,
+                        onOpenFightCard = onOpenFightCard,
+                        onRefresh = onRefresh
+                    )
+                }
+
+                item(key = "upcoming_spotlight", contentType = "upcoming_spotlight") {
+                    UpcomingHeroSpotlightSlot(
+                        vm = vm,
+                        repo = repo,
+                        onClick = onOpenFightCard
+                    )
                 }
 
                 if (catalog.authKnown && !catalog.loggedIn) {
@@ -222,12 +246,10 @@ internal fun NativeCatalogOverlay(
                 }
 
                 item(key = "fight_card_row", contentType = "fight_card_row") {
-                    FightCardRow(
-                        detail = fightCard,
-                        loading = fightCardLoading,
+                    FightCardRowSlot(
+                        vm = vm,
                         repo = repo,
-                        onSeeAll = onOpenFightCard,
-                        onPosterClick = { zoomedMatchup = it }
+                        onSeeAll = onOpenFightCard
                     )
                 }
             }
@@ -251,7 +273,13 @@ internal fun NativeCatalogOverlay(
                 key = { it.first },
                 contentType = { "portal_section" }
             ) { (_, entry) ->
-                PortalSectionRow(entry = entry, fightCard = fightCard, repo = repo, onPlayTile = onPlayTile)
+                PortalSectionRowSlot(
+                    entry = entry,
+                    statusByTile = statusByTile,
+                    vm = vm,
+                    repo = repo,
+                    onPlayTile = onPlayTile
+                )
             }
 
             if (!isSearching && catalog.sections.isEmpty() && catalog.loading) {
@@ -259,10 +287,155 @@ internal fun NativeCatalogOverlay(
             }
         }
     }
+}
 
+@Composable
+private fun HeroSlot(
+    featured: PortalTile?,
+    featuredStatus: TileStatus?,
+    loading: Boolean,
+    vm: EvwViewModel,
+    repo: EvwRepository,
+    listState: LazyListState,
+    onPlay: (PortalTile) -> Unit,
+    onOpenFightCard: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    val fightCard by vm.selectedEventDetail.collectAsState()
+    when {
+        featured != null -> HomeHero(
+            tile = featured,
+            fightCard = fightCard,
+            repo = repo,
+            onPlay = { onPlay(featured) },
+            onOpenFightCard = onOpenFightCard,
+            status = featuredStatus,
+            scrollOffsetProvider = {
+                if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 10000f
+            }
+        )
+        loading -> HeroSkeleton()
+        else -> Box(Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
+            EvwStateCard(
+                icon = AppIcons.CloudOff,
+                title = "Catalogue indisponible",
+                message = "Aucun PPV ni replay n'a pu être chargé pour le moment.",
+                actionLabel = "Actualiser",
+                onAction = onRefresh
+            )
+        }
+    }
+}
+
+@Composable
+private fun UpcomingHeroSpotlightSlot(
+    vm: EvwViewModel,
+    repo: EvwRepository,
+    onClick: () -> Unit
+) {
+    val upcoming by vm.upcomingHeroEvent.collectAsState()
+    val event = upcoming ?: return
+    UpcomingHeroSpotlightCard(event = event, repo = repo, onClick = onClick)
+}
+
+@Composable
+private fun UpcomingHeroSpotlightCard(
+    event: EventSummary,
+    repo: EvwRepository,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .padding(horizontal = 16.dp)
+            .fillMaxWidth()
+            .clip(EvwCardShape)
+            .background(EvwColors.SurfaceElevated)
+            .border(1.dp, EvwSpecularBorderGradient, EvwCardShape)
+            .evwPressClickable(pressedScale = 0.98f, haptic = true, onClick = onClick)
+            .padding(10.dp)
+    ) {
+        if (event.bannerUrl.isNotBlank()) {
+            EvwAsyncImage(
+                url = event.bannerUrl,
+                contentDescription = event.title,
+                repo = repo,
+                maxDim = 320,
+                showMonogram = true,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .width(96.dp)
+                    .aspectRatio(16f / 10f)
+                    .clip(EvwBadgeShape)
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                EvwStatusBadge(EvwEventStatus.UPCOMING)
+                Text(
+                    text = "PROCHAIN ÉVÉNEMENT",
+                    style = EvwBadgeTextStyle.copy(fontSize = 10.sp),
+                    color = EvwColors.Gold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = if (event.location.isNotBlank()) "${event.title} • ${event.location}" else event.title,
+                color = EvwColors.Text,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (event.startTimeUtcMs > 0L) {
+                EvwCountdownPill(startTimeUtcMs = event.startTimeUtcMs)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FightCardRowSlot(
+    vm: EvwViewModel,
+    repo: EvwRepository,
+    onSeeAll: () -> Unit
+) {
+    val fightCard by vm.selectedEventDetail.collectAsState()
+    val fightCardLoading by vm.eventDetailLoading.collectAsState()
+    var zoomedMatchup by remember { mutableStateOf<Matchup?>(null) }
+    FightCardRow(
+        detail = fightCard,
+        loading = fightCardLoading,
+        repo = repo,
+        onSeeAll = onSeeAll,
+        onPosterClick = { zoomedMatchup = it }
+    )
     zoomedMatchup?.let { mu ->
         MatchupZoomDialog(matchup = mu, repo = repo, onDismiss = { zoomedMatchup = null })
     }
+}
+
+@Composable
+private fun PortalSectionRowSlot(
+    entry: FilteredCatalogSection,
+    statusByTile: Map<PortalTile, TileStatus>,
+    vm: EvwViewModel,
+    repo: EvwRepository,
+    onPlayTile: (PortalTile) -> Unit
+) {
+    val fightCard by vm.selectedEventDetail.collectAsState()
+    PortalSectionRow(
+        entry = entry,
+        fightCard = fightCard,
+        repo = repo,
+        onPlayTile = onPlayTile,
+        statusByTile = statusByTile
+    )
 }
 
 @Composable
@@ -305,18 +478,27 @@ private fun AccountChip(loggedIn: Boolean, authKnown: Boolean, onClick: () -> Un
 }
 
 @Composable
-internal fun TileStatusBadge(tile: PortalTile, modifier: Modifier = Modifier, showReplay: Boolean = false) {
-    when (portalTileStatus(tile)) {
+internal fun TileStatusBadge(
+    tile: PortalTile,
+    modifier: Modifier = Modifier,
+    showReplay: Boolean = false,
+    status: TileStatus? = null
+) {
+    when (status ?: portalTileStatus(tile)) {
         TileStatus.LIVE -> EvwLiveBadge(modifier)
         TileStatus.UPCOMING -> EvwUpcomingBadge(modifier)
         TileStatus.REPLAY -> if (showReplay) {
-            EvwBadge(
-                text = "Replay · ${tile.duration}",
-                container = Color.Black.copy(alpha = 0.72f),
-                content = Color.White,
-                border = Color.White.copy(alpha = 0.18f),
-                modifier = modifier
-            )
+            if (tile.duration.isNotEmpty()) {
+                EvwBadge(
+                    text = "Replay · ${tile.duration}",
+                    container = Color.Black.copy(alpha = 0.72f),
+                    content = Color.White,
+                    border = Color.White.copy(alpha = 0.18f),
+                    modifier = modifier
+                )
+            } else {
+                EvwStatusBadge(EvwEventStatus.REPLAY, modifier)
+            }
         }
     }
 }

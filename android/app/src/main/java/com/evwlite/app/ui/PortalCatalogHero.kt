@@ -1,5 +1,6 @@
 package com.evwlite.app.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,8 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -38,9 +39,9 @@ import com.evwlite.app.model.portalTileTier
 
 private val HeroScrimBrush = Brush.verticalGradient(
     colorStops = arrayOf(
-        0.0f to Color(0x6606080C),
-        0.30f to Color.Transparent,
-        0.62f to EvwColors.Bg.copy(alpha = 0.55f),
+        0.0f to Color.Transparent,
+        0.32f to Color.Transparent,
+        0.72f to EvwColors.Bg.copy(alpha = 0.72f),
         1.0f to EvwColors.Bg
     )
 )
@@ -51,37 +52,45 @@ internal fun HomeHero(
     fightCard: EventDetail?,
     repo: EvwRepository,
     onPlay: () -> Unit,
-    onOpenFightCard: () -> Unit
+    onOpenFightCard: () -> Unit,
+    status: TileStatus? = null,
+    scrollOffsetProvider: () -> Float = { 0f }
 ) {
-    val cleanSub = remember(tile.subtitle) { cleanDateSubtitle(tile.subtitle) }
-    val status = remember(tile.duration, tile.title, tile.subtitle) { portalTileStatus(tile) }
-    val tileTier = remember(tile.title) { portalTileTier(tile.title) }
-    val included = remember(tile.title, fightCard) { includedMatchupsForTile(tile.title, fightCard) }
-    val includedText = remember(included) {
-        included?.let { (tier, list) ->
-            buildAnnotatedString {
-                withStyle(SpanStyle(color = tierAccentColor(tier), fontWeight = FontWeight.ExtraBold)) {
-                    append("Inclut ${matchupCountLabel(list.size)} : ")
+    val scrollOffset = scrollOffsetProvider()
+    AnimatedContent(
+        targetState = tile,
+        contentKey = { "${it.title}|${it.thumbnailUrl}" },
+        label = "hero_swap"
+    ) { heroTile ->
+        val effectiveStatus = if (heroTile == tile && status != null) status else portalTileStatus(heroTile)
+        val cleanSub = remember(heroTile.subtitle) { cleanDateSubtitle(heroTile.subtitle) }
+        val tileTier = remember(heroTile.title) { portalTileTier(heroTile.title) }
+        val included = remember(heroTile.title, fightCard) { includedMatchupsForTile(heroTile.title, fightCard) }
+        val includedText = remember(included) {
+            included?.let { (tier, list) ->
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = tierAccentColor(tier), fontWeight = FontWeight.ExtraBold)) {
+                        append("Inclut ${matchupCountLabel(list.size)} : ")
+                    }
+                    append(list.joinToString(" · ") { it.title })
                 }
-                append(list.joinToString(" · ") { it.title })
             }
         }
-    }
 
-    // Custom single-pass layout overlaps content onto the bottom 64dp of the 16:9 image
-    // without triggering BoxWithConstraints subcomposition.
-    Layout(
-        modifier = Modifier.fillMaxWidth(),
-        content = {
+        Column(modifier = Modifier.fillMaxWidth().background(EvwColors.Bg)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
-                    .evwPressClickable(pressedScale = 0.99f, onClick = onPlay)
+                    .graphicsLayer {
+                        translationY = scrollOffset * 0.25f
+                        alpha = (1f - scrollOffset / 900f).coerceIn(0.65f, 1f)
+                    }
+                    .evwPressClickable(pressedScale = 0.97f, haptic = true, onClick = onPlay)
             ) {
                 EvwAsyncImage(
-                    url = tile.thumbnailUrl,
-                    contentDescription = tile.title,
+                    url = heroTile.thumbnailUrl,
+                    contentDescription = heroTile.title,
                     repo = repo,
                     maxDim = 1080,
                     showMonogram = true,
@@ -89,22 +98,24 @@ internal fun HomeHero(
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(Modifier.fillMaxSize().background(HeroScrimBrush))
-                if (tile.progress > 0f) {
-                    EvwFlushProgressBar(progress = tile.progress, modifier = Modifier.align(Alignment.BottomStart))
+                if (heroTile.progress > 0f) {
+                    EvwFlushProgressBar(progress = heroTile.progress, modifier = Modifier.align(Alignment.BottomStart))
                 }
             }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(EvwColors.Bg)
                     .padding(horizontal = 16.dp)
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TileStatusBadge(tile = tile, showReplay = true)
+                    TileStatusBadge(tile = heroTile, status = effectiveStatus, showReplay = true)
                     tileTier?.let { EvwTierBadge(it) }
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = tile.title,
+                    text = heroTile.title,
                     style = EvwHeroTitleStyle,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -134,15 +145,15 @@ internal fun HomeHero(
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     val ctaLabel = when {
-                        status == TileStatus.UPCOMING -> "Voir l'événement"
-                        status == TileStatus.REPLAY && tile.progress > 0.02f -> "Reprendre"
+                        effectiveStatus == TileStatus.UPCOMING -> "Voir l'événement"
+                        effectiveStatus == TileStatus.REPLAY && heroTile.progress > 0.02f -> "Reprendre"
                         else -> "Regarder"
                     }
                     EvwPrimaryButton(
                         text = ctaLabel,
                         icon = Icons.Rounded.PlayArrow,
                         onClick = onPlay,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1.35f)
                     )
                     EvwGlassButton(
                         text = "Combats",
@@ -151,17 +162,8 @@ internal fun HomeHero(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                Spacer(Modifier.height(6.dp))
             }
-        }
-    ) { measurables, constraints ->
-        val overlapPx = 64.dp.roundToPx()
-        val imagePlaceable = measurables[0].measure(constraints.copy(minHeight = 0))
-        val contentPlaceable = measurables[1].measure(constraints.copy(minHeight = 0))
-        val contentTop = (imagePlaceable.height - overlapPx).coerceAtLeast(0)
-        val totalHeight = maxOf(imagePlaceable.height, contentTop + contentPlaceable.height)
-        layout(constraints.maxWidth, totalHeight) {
-            imagePlaceable.placeRelative(0, 0)
-            contentPlaceable.placeRelative(0, contentTop)
         }
     }
 }

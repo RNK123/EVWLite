@@ -2,6 +2,7 @@ package com.evwlite.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,8 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,6 +56,20 @@ private val PosterTopScrim = Brush.verticalGradient(
     )
 )
 
+/** Deduplicates semantic keys so repeated posters/tiles remain uniquely keyed without raw indices. */
+private fun dedupeKeys(rawKeys: List<String>): List<String> {
+    val used = mutableSetOf<String>()
+    return rawKeys.map { base ->
+        var key = base
+        var suffix = 1
+        while (!used.add(key)) {
+            key = "$base#$suffix"
+            suffix++
+        }
+        key
+    }
+}
+
 @Composable
 internal fun FightCardRow(
     detail: EventDetail?,
@@ -68,6 +82,8 @@ internal fun FightCardRow(
         val d = detail ?: return@remember null
         listOf(d.title, cleanDateSubtitle(d.dateLine)).filter { it.isNotBlank() }.joinToString(" · ")
     }
+    val rowState = rememberLazyListState()
+    val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = rowState)
     Column(modifier = Modifier.fillMaxWidth()) {
         EvwSectionTitle(
             title = "Carte des combats",
@@ -81,6 +97,8 @@ internal fun FightCardRow(
         if (matchups.isEmpty()) {
             if (loading || detail == null) {
                 LazyRow(
+                    state = rowState,
+                    flingBehavior = snapFlingBehavior,
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     userScrollEnabled = false
@@ -97,24 +115,32 @@ internal fun FightCardRow(
                 )
             }
         } else {
-            val groups = remember(matchups) { matchups.groupBy { it.tier }.toList() }
+            val groups = remember(matchups) {
+                matchups.groupBy { it.tier }.toList().map { (tier, list) ->
+                    val keys = dedupeKeys(list.map { mu -> "mu_${mu.imageUrl.ifEmpty { mu.title }}" })
+                    Triple(tier, list, keys)
+                }
+            }
             LazyRow(
+                state = rowState,
+                flingBehavior = snapFlingBehavior,
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                groups.forEachIndexed { gIdx, (tier, list) ->
-                    item(key = "tiersep_${detail?.id}_${gIdx}_${tier.name}", contentType = "tier_sep") {
+                groups.forEach { (tier, list, keys) ->
+                    item(key = "tiersep_${detail?.id}_${tier.name}", contentType = "tier_sep") {
                         TierSeparatorCard(tier = tier, count = list.size, onClick = onSeeAll)
                     }
-                    itemsIndexed(
-                        items = list,
-                        key = { idx, mu -> "mu_${detail?.id}_${gIdx}_${idx}_${mu.imageUrl}" },
-                        contentType = { _, _ -> "matchup_poster" }
-                    ) { _, mu ->
+                    items(
+                        count = list.size,
+                        key = { keys[it] },
+                        contentType = { "matchup_poster" }
+                    ) { idx ->
+                        val mu = list[idx]
                         Column(
                             modifier = Modifier
                                 .width(128.dp)
-                                .evwPressClickable { onPosterClick(mu) }
+                                .evwPressClickable(haptic = true) { onPosterClick(mu) }
                         ) {
                             Box(
                                 modifier = Modifier
@@ -164,12 +190,12 @@ private fun TierSeparatorCard(tier: MatchTier, count: Int, onClick: () -> Unit) 
     Column(
         verticalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier
-            .width(124.dp)
-            .height(160.dp)
+            .width(128.dp)
+            .aspectRatio(0.8f)
             .clip(EvwCardShape)
             .background(tierBrush)
             .border(1.dp, tierAccentColor(tier).copy(alpha = 0.45f), EvwCardShape)
-            .evwPressClickable(onClick = onClick)
+            .evwPressClickable(haptic = true, onClick = onClick)
             .padding(10.dp)
     ) {
         EvwTierBadge(tier)
@@ -196,8 +222,14 @@ internal fun PortalSectionRow(
     entry: FilteredCatalogSection,
     fightCard: EventDetail?,
     repo: EvwRepository,
-    onPlayTile: (PortalTile) -> Unit
+    onPlayTile: (PortalTile) -> Unit,
+    statusByTile: Map<PortalTile, TileStatus> = emptyMap()
 ) {
+    val rowState = rememberLazyListState()
+    val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = rowState)
+    val tileKeys = remember(entry.tiles) {
+        dedupeKeys(entry.tiles.map { "${it.title}|${it.subtitle}|${it.thumbnailUrl}" })
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         EvwSectionTitle(
             title = entry.section.title,
@@ -206,15 +238,24 @@ internal fun PortalSectionRow(
         )
         Spacer(Modifier.height(10.dp))
         LazyRow(
+            state = rowState,
+            flingBehavior = snapFlingBehavior,
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(
-                items = entry.tiles,
-                key = { "t_${it.sectionIdx}_${it.tileIdx}_${it.title}" },
+                count = entry.tiles.size,
+                key = { tileKeys[it] },
                 contentType = { "portal_tile" }
-            ) { tile ->
-                PortalTileCard(tile = tile, fightCard = fightCard, repo = repo, onClick = { onPlayTile(tile) })
+            ) { idx ->
+                val tile = entry.tiles[idx]
+                PortalTileCard(
+                    tile = tile,
+                    status = statusByTile[tile],
+                    fightCard = fightCard,
+                    repo = repo,
+                    onClick = { onPlayTile(tile) }
+                )
             }
         }
     }
@@ -223,22 +264,23 @@ internal fun PortalSectionRow(
 @Composable
 private fun PortalTileCard(
     tile: PortalTile,
+    status: TileStatus?,
     fightCard: EventDetail?,
     repo: EvwRepository,
     onClick: () -> Unit
 ) {
     val cleanSub = remember(tile.subtitle) { cleanDateSubtitle(tile.subtitle) }
-    val status = remember(tile.duration, tile.title, tile.subtitle) { portalTileStatus(tile) }
+    val effectiveStatus = status ?: portalTileStatus(tile)
     val tileTier = remember(tile.title) { portalTileTier(tile.title) }
     val included = remember(tile.title, fightCard) { includedMatchupsForTile(tile.title, fightCard) }
-    val cardBorderColor = if (status == TileStatus.LIVE) EvwColors.West.copy(alpha = 0.55f) else EvwColors.Border
+    val cardBorderColor = if (effectiveStatus == TileStatus.LIVE) EvwColors.West.copy(alpha = 0.55f) else EvwColors.Border
     Column(
         modifier = Modifier
             .width(236.dp)
             .clip(EvwCardShape)
             .background(EvwColors.Surface)
             .border(1.dp, cardBorderColor, EvwCardShape)
-            .evwPressClickable(onClick = onClick)
+            .evwPressClickable(haptic = true, onClick = onClick)
     ) {
         Box(
             modifier = Modifier
@@ -255,6 +297,12 @@ private fun PortalTileCard(
                 modifier = Modifier.fillMaxSize()
             )
             Box(Modifier.fillMaxSize().background(TileBottomScrim))
+            TileStatusBadge(
+                tile = tile,
+                status = effectiveStatus,
+                modifier = Modifier.align(Alignment.TopStart).padding(7.dp),
+                showReplay = true
+            )
             if (tile.duration.isNotEmpty()) {
                 Text(
                     text = tile.duration,
@@ -268,8 +316,6 @@ private fun PortalTileCard(
                         .background(Color.Black.copy(alpha = 0.80f))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
-            } else {
-                TileStatusBadge(tile = tile, modifier = Modifier.align(Alignment.TopStart).padding(7.dp))
             }
             if (tileTier != null) {
                 EvwTierBadge(tileTier, modifier = Modifier.align(Alignment.TopEnd).padding(7.dp))

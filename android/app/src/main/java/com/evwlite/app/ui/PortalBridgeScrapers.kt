@@ -119,6 +119,25 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
     return e ? e.v : null;
   }
 
+  const LIVE_STATUS_RE = /\b(live now|en direct|watch live|live|direct)\b/i;
+  const UPCOMING_STATUS_RE = /\b(upcoming|à venir|a venir|coming soon|starts in|pre-?order|bientôt|bientot)\b/i;
+
+  function inferTileStatus(btn, title, subtitle, duration) {
+    const attrStatus = (btn.getAttribute('data-status') || btn.getAttribute('data-event-status') || '').trim().toLowerCase();
+    if (attrStatus === 'live' || attrStatus === 'upcoming' || attrStatus === 'replay') return attrStatus;
+    const badgeTexts = [];
+    btn.querySelectorAll('.inner-tile .absolute, [class*="live"], [class*="upcoming"], [class*="replay"], [class*="badge"]').forEach(el => {
+      const txt = (el.textContent || '').trim();
+      if (txt && txt.length <= 40) badgeTexts.push(txt);
+    });
+    const badgeJoined = badgeTexts.join(' ');
+    const fullText = title + ' ' + subtitle + ' ' + badgeJoined;
+    if (LIVE_STATUS_RE.test(badgeJoined) || LIVE_STATUS_RE.test(title) || LIVE_STATUS_RE.test(subtitle)) return 'live';
+    if (UPCOMING_STATUS_RE.test(badgeJoined) || UPCOMING_STATUS_RE.test(fullText)) return 'upcoming';
+    if (duration) return 'replay';
+    return 'upcoming';
+  }
+
   function scrapeCatalog() {
     if (!document.body || document.body.classList.contains('evwlite-player-only')) {
       return { loggedIn: false, authKnown: false, hasSignInModal: false, loading: false, sections: [] };
@@ -156,15 +175,17 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
           progress = Math.max(0, Math.min(1, parseFloat(pBar.style.width) / 100));
         }
         const title = tEl ? tEl.textContent.trim() : '';
+        const subtitle = pEl ? pEl.textContent.trim() : '';
         if (title) {
           tiles.push({
             sectionIdx: sIdx,
             tileIdx: tIdx,
             title: title,
-            subtitle: pEl ? pEl.textContent.trim() : '',
+            subtitle: subtitle,
             duration: duration,
             thumbnailUrl: thumb,
-            progress: isFinite(progress) ? progress : 0
+            progress: isFinite(progress) ? progress : 0,
+            status: inferTileStatus(btn, title, subtitle, duration)
           });
         }
       });
@@ -172,6 +193,39 @@ internal const val PORTAL_BRIDGE_SCRAPERS_JS = """
         sections.push({ title: secTitle, tiles: tiles });
       }
     });
+    if (sections.length === 0) {
+      const heroContainers = Array.from(document.querySelectorAll('section[class*="hero"], div[class*="hero-banner"], div[class*="upcoming"], [data-testid*="hero"]'));
+      const fallbackTiles = [];
+      heroContainers.forEach((box, idx) => {
+        const btn = box.querySelector('button.schedule-tile, a[href*="/event"], button');
+        if (!btn) return;
+        const hEl = box.querySelector('h1, h2, h3');
+        const pEl = box.querySelector('p');
+        const img = box.querySelector('img');
+        if (img && img.loading === 'lazy' && !img.dataset.evwEager) {
+          img.dataset.evwEager = '1';
+          img.loading = 'eager';
+        }
+        const title = hEl ? hEl.textContent.trim() : '';
+        const subtitle = pEl ? pEl.textContent.trim() : '';
+        const thumb = img ? (img.currentSrc || img.src || img.getAttribute('data-src') || '') : '';
+        if (title && (thumb || btn)) {
+          fallbackTiles.push({
+            sectionIdx: 0,
+            tileIdx: idx,
+            title: title,
+            subtitle: subtitle,
+            duration: '',
+            thumbnailUrl: thumb,
+            progress: 0,
+            status: inferTileStatus(btn, title, subtitle, '')
+          });
+        }
+      });
+      if (fallbackTiles.length > 0) {
+        sections.push({ title: 'À la une', tiles: fallbackTiles });
+      }
+    }
     return {
       loggedIn: loggedIn,
       authKnown: authKnown,
