@@ -105,7 +105,7 @@ add_executable(evwlite_portal_bridge_tests
     tests/test_portal_bridge.cpp
 )
 target_include_directories(evwlite_portal_bridge_tests PRIVATE src)
-target_link_libraries(evwlite_portal_bridge_tests PRIVATE evwlite_core)
+target_link_libraries(evwlite_portal_bridge_tests PRIVATE evwlite_core Qt6::Widgets)
 add_test(NAME EvwLitePortalBridgeAndFormattersTest COMMAND evwlite_portal_bridge_tests)
 
 add_executable(evwlite_diagnostics_tests

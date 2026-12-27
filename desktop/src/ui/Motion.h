@@ -20,6 +20,7 @@
 #include <QPainterPath>
 #include <QPointer>
 #include <QScreen>
+#include <QSizePolicy>
 #include <QString>
 #include <QTimer>
 #include <QWidget>
@@ -61,9 +62,15 @@ public:
         t->setTimerType(Qt::CoarseTimer);
         t->setInterval(refreshIntervalMs(this));
         connect(t, &QTimer::timeout, this, [this, t]() {
-            if (!isWidgetActive(this)) { t->stop(); return; }
-            m_phase += m_step;
-            if (m_phase >= 1.0) m_phase -= 1.0;
+            if (!isWidgetActive(this)) { t->stop(); m_haveLast = false; return; }
+            const qint64 ns = m_clock.isValid() ? m_clock.nsecsElapsed() : 0;
+            const double dt = m_haveLast
+                ? std::clamp((ns - m_lastNs) / 1e9, 0.001, 0.1)
+                : 0.0;
+            m_lastNs = ns;
+            m_haveLast = true;
+            m_phase += kCyclesPerSec * dt;
+            if (m_phase >= 1.0) m_phase = std::fmod(m_phase, 1.0);
             update();
         });
         m_timer = t;
@@ -75,11 +82,14 @@ public:
 protected:
     void showEvent(QShowEvent* e) override {
         QWidget::showEvent(e);
+        m_clock.restart();
+        m_haveLast = false;
         syncTimer();
     }
     void hideEvent(QHideEvent* e) override {
         QWidget::hideEvent(e);
         if (m_timer) m_timer->stop(); // zero idle CPU
+        m_haveLast = false;
     }
     void changeEvent(QEvent* e) override {
         QWidget::changeEvent(e);
@@ -133,13 +143,24 @@ private:
         if (!m_timer) return;
         const int iv = refreshIntervalMs(this);
         if (m_timer->interval() != iv) m_timer->setInterval(iv);
-        if (isWidgetActive(this)) m_timer->start();
-        else m_timer->stop();
+        if (isWidgetActive(this)) {
+            if (!m_timer->isActive()) {
+                m_clock.restart();
+                m_haveLast = false;
+                m_timer->start();
+            }
+        } else {
+            m_timer->stop();
+            m_haveLast = false;
+        }
     }
 
+    static constexpr double kCyclesPerSec = 60.0 / 96.0;
     QTimer* m_timer = nullptr;
+    QElapsedTimer m_clock;
+    bool m_haveLast = false;
+    qint64 m_lastNs = 0;
     qreal m_phase = 0.0;
-    qreal m_step = 1.0 / 96.0;
     qreal m_radius = 14.0;
     int m_cycles = 2;
 };
@@ -152,6 +173,7 @@ public:
         : QWidget(parent) {
         setAttribute(Qt::WA_TransparentForMouseEvents, true);
         setFixedHeight(22);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         QFont f = font();
         f.setBold(true);
         f.setLetterSpacing(QFont::PercentageSpacing, 105);
@@ -160,17 +182,43 @@ public:
         t->setTimerType(Qt::CoarseTimer);
         t->setInterval(refreshIntervalMs(this));
         connect(t, &QTimer::timeout, this, [this, t]() {
-            if (!isWidgetActive(this)) { t->stop(); return; }
-            m_phase += m_step;
-            if (m_phase >= 1.0) m_phase -= 1.0;
+            if (!isWidgetActive(this)) { t->stop(); m_haveLast = false; return; }
+            const qint64 ns = m_clock.isValid() ? m_clock.nsecsElapsed() : 0;
+            const double dt = m_haveLast
+                ? std::clamp((ns - m_lastNs) / 1e9, 0.001, 0.1)
+                : 0.0;
+            m_lastNs = ns;
+            m_haveLast = true;
+            m_phase += kCyclesPerSec * dt;
+            if (m_phase >= 1.0) m_phase = std::fmod(m_phase, 1.0);
             update();
         });
         m_timer = t;
     }
 
+    QSize sizeHint() const override {
+        const qreal dotR = std::max(3.0, 22.0 * 0.17);
+        const int textW = fontMetrics().horizontalAdvance(QStringLiteral("LIVE"));
+        const int w = static_cast<int>(std::ceil(dotR * 4.0 + textW + dotR * 2.5)) + 6;
+        return QSize(std::max(56, w), 22);
+    }
+
+    QSize minimumSizeHint() const override {
+        return sizeHint();
+    }
+
 protected:
-    void showEvent(QShowEvent* e) override { QWidget::showEvent(e); syncTimer(); }
-    void hideEvent(QHideEvent* e) override { QWidget::hideEvent(e); if (m_timer) m_timer->stop(); }
+    void showEvent(QShowEvent* e) override {
+        QWidget::showEvent(e);
+        m_clock.restart();
+        m_haveLast = false;
+        syncTimer();
+    }
+    void hideEvent(QHideEvent* e) override {
+        QWidget::hideEvent(e);
+        if (m_timer) m_timer->stop();
+        m_haveLast = false;
+    }
     void changeEvent(QEvent* e) override {
         QWidget::changeEvent(e);
         if (e->type() == QEvent::WindowActivate || e->type() == QEvent::WindowDeactivate ||
@@ -202,7 +250,7 @@ protected:
         p.drawEllipse(c, dotR, dotR);
 
         p.setPen(pal::text());
-        p.drawText(QRectF(dotR * 4.0, 0.0, std::max(0.0, width() - dotR * 5.0), h),
+        p.drawText(QRectF(dotR * 4.0, 0.0, std::max(0.0, width() - dotR * 4.0 - 4.0), h),
                    Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("LIVE"));
     }
 
@@ -211,12 +259,24 @@ private:
         if (!m_timer) return;
         const int iv = refreshIntervalMs(this);
         if (m_timer->interval() != iv) m_timer->setInterval(iv);
-        if (isWidgetActive(this)) m_timer->start(); else m_timer->stop();
+        if (isWidgetActive(this)) {
+            if (!m_timer->isActive()) {
+                m_clock.restart();
+                m_haveLast = false;
+                m_timer->start();
+            }
+        } else {
+            m_timer->stop();
+            m_haveLast = false;
+        }
     }
 
+    static constexpr double kCyclesPerSec = 1.0;
     QTimer* m_timer = nullptr;
+    QElapsedTimer m_clock;
+    bool m_haveLast = false;
+    qint64 m_lastNs = 0;
     qreal m_phase = 0.0;
-    qreal m_step = 1.0 / 60.0;
 };
 
 // ── CountdownBadge ───────────────────────────────────────────────────────────
@@ -269,15 +329,23 @@ private:
 class HoverGlowFilter : public QObject {
 public:
     explicit HoverGlowFilter(QWidget* w)
-        : QObject(w), m_widget(w), m_timer(new QTimer(this)) {
+        : QObject(w), m_widget(w), m_rawWidget(w), m_timer(new QTimer(this)) {
+        m_clock.start();
         m_timer->setTimerType(Qt::PreciseTimer);
         m_timer->setInterval(refreshIntervalMs(w));
         connect(m_timer, &QTimer::timeout, this, [this]() { tick(); });
+        connect(w, &QObject::destroyed, this, [raw = m_rawWidget]() {
+            s_glows.remove(raw);
+        });
         w->installEventFilter(this);
     }
 
+    ~HoverGlowFilter() override {
+        if (m_rawWidget) s_glows.remove(m_rawWidget);
+    }
+
     static qreal glowFor(const QWidget* w) {
-        return w ? s_glows.value(const_cast<QWidget*>(w)) : 0.0;
+        return w ? s_glows.value(w) : 0.0;
     }
 
     void setSpeed(double progressPerSecond) {
@@ -290,51 +358,130 @@ protected:
         switch (e->type()) {
             case QEvent::Enter: m_goal = 1.0; ensureTimer(); return false;
             case QEvent::Leave: m_goal = 0.0; ensureTimer(); return false;
+            case QEvent::Resize:
+                if (m_overlay && m_widget) m_overlay->setGeometry(m_widget->rect());
+                return false;
             case QEvent::Hide:
                 m_goal = 0.0; m_value = 0.0;
+                if (m_rawWidget) s_glows.remove(m_rawWidget);
+                if (m_overlay) m_overlay->hide();
                 if (m_timer) m_timer->stop();
+                m_haveLast = false;
                 return false;
             default: return QObject::eventFilter(watched, e);
         }
     }
 
 private:
+    class GlowOverlay final : public QWidget {
+    public:
+        explicit GlowOverlay(QWidget* parent) : QWidget(parent) {
+            setAttribute(Qt::WA_TransparentForMouseEvents, true);
+            setAttribute(Qt::WA_NoSystemBackground, true);
+            setAttribute(Qt::WA_TranslucentBackground, true);
+            setGeometry(parent->rect());
+        }
+
+        void setGlow(qreal g) {
+            m_glow = std::clamp(g, 0.0, 1.0);
+            if (m_glow > 0.001) {
+                if (!isVisible()) {
+                    if (parentWidget()) setGeometry(parentWidget()->rect());
+                    raise();
+                    show();
+                }
+                update();
+            } else if (isVisible()) {
+                hide();
+            }
+        }
+
+    protected:
+        void paintEvent(QPaintEvent*) override {
+            if (m_glow <= 0.001 || width() < 4 || height() < 4) return;
+            QPainter p(this);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            const QRectF r = QRectF(rect()).adjusted(0.75, 0.75, -0.75, -0.75);
+            const qreal rad = std::min(12.0, std::min(r.width(), r.height()) * 0.25);
+            QLinearGradient grad(r.topLeft(), r.bottomRight());
+            grad.setColorAt(0.0, pal::withAlpha(pal::eastBright(), static_cast<int>(135 * m_glow)));
+            grad.setColorAt(0.5, pal::withAlpha(pal::borderSpecular(), static_cast<int>(90 * m_glow)));
+            grad.setColorAt(1.0, pal::withAlpha(pal::westBright(), static_cast<int>(135 * m_glow)));
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(grad, 1.25));
+            p.drawRoundedRect(r, rad, rad);
+        }
+
+    private:
+        qreal m_glow = 0.0;
+    };
+
+    void ensureOverlay() {
+        if (!m_overlay && m_widget) {
+            m_overlay = new GlowOverlay(m_widget);
+        }
+    }
+
     void ensureTimer() {
-        if (!isWidgetActive(m_widget)) { if (m_timer) m_timer->stop(); return; }
+        if (!isWidgetActive(m_widget)) {
+            if (m_timer) m_timer->stop();
+            m_haveLast = false;
+            return;
+        }
         const int iv = refreshIntervalMs(m_widget);
         if (m_timer->interval() != iv) m_timer->setInterval(iv);
-        if (!m_timer->isActive()) m_timer->start();
+        if (!m_timer->isActive()) {
+            m_clock.restart();
+            m_haveLast = false;
+            m_timer->start();
+        }
     }
 
     void tick() {
-        if (!isWidgetActive(m_widget)) { m_timer->stop(); return; }
+        if (!isWidgetActive(m_widget)) {
+            m_timer->stop();
+            m_haveLast = false;
+            return;
+        }
         const qint64 ns = m_clock.isValid() ? m_clock.nsecsElapsed() : 0;
         const double dt = m_haveLast
             ? std::clamp((ns - m_lastNs) / 1e9, 0.001, 0.05)
             : 0.016;
-        m_lastNs = ns; m_haveLast = true;
+        m_lastNs = ns;
+        m_haveLast = true;
 
         const double dir = (m_goal > m_value) ? 1.0 : -1.0;
         m_value = std::clamp(m_value + dir * m_speed * dt, 0.0, 1.0);
-        s_glows.insert(m_widget, m_value);
+        if (m_value > 0.001) {
+            s_glows.insert(m_rawWidget, m_value);
+            ensureOverlay();
+            if (m_overlay) m_overlay->setGlow(m_value);
+        } else {
+            s_glows.remove(m_rawWidget);
+            if (m_overlay) m_overlay->setGlow(0.0);
+        }
 
         if (m_widget) m_widget->update();
 
         if ((m_value <= 0.0 && m_goal <= 0.0) || (m_value >= 1.0 && m_goal >= 1.0)) {
             m_value = m_goal;
+            if (m_value <= 0.0 && m_rawWidget) s_glows.remove(m_rawWidget);
+            if (m_overlay) m_overlay->setGlow(m_value);
             m_timer->stop(); // no idle repaints
             m_haveLast = false;
         }
     }
 
     QPointer<QWidget> m_widget;
+    const QWidget* m_rawWidget = nullptr;
+    QPointer<GlowOverlay> m_overlay;
     QTimer* m_timer = nullptr;
     QElapsedTimer m_clock;
     bool m_haveLast = false;
     qint64 m_lastNs = 0;
     double m_value = 0.0;
     double m_goal = 0.0;
-    double m_speed = 4.0;
+    double m_speed = 6.25; // ~160ms full transition wall time
     inline static QHash<const QWidget*, qreal> s_glows;
 };
 

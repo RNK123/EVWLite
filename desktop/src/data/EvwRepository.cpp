@@ -231,7 +231,7 @@ void EvwRepository::fetchEventsList(bool forceRefresh) {
     // Emit the WP list, then merge the homepage hero event when available.
     // Non-blocking: the hero pass runs on the worker pool / network and falls
     // back to emitting the WP list as-is if the homepage or CSS fetch fails.
-    auto finalizeList = [this](QVector<EventSummary> events) {
+    auto finalizeList = [this, forceRefresh](QVector<EventSummary> events) {
         if (!events.isEmpty()) m_eventsMem = {QDateTime::currentMSecsSinceEpoch(), events};
         const QPointer<EvwRepository> self(this);
         const CacheStore cache = m_cache;
@@ -247,38 +247,50 @@ void EvwRepository::fetchEventsList(bool forceRefresh) {
             emit self->eventsListReady(merged, false);
             self->releaseInFlightFetch(QStringLiteral("events_list"));
         };
-        (void)QtConcurrent::run(&m_workerPool, [self, cache, deliver]() {
+        (void)QtConcurrent::run(&m_workerPool, [self, cache, deliver, forceRefresh]() {
             if (!self) return;
-            bool stale = true;
-            const QByteArray cachedHtml = cache.loadJson(QStringLiteral("home_hero_html"), kHomeHeroTtl, &stale);
-            const QString html = cachedHtml.isEmpty() ? QString() : QString::fromUtf8(cachedHtml);
-            if (!html.isEmpty()) {
+            bool htmlStale = true;
+            const QByteArray cachedHtmlBytes = cache.loadJson(QStringLiteral("home_hero_html"), kHomeHeroTtl, &htmlStale);
+            const QString html = cachedHtmlBytes.isEmpty() ? QString() : QString::fromUtf8(cachedHtmlBytes);
+
+            bool cssStale = true;
+            const QByteArray cachedCssBytes = cache.loadJson(QStringLiteral("home_hero_css"), kHeroCssTtl, &cssStale);
+            const QString fallbackCss = cachedCssBytes.isEmpty() ? QString() : QString::fromUtf8(cachedCssBytes);
+
+            if (!forceRefresh && !htmlStale && !html.isEmpty()) {
                 const QString cssUrl = extractAviaHeroCssUrl(html);
-                if (cssUrl.isEmpty()) {
-                    QMetaObject::invokeMethod(self, [self, deliver, html]() {
-                        if (self) deliver(html, QString());
+                if (cssUrl.isEmpty() || (!cssStale && !fallbackCss.isEmpty())) {
+                    QMetaObject::invokeMethod(self, [self, deliver, html, cssUrl, fallbackCss]() {
+                        if (self) deliver(html, cssUrl.isEmpty() ? QString() : fallbackCss);
                     }, Qt::QueuedConnection);
                     return;
                 }
-                QMetaObject::invokeMethod(self, [self, deliver, html, cssUrl, cache]() {
+                const QString cssUrlCapture = cssUrl;
+                QMetaObject::invokeMethod(self, [self, deliver, html, cssUrlCapture, fallbackCss, cache]() {
                     if (!self) return;
-                    QNetworkReply* reply = self->m_nam.get(makeRequest(cssUrl));
-                    connect(reply, &QNetworkReply::finished, self, [self, reply, cache, deliver, html]() {
+                    QNetworkReply* reply = self->m_nam.get(makeRequest(cssUrlCapture));
+                    connect(reply, &QNetworkReply::finished, self, [self, reply, cache, deliver, html, fallbackCss]() {
                         reply->deleteLater();
                         if (!self) return;
-                        QString css;
-                        if (reply->error() == QNetworkReply::NoError) css = QString::fromUtf8(reply->readAll());
-                        if (!css.isEmpty()) cache.saveJson(QStringLiteral("home_hero_css"), css.toUtf8());
+                        QString css = fallbackCss;
+                        if (reply->error() == QNetworkReply::NoError) {
+                            const QString fetched = QString::fromUtf8(reply->readAll());
+                            if (!fetched.isEmpty()) {
+                                css = fetched;
+                                cache.saveJson(QStringLiteral("home_hero_css"), css.toUtf8());
+                            }
+                        }
                         deliver(html, css);
                     });
                 }, Qt::QueuedConnection);
                 return;
             }
-            // No cached homepage: fetch it (300s TTL), cache, then run the hero pass.
-            QMetaObject::invokeMethod(self, [self, deliver, cache]() {
+
+            // Network fetch path (stale/missing or forceRefresh).
+            QMetaObject::invokeMethod(self, [self, deliver, cache, forceRefresh, cssStale, fallbackCss]() {
                 if (!self) return;
                 QNetworkReply* reply = self->m_nam.get(makeRequest(QStringLiteral("https://evwsports.com/")));
-                connect(reply, &QNetworkReply::finished, self, [self, reply, cache, deliver]() {
+                connect(reply, &QNetworkReply::finished, self, [self, reply, cache, deliver, forceRefresh, cssStale, fallbackCss]() {
                     reply->deleteLater();
                     if (!self) return;
                     QString html;
@@ -287,17 +299,30 @@ void EvwRepository::fetchEventsList(bool forceRefresh) {
                         if (!html.isEmpty()) cache.saveJson(QStringLiteral("home_hero_html"), html.toUtf8());
                     }
                     const QString cssUrl = html.isEmpty() ? QString() : extractAviaHeroCssUrl(html);
+                    if (!cssUrl.isEmpty() && (!forceRefresh && !cssStale && !fallbackCss.isEmpty())) {
+                        QMetaObject::invokeMethod(self, [self, deliver, html, fallbackCss]() {
+                            if (self) deliver(html, fallbackCss);
+                        }, Qt::QueuedConnection);
+                        return;
+                    }
                     if (cssUrl.isEmpty()) {
-                        deliver(html, QString());
+                        QMetaObject::invokeMethod(self, [self, deliver, html]() {
+                            if (self) deliver(html, QString());
+                        }, Qt::QueuedConnection);
                         return;
                     }
                     QNetworkReply* cssReply = self->m_nam.get(makeRequest(cssUrl));
-                    connect(cssReply, &QNetworkReply::finished, self, [self, cssReply, cache, deliver, html]() {
+                    connect(cssReply, &QNetworkReply::finished, self, [self, cssReply, cache, deliver, html, fallbackCss]() {
                         cssReply->deleteLater();
                         if (!self) return;
-                        QString css;
-                        if (cssReply->error() == QNetworkReply::NoError) css = QString::fromUtf8(cssReply->readAll());
-                        if (!css.isEmpty()) cache.saveJson(QStringLiteral("home_hero_css"), css.toUtf8());
+                        QString css = fallbackCss;
+                        if (cssReply->error() == QNetworkReply::NoError) {
+                            const QString fetched = QString::fromUtf8(cssReply->readAll());
+                            if (!fetched.isEmpty()) {
+                                css = fetched;
+                                cache.saveJson(QStringLiteral("home_hero_css"), css.toUtf8());
+                            }
+                        }
                         deliver(html, css);
                     });
                 });
@@ -359,7 +384,24 @@ void EvwRepository::fetchEventsList(bool forceRefresh) {
     const CacheStore cache = m_cache;
     runCachedFetch<QVector<EventSummary>>(
         m_workerPool, self, cache, key, kEventsTtl, forceRefresh,
-        [](const QByteArray& cached) { return parseEventsList(cached); },
+        [cache](const QByteArray& cached) {
+            auto list = parseEventsList(cached);
+            if (!list.isEmpty()) {
+                bool htmlStale = true;
+                const QByteArray htmlBytes = cache.loadJson(QStringLiteral("home_hero_html"), kHomeHeroTtl, &htmlStale);
+                if (!htmlBytes.isEmpty()) {
+                    const QString html = QString::fromUtf8(htmlBytes);
+                    bool cssStale = true;
+                    const QByteArray cssBytes = cache.loadJson(QStringLiteral("home_hero_css"), kHeroCssTtl, &cssStale);
+                    const QString css = cssBytes.isEmpty() ? QString() : QString::fromUtf8(cssBytes);
+                    const EventSummary hero = parseHomeHeroEvent(html, css, QDateTime::currentMSecsSinceEpoch());
+                    if (!hero.slug.isEmpty() || hero.startTimeUtcMs > 0) {
+                        mergeHeroEventIntoList(list, hero, QDateTime::currentMSecsSinceEpoch());
+                    }
+                }
+            }
+            return list;
+        },
         [](const QVector<EventSummary>& p) { return !p.isEmpty(); },
         [self](const QVector<EventSummary>& p) {
             self->m_eventsMem = {QDateTime::currentMSecsSinceEpoch(), p};
