@@ -1,8 +1,10 @@
 #include "ui/ResultsView.h"
 #include "data/EvwRepository.h"
-#include "ui/ImageUtils.h"
-#include "ui/UiUtils.h"
 #include "ui/AccountView.h"
+#include "ui/ImageUtils.h"
+#include "ui/Motion.h"
+#include "ui/ResultsViewHelpers.h"
+#include "ui/UiUtils.h"
 #include "ui/Widgets.h"
 
 #include <QFrame>
@@ -643,6 +645,7 @@ void ResultsView::appendNextBatch(int count) {
         for (const auto& m : matches) {
             auto* rowFrame = new QFrame(card);
             rowFrame->setObjectName(QStringLiteral("MatchRow"));
+            new motion::HoverGlowFilter(rowFrame);
             const bool revealed = !m_antiSpoiler || m_revealedMatches.contains(matchKey(ev, m));
             populateMatchRow(rowFrame, ev, m, revealed, syncToggleAllText);
             rowFrames->append({rowFrame, m});
@@ -698,21 +701,21 @@ void ResultsView::renderResults() {
             m_listLayout->insertWidget(0, errCard);
         } else {
             for (int i = 0; i < 3; ++i) {
-                m_listLayout->insertWidget(i, createSkeletonCard(m_listContainer, 54, 4));
+                m_listLayout->insertWidget(i, results_ui::makeResultsShimmerCard(m_listContainer, 180, 4));
             }
         }
         return;
     }
 
     const QString query = m_searchEdit->text().trimmed();
+    const QString queryLower = query.toLower();
     m_filteredEvents.reserve(source.size());
     for (const auto& ev : source) {
-        const bool eventMatches = query.isEmpty() || ev.title.contains(query, Qt::CaseInsensitive);
+        const bool eventMatches = queryLower.isEmpty() || ev.title.toLower().contains(queryLower);
         QVector<MatchResult> filteredMatches;
         filteredMatches.reserve(ev.matches.size());
         for (const auto& m : ev.matches) {
-            if (eventMatches || m.winner.contains(query, Qt::CaseInsensitive) ||
-                m.loser.contains(query, Qt::CaseInsensitive) || m.division.contains(query, Qt::CaseInsensitive)) {
+            if (eventMatches || results_ui::matchResultRowMatchesQuery(ev, m, queryLower)) {
                 filteredMatches.append(m);
             }
         }
@@ -749,7 +752,7 @@ void ResultsView::renderResults() {
     m_loadMoreBtn->setMinimumHeight(40);
     m_loadMoreBtn->setVisible(false);
     connect(m_loadMoreBtn, &QPushButton::clicked, this, [this]() { appendNextBatch(kPageBatch); });
-    m_listLayout->insertWidget(0, m_loadMoreBtn);
+    m_listLayout->insertWidget(std::max(0, m_listLayout->count() - 1), m_loadMoreBtn);
 
     appendNextBatch(query.isEmpty() ? kInitialBatch : 12);
     if (query.isEmpty() && m_renderedEventsCount < m_filteredEvents.size()) {

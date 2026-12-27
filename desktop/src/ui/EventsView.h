@@ -3,10 +3,12 @@
 #include "model/EvwModels.h"
 #include <QHash>
 #include <QPointer>
+#include <QSet>
 #include <QVector>
 #include <QWidget>
 
 class QComboBox;
+class QFrame;
 class QGridLayout;
 class QLabel;
 class QResizeEvent;
@@ -33,6 +35,9 @@ protected:
 
 private:
     int availableGridWidth() const;
+    void refreshSpotlight();
+    void setupBannerImage(QLabel* banner, const QString& url, QSet<QString>* requestedUrls = nullptr);
+    void renderUpcomingSpotlightDetail(const EventSummary& ev, bool forceRelayout = false);
     void showLoadingSkeletons();
     void showErrorState(const QString& message);
     void renderDetail(const EventDetail& detail, bool forceRelayout = false);
@@ -42,6 +47,11 @@ private:
     EvwRepository* m_repo = nullptr;
     QLabel* m_eventsCountPill = nullptr;
     QComboBox* m_eventCombo = nullptr;
+    QFrame* m_spotlight = nullptr;
+    QPointer<QLabel> m_spotlightBanner;
+    EventSummary m_spotlightEvent;
+    bool m_hasSpotlight = false;
+    bool m_showingUpcomingDetail = false;
     QLabel* m_heroTitle = nullptr;
     QLabel* m_heroMatchPill = nullptr;
     QLabel* m_heroDate = nullptr;
