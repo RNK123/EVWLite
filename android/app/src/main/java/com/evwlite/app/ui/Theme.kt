@@ -59,6 +59,12 @@ object EvwColors {
     val MutedDim = Color(0xFF5C6678)
     val ErrorBg = Color(0xFF240C12)
     val AvatarBg = Color(0xFF131824)
+
+    // Broadcast-sports dark surface tokens
+    val SurfaceElevated = Color(0xFF1A212E)
+    val BorderSpecular = Color(0x1FFFFFFF)
+    val WestGlow = Color(0x38E8112D)
+    val EastGlow = Color(0x381E6BFF)
 }
 
 /** Signature East → West gradient (left → right). */
@@ -74,6 +80,12 @@ val EvwVerticalSignatureGradient: Brush = Brush.verticalGradient(listOf(EvwColor
 
 /** Gold gradient used by the champion banner. */
 val EvwGoldGradient: Brush = Brush.horizontalGradient(listOf(EvwColors.GoldBgStart, EvwColors.GoldBgEnd))
+
+/** Specular highlight hairline for broadcast-sports cards (top → bottom). */
+val EvwSpecularBorderGradient: Brush = Brush.verticalGradient(listOf(Color(0x28FFFFFF), Color(0x0AFFFFFF)))
+
+/** East ⇄ West ambient glow for hero backdrops (left → right). */
+val EvwBroadcastGlowGradient: Brush = Brush.horizontalGradient(listOf(EvwColors.EastGlow, Color.Transparent, EvwColors.WestGlow))
 
 /** Section titles: CAPITALS, italic, 900, letter-spacing 0.8. */
 val EvwSectionTitleStyle = TextStyle(

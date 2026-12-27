@@ -1,6 +1,10 @@
 package com.evwlite.app.ui
 
 import com.evwlite.app.data.EvwParsers
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private val FMT_WS_REGEX = Regex("\\s+")
 private val TRAILING_TZ_TOKEN_REGEX = Regex("(?:\\s+(?:z|utc|gmt))+$", RegexOption.IGNORE_CASE)
@@ -159,4 +163,28 @@ fun classifyRankMovement(movement: String): RankMovementKind {
         up == "NEW" || up == "NOUVEAU" || up.contains("NEW") -> RankMovementKind.NEW
         else -> RankMovementKind.NONE
     }
+}
+
+/** Compact sports-broadcast countdown pill text, e.g. "31j 16h 38m". */
+fun formatCountdown(targetUtcMs: Long, nowUtcMs: Long): String {
+    if (targetUtcMs <= nowUtcMs) return ""
+    val remaining = (targetUtcMs - nowUtcMs) / 1000L
+    val days = remaining / 86_400L
+    val hours = (remaining % 86_400L) / 3_600L
+    val minutes = (remaining % 3_600L) / 60L
+    val seconds = remaining % 60L
+    return when {
+        days > 0 -> "${days}j ${hours}h ${minutes.toString().padStart(2, '0')}m"
+        hours > 0 -> "${hours}h ${minutes.toString().padStart(2, '0')}m ${seconds.toString().padStart(2, '0')}s"
+        else -> "${minutes.toString().padStart(2, '0')}m ${seconds.toString().padStart(2, '0')}s"
+    }
+}
+
+private val EvwFrenchDateTimeFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm", Locale.FRENCH)
+
+/** French-local date + time for an UTC epoch-millis timestamp, e.g. "27 janv. 2027 · 14:00". */
+fun formatEventLocalDateTime(utcMs: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {
+    if (utcMs <= 0L) return ""
+    return EvwFrenchDateTimeFormatter.format(Instant.ofEpochMilli(utcMs).atZone(zoneId))
 }

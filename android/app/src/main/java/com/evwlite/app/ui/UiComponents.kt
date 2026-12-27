@@ -35,8 +35,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -45,6 +49,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -52,6 +58,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.evwlite.app.data.EvwRepository
+import kotlinx.coroutines.delay
 
 // ───────────────────────── Shapes & borders ─────────────────────────
 
@@ -70,13 +81,32 @@ private val PlaceholderBrush = Brush.linearGradient(
     colors = listOf(Color(0xFF131A28), Color(0xFF0D121C), Color(0xFF080B11))
 )
 
+// ───────────────────────── Lifecycle helpers ─────────────────────────
+
+/** True while the host is RESUMED — gates infinite animations to zero cost when paused. */
+@Composable
+internal fun rememberEvwIsResumed(): Boolean {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isResumed by remember(lifecycleOwner) { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) isResumed = true
+            else if (event == Lifecycle.Event.ON_PAUSE) isResumed = false
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    return isResumed
+}
+
 // ───────────────────────── Interaction ─────────────────────────
 
-/** Clickable with a subtle 0.97 press-scale (fluid « sport » feel, draw-phase only). */
+/** Clickable with a subtle press-scale (fluid « sport » feel, draw-phase only). */
 fun Modifier.evwPressClickable(
     enabled: Boolean = true,
     pressedScale: Float = 0.97f,
     role: Role = Role.Button,
+    haptic: Boolean = false,
     onClick: () -> Unit
 ): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
@@ -86,6 +116,7 @@ fun Modifier.evwPressClickable(
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 900f),
         label = "evwPressScale"
     )
+    val haptics = LocalHapticFeedback.current
     this
         .graphicsLayer {
             val s = scaleState.value
@@ -97,7 +128,10 @@ fun Modifier.evwPressClickable(
             indication = ripple(),
             enabled = enabled,
             role = role,
-            onClick = onClick
+            onClick = {
+                if (haptic && enabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
         )
 }
 
@@ -368,8 +402,9 @@ fun EvwBadge(
 
 @Composable
 fun EvwLiveBadge(modifier: Modifier = Modifier, label: String = "EN DIRECT") {
-    val transition = rememberInfiniteTransition(label = "evwLivePulse")
-    val dotAlpha = transition.animateFloat(
+    val isResumed = rememberEvwIsResumed()
+    val transition = if (isResumed) rememberInfiniteTransition(label = "evwLivePulse") else null
+    val dotAlpha = transition?.animateFloat(
         initialValue = 1f,
         targetValue = 0.3f,
         animationSpec = infiniteRepeatable(
@@ -378,6 +413,7 @@ fun EvwLiveBadge(modifier: Modifier = Modifier, label: String = "EN DIRECT") {
         ),
         label = "evwLiveDotAlpha"
     )
+    val effectiveAlpha = if (isResumed) (dotAlpha?.value ?: 1f) else 1f
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -389,7 +425,7 @@ fun EvwLiveBadge(modifier: Modifier = Modifier, label: String = "EN DIRECT") {
         Box(
             modifier = Modifier
                 .size(6.dp)
-                .graphicsLayer { alpha = dotAlpha.value }
+                .graphicsLayer { alpha = effectiveAlpha }
                 .clip(CircleShape)
                 .background(Color.White)
         )
@@ -406,6 +442,71 @@ fun EvwLiveBadge(modifier: Modifier = Modifier, label: String = "EN DIRECT") {
 @Composable
 fun EvwUpcomingBadge(modifier: Modifier = Modifier, label: String = "À VENIR") {
     EvwBadge(text = label, container = EvwColors.Gold, content = EvwColors.OnGold, modifier = modifier)
+}
+
+/** Event broadcast state — drives which status badge is rendered. */
+enum class EvwEventStatus { LIVE, UPCOMING, REPLAY }
+
+@Composable
+fun EvwStatusBadge(status: EvwEventStatus, modifier: Modifier = Modifier) {
+    when (status) {
+        EvwEventStatus.LIVE -> EvwLiveBadge(modifier = modifier)
+        EvwEventStatus.UPCOMING -> EvwUpcomingBadge(modifier = modifier)
+        EvwEventStatus.REPLAY -> EvwBadge(
+            text = "REPLAY",
+            container = EvwColors.SurfaceHi,
+            content = EvwColors.TextSecondary,
+            border = EvwColors.BorderStrong,
+            modifier = modifier
+        )
+    }
+}
+
+/** Dark-glass broadcast countdown pill; ticks 1 Hz only while RESUMED and in the future. */
+@Composable
+fun EvwCountdownPill(
+    startTimeUtcMs: Long,
+    modifier: Modifier = Modifier,
+    labelPrefix: String = ""
+) {
+    val isResumed = rememberEvwIsResumed()
+    var nowMs by remember(startTimeUtcMs) {
+        mutableStateOf(System.currentTimeMillis())
+    }
+    LaunchedEffect(startTimeUtcMs, isResumed) {
+        while (isResumed && startTimeUtcMs > nowMs) {
+            nowMs = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+    val text = formatCountdown(startTimeUtcMs, nowMs)
+    if (text.isEmpty()) return
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier
+            .clip(EvwPillShape)
+            .background(EvwColors.Surface.copy(alpha = 0.82f))
+            .border(1.dp, EvwColors.Gold.copy(alpha = 0.55f), EvwPillShape)
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    ) {
+        if (labelPrefix.isNotEmpty()) {
+            Text(
+                text = labelPrefix.uppercase(),
+                style = EvwBadgeTextStyle,
+                color = EvwColors.GoldSoft.copy(alpha = 0.85f),
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        Text(
+            text = text,
+            style = EvwBadgeTextStyle,
+            color = EvwColors.GoldSoft,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
 }
 
 /** Neutral pill chip (division, weight, arm…). */

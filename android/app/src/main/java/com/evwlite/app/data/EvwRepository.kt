@@ -1,11 +1,13 @@
 package com.evwlite.app.data
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import com.evwlite.app.model.EventDetail
 import com.evwlite.app.model.EventSummary
+import com.evwlite.app.model.HomeHeroEvent
 import com.evwlite.app.model.RankingDivision
 import com.evwlite.app.model.ResultEvent
 import kotlinx.coroutines.CancellationException
@@ -36,6 +38,13 @@ private const val TRIM_INTERVAL_SAVES = 25
 private const val MAX_JSON_BYTES = 4 * 1024 * 1024
 private const val MAX_IMAGE_BYTES = 16 * 1024 * 1024
 
+internal fun quantizeMaxDim(maxDim: Int): Int = when {
+    maxDim <= 320 -> 320
+    maxDim <= 640 -> 640
+    maxDim <= 960 -> 960
+    else -> 1600
+}
+
 internal fun computeInSampleSize(height: Int, width: Int, maxDim: Int): Int {
     if (height <= 0 || width <= 0 || maxDim <= 0) return 1
     var inSampleSize = 1
@@ -63,17 +72,27 @@ class EvwRepository(context: Context) {
 
     private val cache = DiskCache(context.applicationContext)
     private val memImages = object : LruCache<String, Bitmap>(
-        minOf((Runtime.getRuntime().maxMemory() / 1024 / 6).toInt(), 48 * 1024)
+        computeImageCacheKb(context)
     ) {
         override fun sizeOf(key: String, value: Bitmap): Int =
             (value.allocationByteCount / 1024).coerceAtLeast(1)
     }
+
+    private fun computeImageCacheKb(context: Context): Int {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memClassKb = if (am != null && am.memoryClass > 0) am.memoryClass * 1024 else (Runtime.getRuntime().maxMemory() / 1024).toInt()
+        return (memClassKb / 6).coerceIn(1, 48 * 1024)
+    }
+
     private val inFlightImages = ConcurrentHashMap<String, InFlightImage>()
     private val decodeSemaphore = Semaphore(4)
     private val diskWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val imageSaveCount = AtomicInteger(0)
 
     @Volatile private var eventsMem: Pair<Long, List<EventSummary>>? = null
+    @Volatile private var homeHeroHtmlMem: Pair<Long, String>? = null
+    @Volatile private var homeHeroCssMem: Pair<Long, String>? = null
+    @Volatile private var homeHeroMem: Pair<Long, HomeHeroEvent>? = null
     private val eventDetailMem = ConcurrentHashMap<Int, Pair<Long, EventDetail>>()
     @Volatile private var rankingsMem: Pair<Long, List<RankingDivision>>? = null
     private val resultsMem = ConcurrentHashMap<String, Pair<Long, List<ResultEvent>>>()
@@ -86,19 +105,26 @@ class EvwRepository(context: Context) {
     fun clearMemoryCache() {
         memImages.evictAll()
         eventsMem = null
+        homeHeroHtmlMem = null
+        homeHeroCssMem = null
+        homeHeroMem = null
         eventDetailMem.clear()
         rankingsMem = null
         resultsMem.clear()
         athleteMediaMem = null
     }
 
-    private fun bitmapMemKey(url: String, maxDim: Int): String =
-        if (maxDim == DEFAULT_MAX_DIM) url else "$url#$maxDim"
+    private fun bitmapMemKey(url: String, maxDim: Int): String {
+        val q = quantizeMaxDim(maxDim)
+        return if (q == quantizeMaxDim(DEFAULT_MAX_DIM)) url else "$url#$q"
+    }
 
     fun getCachedBitmap(url: String, maxDim: Int = DEFAULT_MAX_DIM): Bitmap? {
         if (url.isEmpty()) return null
-        return memImages.get(bitmapMemKey(url, maxDim))
-            ?: if (maxDim < DEFAULT_MAX_DIM) memImages.get(url) else null
+        val q = quantizeMaxDim(maxDim)
+        val key = bitmapMemKey(url, q)
+        return memImages.get(key)
+            ?: if (q < 1600) memImages.get(bitmapMemKey(url, 1600)) else null
     }
 
     private fun InputStream.readBytesCapped(maxBytes: Int): ByteArray {
@@ -241,21 +267,102 @@ class EvwRepository(context: Context) {
         return cachedParsed
     }
 
+    private val heroFetchLock = Any()
+
+    private fun readCachedHeroFromDisk(): HomeHeroEvent? {
+        val cachedHtml = cache.loadEntry("home_hero_html", 300).text ?: return null
+        val base = EvwParsers.parseHomeHeroEvent(cachedHtml) ?: return null
+        val cachedCss = if (base.aviaCssUrl.isNotEmpty() && base.heroSectionClass.isNotEmpty()) {
+            cache.loadEntry("home_hero_css", 900).text
+        } else null
+        val banner = if (!cachedCss.isNullOrBlank() && base.heroSectionClass.isNotEmpty()) {
+            EvwParsers.extractHeroBgFromAviaCss(cachedCss, base.heroSectionClass)
+        } else ""
+        return if (banner.isNotEmpty()) base.copy(bannerUrl = banner) else base
+    }
+
+    private fun fetchHomeHeroEvent(force: Boolean): HomeHeroEvent? = synchronized(heroFetchLock) {
+        val html = fetchWithStaleCache(
+            cacheKey = "home_hero_html",
+            url = "https://evwsports.com/",
+            maxAgeSeconds = 300,
+            force = force,
+            readMem = { homeHeroHtmlMem },
+            writeMem = { homeHeroHtmlMem = it },
+            parse = { it },
+            isValid = { it.contains("av_section_1") || it.contains("home-hero") || it.contains("EVW", ignoreCase = true) },
+            onCached = null
+        ) ?: return@synchronized (homeHeroMem?.second ?: readCachedHeroFromDisk())
+
+        val baseHero = EvwParsers.parseHomeHeroEvent(html) ?: return@synchronized (homeHeroMem?.second ?: readCachedHeroFromDisk())
+        val cssOpt = if (baseHero.aviaCssUrl.isNotEmpty() && baseHero.heroSectionClass.isNotEmpty()) {
+            fetchWithStaleCache(
+                cacheKey = "home_hero_css",
+                url = baseHero.aviaCssUrl,
+                maxAgeSeconds = 900,
+                force = force,
+                readMem = { homeHeroCssMem },
+                writeMem = { homeHeroCssMem = it },
+                parse = { it },
+                isValid = { it.contains("background-image", ignoreCase = true) },
+                onCached = null
+            )
+        } else null
+
+        val resolvedBanner = if (!cssOpt.isNullOrBlank() && baseHero.heroSectionClass.isNotEmpty()) {
+            EvwParsers.extractHeroBgFromAviaCss(cssOpt, baseHero.heroSectionClass)
+        } else ""
+        val hero = if (resolvedBanner.isNotEmpty()) baseHero.copy(bannerUrl = resolvedBanner) else baseHero
+        homeHeroMem = System.currentTimeMillis() to hero
+        hero
+    }
+
     suspend fun getEventsList(
         force: Boolean = false,
         onCached: ((List<EventSummary>) -> Unit)? = null
     ): List<EventSummary> = withContext(Dispatchers.IO) {
-        fetchWithStaleCache(
+        val wpEvents = fetchWithStaleCache(
             cacheKey = "events_list",
-            url = "$WP_BASE_URL/pages?per_page=40&_fields=id,slug,title,modified,link",
+            url = "$WP_BASE_URL/pages?per_page=100&orderby=date&order=desc&_fields=id,slug,title,modified,link",
             maxAgeSeconds = 300,
             force = force,
             readMem = { eventsMem },
             writeMem = { eventsMem = it },
-            parse = EvwParsers::parseEventsList,
+            parse = { raw ->
+                val page1 = EvwParsers.parseEventsList(raw)
+                val hasFullPage = EvwParsers.wpJsonArraySize(raw) >= 100
+                if (!hasFullPage) {
+                    page1
+                } else {
+                    val page2Raw = runCatching {
+                        val res = httpGetConditional(
+                            urlStr = "$WP_BASE_URL/pages?per_page=100&page=2&orderby=date&order=desc&_fields=id,slug,title,modified,link",
+                            etag = null,
+                            lastModified = null,
+                            bypassCache = force,
+                            maxBytes = MAX_JSON_BYTES
+                        )
+                        (res as? HttpFetchResult.Ok)?.let { String(it.bytes, Charsets.UTF_8) }
+                    }.getOrNull()
+                    if (page2Raw.isNullOrBlank()) {
+                        page1
+                    } else {
+                        val combined = (page1 + EvwParsers.parseEventsList(page2Raw))
+                            .distinctBy { if (it.id > 0) "id:${it.id}" else "slug:${it.slug}" }
+                        EvwParsers.sortEvents(combined)
+                    }
+                }
+            },
             isValid = { it.isNotEmpty() },
-            onCached = onCached
+            onCached = { cached ->
+                val heroCached = homeHeroMem?.second ?: readCachedHeroFromDisk()
+                val merged = EvwParsers.mergeHeroEvent(cached, heroCached)
+                onCached?.invoke(merged)
+            }
         ) ?: emptyList()
+
+        val hero = runCatching { fetchHomeHeroEvent(force) }.getOrNull() ?: homeHeroMem?.second
+        EvwParsers.mergeHeroEvent(wpEvents, hero)
     }
 
     suspend fun getEventDetail(
@@ -421,11 +528,12 @@ class EvwRepository(context: Context) {
                     lower.contains(".jpg?") || lower.contains(".jpeg?")
 
                 flight.job = diskWriteScope.launch {
+                    val qMaxDim = quantizeMaxDim(maxDim)
                     try {
                         val file = cache.imageFile(url)
                         if (file.exists()) {
                             val decoded = decodeSemaphore.withPermit {
-                                decodeSampledBitmap(file, useRgb565, maxDim)
+                                decodeSampledBitmap(file, useRgb565, qMaxDim)
                             }
                             if (decoded != null) {
                                 memImages.put(memKey, decoded)
@@ -441,7 +549,7 @@ class EvwRepository(context: Context) {
                             return@launch
                         }
                         val decoded = decodeSemaphore.withPermit {
-                            decodeSampledBitmap(bytes, useRgb565, maxDim)
+                            decodeSampledBitmap(bytes, useRgb565, qMaxDim)
                         }
                         if (decoded != null) {
                             memImages.put(memKey, decoded)
@@ -459,8 +567,8 @@ class EvwRepository(context: Context) {
                     } catch (e: CancellationException) {
                         flight.deferred.cancel(e)
                         throw e
-                    } catch (_: Throwable) {
-                        flight.deferred.complete(null)
+                    } catch (t: Throwable) {
+                        if (!flight.deferred.isCompleted) flight.deferred.complete(null)
                     } finally {
                         inFlightImages.remove(memKey, flight)
                     }

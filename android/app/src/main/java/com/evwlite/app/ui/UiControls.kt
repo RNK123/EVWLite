@@ -49,7 +49,9 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +61,7 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -322,31 +325,89 @@ fun EvwSkeletonBox(
     modifier: Modifier = Modifier,
     shape: Shape = EvwMediaShape
 ) {
-    val transition = rememberInfiniteTransition(label = "evwShimmer")
-    val translateState = transition.animateFloat(
-        initialValue = -320f,
-        targetValue = 960f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1150, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "evwShimmerOffset"
-    )
+    val isResumed = rememberEvwIsResumed()
+    val translateState = if (isResumed) {
+        val transition = rememberInfiniteTransition(label = "evwShimmer")
+        transition.animateFloat(
+            initialValue = -320f,
+            targetValue = 960f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1150, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "evwShimmerOffset"
+        )
+    } else null
     Box(
         modifier = modifier
             .clip(shape)
-            .drawBehind {
-                val x = translateState.value
-                drawRect(color = EvwColors.Surface)
-                translate(left = x) {
-                    drawRect(
-                        brush = ShimmerBrush,
-                        topLeft = Offset.Zero,
-                        size = Size(320f, size.height)
-                    )
+            .drawWithCache {
+                val shimmerWidth = 320f
+                val bandBrush = Brush.linearGradient(
+                    colors = ShimmerColors,
+                    start = Offset.Zero,
+                    end = Offset(shimmerWidth, size.height)
+                )
+                onDrawBehind {
+                    drawRect(color = EvwColors.Surface)
+                    val x = translateState?.value ?: size.width
+                    translate(left = x) {
+                        drawRect(
+                            brush = bandBrush,
+                            topLeft = Offset.Zero,
+                            size = Size(shimmerWidth, size.height)
+                        )
+                    }
                 }
             }
     )
+}
+
+@Composable
+fun EvwShimmerCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = EvwCardShape
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(EvwColors.Surface)
+            .border(1.dp, EvwColors.Border, shape)
+            .padding(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            EvwSkeletonBox(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape),
+                shape = CircleShape
+            )
+            Spacer(Modifier.width(10.dp))
+            Column {
+                EvwSkeletonBox(
+                    modifier = Modifier
+                        .width(140.dp)
+                        .height(12.dp),
+                    shape = RoundedCornerShape(6.dp)
+                )
+                Spacer(Modifier.height(6.dp))
+                EvwSkeletonBox(
+                    modifier = Modifier
+                        .width(90.dp)
+                        .height(10.dp),
+                    shape = RoundedCornerShape(6.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        EvwSkeletonBox(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(72.dp),
+            shape = EvwMediaShape
+        )
+    }
 }
 
 @Composable
