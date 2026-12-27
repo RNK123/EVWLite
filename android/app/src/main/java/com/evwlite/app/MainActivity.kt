@@ -319,7 +319,7 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(selectedTab, portalMode, showFightCard) {
                         val visible = (selectedTab == 0 && !showFightCard) || portalMode == PortalMode.PLAYER
                         liveHolder.webView?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
-                        liveHolder.setPollingPaused(!visible)
+                        liveHolder.setTabVisible(visible)
                     }
 
                     Box(

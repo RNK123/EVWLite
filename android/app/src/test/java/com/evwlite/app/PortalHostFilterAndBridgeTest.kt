@@ -261,4 +261,12 @@ class PortalHostFilterAndBridgeTest {
         assertTrue(PORTAL_BRIDGE_JS.contains("isLaunching ? 250 : 2800"))
         assertFalse(PORTAL_BRIDGE_JS.contains("isLaunching ? 250 : 1200"))
     }
+
+    @Test
+    fun shouldPausePollingTruthTable() {
+        assertFalse(com.evwlite.app.ui.shouldPausePolling(hostPaused = false, tabVisible = true))
+        assertTrue(com.evwlite.app.ui.shouldPausePolling(hostPaused = false, tabVisible = false))
+        assertTrue(com.evwlite.app.ui.shouldPausePolling(hostPaused = true, tabVisible = true))
+        assertTrue(com.evwlite.app.ui.shouldPausePolling(hostPaused = true, tabVisible = false))
+    }
 }

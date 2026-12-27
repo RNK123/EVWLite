@@ -172,6 +172,9 @@ internal fun shouldBlockTrackerHost(rawHost: String): Boolean {
     return matchesDomainSet(host, BLOCKED_HOSTS)
 }
 
+internal fun shouldPausePolling(hostPaused: Boolean, tabVisible: Boolean): Boolean =
+    hostPaused || !tabVisible
+
 class PersistentLiveWebViewHolder(
     private val context: Context,
     private val onEnterFullscreen: (View, WebChromeClient.CustomViewCallback) -> Unit,
@@ -214,6 +217,8 @@ class PersistentLiveWebViewHolder(
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pendingCookieFlushJob = AtomicReference<Job?>(null)
     @Volatile private var currentPageHost: String? = null
+    @Volatile private var isHostPaused: Boolean = false
+    @Volatile private var isTabVisible: Boolean = true
 
     init {
         ioScope.launch {
@@ -250,8 +255,32 @@ class PersistentLiveWebViewHolder(
         return PortalCatalog()
     }
 
-    fun onHostPause() { setPollingPaused(true); webView?.onPause(); _popupWebView.value?.onPause(); flushCookiesNow() }
-    fun onHostResume() { webView?.onResume(); _popupWebView.value?.onResume(); setPollingPaused(false) }
+    private fun applyPollingState() {
+        setPollingPaused(shouldPausePolling(isHostPaused, isTabVisible))
+    }
+
+    fun setTabVisible(visible: Boolean) {
+        isTabVisible = visible
+        if (visible && !isHostPaused) {
+            webView?.onResume()
+        }
+        applyPollingState()
+    }
+
+    fun onHostPause() {
+        isHostPaused = true
+        applyPollingState()
+        webView?.onPause()
+        _popupWebView.value?.onPause()
+        flushCookiesNow()
+    }
+
+    fun onHostResume() {
+        isHostPaused = false
+        if (isTabVisible) webView?.onResume()
+        _popupWebView.value?.onResume()
+        applyPollingState()
+    }
 
     private inner class EvwNativeBridge {
         @JavascriptInterface

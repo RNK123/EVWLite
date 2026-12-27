@@ -103,7 +103,7 @@ fun EventsScreen(
     val currentDetailTitle = detail?.title?.takeIf { it.isNotEmpty() }
     val showAnnouncement = hero != null && (selectedUpcomingOnly || (detail == null && !isLoading && hero.id == 0))
     val selectedTitle = when {
-        showAnnouncement -> hero?.title?.takeIf { it.isNotEmpty() } ?: "Événement à venir"
+        showAnnouncement -> hero.title.takeIf { it.isNotEmpty() } ?: "Événement à venir"
         currentDetailTitle != null -> currentDetailTitle
         else -> events.firstOrNull()?.title ?: "Sélectionner un événement"
     }
@@ -154,7 +154,7 @@ fun EventsScreen(
 
         val currentDetail = detail
         when {
-            showAnnouncement && hero != null -> {
+            showAnnouncement -> {
                 val ev = hero
                 LazyVerticalGrid(
                     state = gridState,
