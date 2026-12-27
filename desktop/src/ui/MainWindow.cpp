@@ -6,15 +6,18 @@
 #include "ui/LivePortalView.h"
 #include "ui/RankingsView.h"
 #include "ui/ResultsView.h"
+#include "ui/Motion.h"
 #include "ui/UiUtils.h"
 #include "ui/Widgets.h"
 
 #include <QDesktopServices>
 #include <QEvent>
 #include <QFrame>
+#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPainter>
 #include <QProgressBar>
 #include <QPropertyAnimation>
 #include <QPushButton>
@@ -28,6 +31,40 @@ namespace evw {
 
 namespace {
 constexpr int kTopBarHeight = 60;
+
+class PillIndicatorWidget : public QWidget {
+public:
+    explicit PillIndicatorWidget(QWidget* parent = nullptr) : QWidget(parent) {
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setAttribute(Qt::WA_NoSystemBackground, true);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QRectF r = QRectF(rect()).adjusted(0.0, 4.0, 0.0, -1.0);
+        if (r.width() <= 2.0 || r.height() <= 0.0) return;
+
+        // Soft ambient East -> West glow halo above the active pill bar
+        QLinearGradient glowGrad = pal::brandGradient(QPointF(r.left(), r.center().y()),
+                                                      QPointF(r.right(), r.center().y()));
+        QLinearGradient halo(r.left(), r.top() - 4.0, r.left(), r.bottom() + 1.0);
+        halo.setColorAt(0.0, QColor(0, 0, 0, 0));
+        halo.setColorAt(1.0, pal::withAlpha(pal::eastBright(), 56));
+        p.setPen(Qt::NoPen);
+        p.setBrush(halo);
+        p.drawRoundedRect(QRectF(r.left() - 2.0, 0.0, r.width() + 4.0, r.bottom() + 1.0), 4.0, 4.0);
+
+        // Crisp glowing East -> West pill bar
+        p.setBrush(glowGrad);
+        p.drawRoundedRect(r, r.height() * 0.5, r.height() * 0.5);
+
+        // Hairline bright top specular edge
+        p.setBrush(QColor(255, 255, 255, 85));
+        p.drawRoundedRect(QRectF(r.left() + 2.0, r.top(), qMax(0.0, r.width() - 4.0), 1.0), 0.5, 0.5);
+    }
+};
 } // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
@@ -94,12 +131,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_accountChip->setIconSize(QSize(15, 15));
     bar->addWidget(m_accountChip, 0, Qt::AlignVCenter);
 
-    m_indicator = new QFrame(m_topBar);
+    m_indicator = new PillIndicatorWidget(m_topBar);
     m_indicator->setObjectName(QStringLiteral("TabIndicator"));
-    m_indicator->setGeometry(0, kTopBarHeight - 3, 0, 3);
+    m_indicator->setGeometry(0, kTopBarHeight - 8, 0, 8);
     m_indicatorAnim = new QPropertyAnimation(m_indicator, "geometry", this);
     m_indicatorAnim->setDuration(220);
-    m_indicatorAnim->setEasingCurve(QEasingCurve::OutCubic);
+    m_indicatorAnim->setEasingCurve(QEasingCurve::OutQuint);
 
     // ── Update banner (hidden unless a newer release is available) ──
     m_updateBanner = new QFrame(central);
@@ -289,6 +326,7 @@ void MainWindow::switchTab(int tabIndex) {
 void MainWindow::showPage(Page page, bool animate) {
     const int pageIdx = static_cast<int>(page);
     if (pageIdx < 0 || pageIdx >= m_stack->count()) return;
+    const Page prevPage = m_currentPage;
     if (page != PageHome) {
         m_liveView->exitFullscreenIfActive();
         if (m_chromeHiddenForFullscreen || !m_topBar->isVisible()) {
@@ -296,8 +334,50 @@ void MainWindow::showPage(Page page, bool animate) {
             m_topBar->setVisible(true);
         }
     }
+
+    // Cancel any running native page fade cleanly
+    if (m_pageFadeAnim) {
+        m_pageFadeAnim->stop();
+        m_pageFadeAnim->deleteLater();
+        m_pageFadeAnim = nullptr;
+    }
+    if (m_fadingPage) {
+        m_fadingPage->setGraphicsEffect(nullptr);
+        m_fadingPage = nullptr;
+    }
+
     m_currentPage = page;
     m_stack->setCurrentIndex(pageIdx);
+
+    // Subtle fade ONLY between native pages — NEVER apply QGraphicsOpacityEffect to LivePortalView / QWebEngineView!
+    const bool nativeTransition = animate && prevPage != page &&
+                                  prevPage != PageHome && page != PageHome &&
+                                  isVisible() && !isMinimized();
+    if (nativeTransition) {
+        if (QWidget* incoming = m_stack->widget(pageIdx); incoming && incoming != m_liveView) {
+            auto* eff = new QGraphicsOpacityEffect(incoming);
+            eff->setOpacity(0.0);
+            incoming->setGraphicsEffect(eff);
+            m_fadingPage = incoming;
+            auto* anim = new QPropertyAnimation(eff, "opacity", this);
+            anim->setDuration(165);
+            anim->setStartValue(0.0);
+            anim->setEndValue(1.0);
+            anim->setEasingCurve(QEasingCurve::OutCubic);
+            connect(anim, &QPropertyAnimation::finished, this, [this, incoming, anim]() {
+                if (m_fadingPage == incoming) {
+                    incoming->setGraphicsEffect(nullptr);
+                    m_fadingPage = nullptr;
+                }
+                if (m_pageFadeAnim == anim) {
+                    m_pageFadeAnim = nullptr;
+                }
+                anim->deleteLater();
+            });
+            m_pageFadeAnim = anim;
+            anim->start();
+        }
+    }
 
     const int activeTab = tabForPage(page);
     for (int i = 0; i < m_tabs.size(); ++i) {
@@ -326,9 +406,11 @@ void MainWindow::moveIndicator(bool animate) {
     QPushButton* tab = m_tabs[activeTab];
     if (tab->width() <= 0) return;
     const QPoint topLeft = tab->mapTo(m_topBar, QPoint(0, 0));
-    const QRect target(topLeft.x() + 12, kTopBarHeight - 3, std::max(12, tab->width() - 24), 3);
+    const int pillW = std::max(18, tab->width() - 28);
+    const int pillX = topLeft.x() + (tab->width() - pillW) / 2;
+    const QRect target(pillX, kTopBarHeight - 8, pillW, 8);
     m_indicatorAnim->stop();
-    if (animate && m_indicator->width() > 0 && isVisible()) {
+    if (animate && m_indicator->width() > 0 && isVisible() && !isMinimized()) {
         m_indicatorAnim->setStartValue(m_indicator->geometry());
         m_indicatorAnim->setEndValue(target);
         m_indicatorAnim->start();
@@ -452,23 +534,41 @@ void MainWindow::resizeEvent(QResizeEvent* event) {
     QTimer::singleShot(0, this, [this]() { moveIndicator(false); });
 }
 
-void MainWindow::showEvent(QShowEvent* event) {
-    QMainWindow::showEvent(event);
-    QTimer::singleShot(0, this, [this]() { moveIndicator(false); });
-}
-
 void MainWindow::hideEvent(QHideEvent* event) {
     if (m_indicatorAnim && m_indicatorAnim->state() == QAbstractAnimation::Running) {
         m_indicatorAnim->stop();
     }
+    if (m_pageFadeAnim && m_pageFadeAnim->state() == QAbstractAnimation::Running) {
+        m_pageFadeAnim->stop();
+    }
+    if (m_fadingPage) {
+        m_fadingPage->setGraphicsEffect(nullptr);
+        m_fadingPage = nullptr;
+    }
+    if (m_liveView) m_liveView->setActive(false);
     QMainWindow::hideEvent(event);
+}
+
+void MainWindow::showEvent(QShowEvent* event) {
+    QMainWindow::showEvent(event);
+    if (m_liveView) m_liveView->setActive(m_currentPage == PageHome);
+    QTimer::singleShot(0, this, [this]() { moveIndicator(false); });
 }
 
 void MainWindow::changeEvent(QEvent* event) {
     QMainWindow::changeEvent(event);
     if (event->type() == QEvent::WindowStateChange) {
-        if (isMinimized() && m_indicatorAnim && m_indicatorAnim->state() == QAbstractAnimation::Running) {
-            m_indicatorAnim->stop();
+        const bool min = isMinimized();
+        if (min) {
+            if (m_indicatorAnim && m_indicatorAnim->state() == QAbstractAnimation::Running) {
+                m_indicatorAnim->stop();
+            }
+            if (m_pageFadeAnim && m_pageFadeAnim->state() == QAbstractAnimation::Running) {
+                m_pageFadeAnim->stop();
+            }
+            if (m_liveView) m_liveView->setActive(false);
+        } else if (m_liveView && isVisible()) {
+            m_liveView->setActive(m_currentPage == PageHome);
         }
         syncUpdateBanner();
     }

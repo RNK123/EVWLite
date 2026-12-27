@@ -51,6 +51,9 @@ QPixmap profileAvatar(bool connected) {
 QFrame* makeSettingsCard(QWidget* parent, const QString& title, UiIcon icon, QVBoxLayout** bodyOut) {
     auto* card = new QFrame(parent);
     card->setObjectName(QStringLiteral("SettingsCard"));
+    card->setStyleSheet(QStringLiteral(
+        "QFrame#SettingsCard { border-top: 1px solid %1; }")
+        .arg(pal::borderSpecular().name(QColor::HexArgb)));
     auto* v = new QVBoxLayout(card);
     v->setContentsMargins(20, 18, 20, 18);
     v->setSpacing(14);
@@ -138,6 +141,9 @@ AccountView::AccountView(AppUpdater* updater, QWidget* parent)
     // ── Profile card ──
     auto* profile = new QFrame(colWrap);
     profile->setObjectName(QStringLiteral("ProfileCard"));
+    profile->setStyleSheet(QStringLiteral(
+        "QFrame#ProfileCard { border-top: 1px solid %1; }")
+        .arg(pal::borderSpecular().name(QColor::HexArgb)));
     auto* ph = new QHBoxLayout(profile);
     ph->setContentsMargins(22, 22, 22, 22);
     ph->setSpacing(18);
@@ -182,12 +188,12 @@ AccountView::AccountView(AppUpdater* updater, QWidget* parent)
     QVBoxLayout* prefBody = nullptr;
     auto* prefs = makeSettingsCard(colWrap, QStringLiteral("Préférences"), UiIcon::Settings, &prefBody);
     m_spoilerToggle = new ToggleSwitch();
-    m_spoilerToggle->setCheckedImmediate(antiSpoilerDefault());
+    m_spoilerToggle->setCheckedImmediate(m_settings.value(QLatin1String(kAntiSpoilerKey), true).toBool());
     prefBody->addWidget(makeSettingRow(prefs, QStringLiteral("Anti-spoiler"),
         QStringLiteral("Masque vainqueurs et scores dans Résultats jusqu'à ce que tu cliques sur « Révéler »."),
         m_spoilerToggle));
     connect(m_spoilerToggle, &QAbstractButton::toggled, this, [this](bool on) {
-        QSettings().setValue(QLatin1String(kAntiSpoilerKey), on);
+        m_settings.setValue(QLatin1String(kAntiSpoilerKey), on);
         emit antiSpoilerDefaultChanged(on);
     });
     prefBody->addWidget(makeDivider(prefs));
@@ -213,17 +219,25 @@ AccountView::AccountView(AppUpdater* updater, QWidget* parent)
     auto* uTitle = new QLabel(QStringLiteral("Version installée : v%1")
                                   .arg(QApplication::applicationVersion()), updRow);
     uTitle->setObjectName(QStringLiteral("SettingTitle"));
+    auto* uStatusRow = new QHBoxLayout();
+    uStatusRow->setContentsMargins(0, 0, 0, 0);
+    uStatusRow->setSpacing(6);
+    m_updateStatusIcon = new QLabel(updRow);
+    m_updateStatusIcon->setFixedSize(16, 16);
+    m_updateStatusIcon->setPixmap(renderVectorIconPixmap(UiIcon::Info, pal::muted(), 15));
     m_updateStatusLbl = new QLabel(
         QStringLiteral("Clique sur « Vérifier » pour rechercher une nouvelle release."), updRow);
     m_updateStatusLbl->setObjectName(QStringLiteral("SettingDesc"));
     m_updateStatusLbl->setWordWrap(true);
+    uStatusRow->addWidget(m_updateStatusIcon, 0, Qt::AlignTop);
+    uStatusRow->addWidget(m_updateStatusLbl, 1, Qt::AlignVCenter);
     m_updateProgress = new QProgressBar(updRow);
     m_updateProgress->setObjectName(QStringLiteral("UpdateProgress"));
     m_updateProgress->setRange(0, 100);
     m_updateProgress->setTextVisible(false);
     m_updateProgress->setVisible(false);
     uCol->addWidget(uTitle);
-    uCol->addWidget(m_updateStatusLbl);
+    uCol->addLayout(uStatusRow);
     uCol->addWidget(m_updateProgress);
     uh->addLayout(uCol, 1);
 
@@ -302,12 +316,16 @@ AccountView::AccountView(AppUpdater* updater, QWidget* parent)
     dataBody->addWidget(makeSettingRow(data, QStringLiteral("Vider le cache du lecteur"),
         QStringLiteral("Libère de l'espace et corrige les flux bloqués. Ta connexion est conservée."), cacheWrap));
     connect(refreshBtn, &QPushButton::clicked, this, &AccountView::refreshAllRequested);
+    m_feedbackTimer = new QTimer(this);
+    m_feedbackTimer->setSingleShot(true);
+    m_feedbackTimer->setInterval(2600);
+    connect(m_feedbackTimer, &QTimer::timeout, this, [this]() {
+        if (m_cacheFeedback) m_cacheFeedback->setVisible(false);
+    });
     connect(cacheBtn, &QPushButton::clicked, this, [this]() {
         emit clearCacheRequested();
         m_cacheFeedback->setVisible(true);
-        QTimer::singleShot(2600, m_cacheFeedback, [lbl = QPointer<QLabel>(m_cacheFeedback)]() {
-            if (lbl) lbl->setVisible(false);
-        });
+        m_feedbackTimer->start();
     });
     col->addWidget(data);
 
@@ -361,9 +379,16 @@ AccountView::AccountView(AppUpdater* updater, QWidget* parent)
 }
 
 void AccountView::setAuthState(bool known, bool loggedIn) {
+    if (m_authInitialized && m_lastAuthKnown == known && m_lastAuthLoggedIn == loggedIn) {
+        return;
+    }
+    const bool prevConnected = m_authInitialized && m_lastAuthKnown && m_lastAuthLoggedIn;
+    m_authInitialized = true;
+    m_lastAuthKnown = known;
+    m_lastAuthLoggedIn = loggedIn;
+
     const bool connected = known && loggedIn;
     m_avatar->setPixmap(profileAvatar(connected));
-    const bool prevConnected = m_statusBadge->property("connected").toBool();
     if (connected) {
         m_statusBadge->setText(QStringLiteral("● CONNECTÉ"));
         m_statusTitle->setText(QStringLiteral("Compte EVW Sports"));
@@ -413,24 +438,48 @@ void AccountView::syncUpdateUi() {
                                      || st == AppUpdater::State::Error));
     m_updateActionBtn->setEnabled(!busy);
 
+    const int stInt = static_cast<int>(st);
+    if (m_updateStatusIcon && m_lastUpdateStatusIconState != stInt) {
+        m_lastUpdateStatusIconState = stInt;
+        if (st == AppUpdater::State::UpToDate) {
+            m_updateStatusIcon->setPixmap(renderVectorIconPixmap(UiIcon::CheckCircle, pal::successBright(), 15));
+        } else if (st == AppUpdater::State::Checking
+                   || st == AppUpdater::State::Downloading
+                   || st == AppUpdater::State::Verifying
+                   || st == AppUpdater::State::Installing) {
+            m_updateStatusIcon->setPixmap(renderVectorIconPixmap(UiIcon::Clock, pal::eastBright(), 15));
+        } else if (st == AppUpdater::State::Error) {
+            m_updateStatusIcon->setPixmap(renderVectorIconPixmap(UiIcon::Warning, pal::westBright(), 15));
+        } else if (st == AppUpdater::State::UpdateAvailable) {
+            m_updateStatusIcon->setPixmap(renderVectorIconPixmap(UiIcon::Download, pal::gold(), 15));
+        } else {
+            m_updateStatusIcon->setPixmap(renderVectorIconPixmap(UiIcon::Info, pal::muted(), 15));
+        }
+    }
+
+    QString targetObj;
     if (st == AppUpdater::State::UpdateAvailable) {
-        m_updateActionBtn->setObjectName(QStringLiteral("PrimaryBtn"));
+        targetObj = QStringLiteral("PrimaryBtn");
         m_updateActionBtn->setText(QStringLiteral("Mettre à jour"));
         m_updateActionBtn->setIcon(makeVectorIcon(UiIcon::Download, Qt::white, 14));
     } else if (st == AppUpdater::State::Downloading) {
-        m_updateActionBtn->setObjectName(QStringLiteral("DangerBtn"));
+        targetObj = QStringLiteral("DangerBtn");
         m_updateActionBtn->setText(QStringLiteral("Annuler"));
         m_updateActionBtn->setIcon(makeVectorIcon(UiIcon::Close, pal::westBright(), 14));
     } else if (st == AppUpdater::State::Checking) {
-        m_updateActionBtn->setObjectName(QStringLiteral("SecondaryBtn"));
+        targetObj = QStringLiteral("SecondaryBtn");
         m_updateActionBtn->setText(QStringLiteral("Vérification…"));
         m_updateActionBtn->setIcon(makeVectorIcon(UiIcon::Refresh, pal::muted(), 14));
     } else {
-        m_updateActionBtn->setObjectName(QStringLiteral("SecondaryBtn"));
+        targetObj = QStringLiteral("SecondaryBtn");
         m_updateActionBtn->setText(QStringLiteral("Vérifier"));
         m_updateActionBtn->setIcon(makeVectorIcon(UiIcon::Refresh, pal::text(), 14));
     }
-    repolishWidget(m_updateActionBtn);
+    if (m_lastUpdateActionObj != targetObj) {
+        m_lastUpdateActionObj = targetObj;
+        m_updateActionBtn->setObjectName(targetObj);
+        repolishWidget(m_updateActionBtn);
+    }
 }
 
 } // namespace evw

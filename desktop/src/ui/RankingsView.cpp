@@ -1,6 +1,8 @@
 #include "ui/RankingsView.h"
 #include "data/EvwRepository.h"
 #include "ui/ImageUtils.h"
+#include "ui/Motion.h"
+#include "ui/UiFormatters.h"
 #include "ui/UiUtils.h"
 #include "ui/Widgets.h"
 
@@ -262,7 +264,9 @@ void RankingsView::applyFilters() {
             m_listLayout->insertWidget(0, errCard);
         } else {
             for (int i = 0; i < 3; ++i) {
-                m_listLayout->insertWidget(i, createSkeletonCard(m_listContainer, 64, 4));
+                auto* shim = new motion::ShimmerSkeleton(m_listContainer, 14.0, 4);
+                shim->setFixedHeight(220);
+                m_listLayout->insertWidget(i, shim);
             }
         }
         m_listContainer->setUpdatesEnabled(true);
@@ -317,7 +321,7 @@ void RankingsView::applyFilters() {
     m_loadMoreBtn->setMinimumHeight(40);
     m_loadMoreBtn->setVisible(false);
     connect(m_loadMoreBtn, &QPushButton::clicked, this, [this]() { appendNextBatch(4); });
-    m_listLayout->insertWidget(0, m_loadMoreBtn);
+    m_listLayout->insertWidget(std::max(0, m_listLayout->count() - 1), m_loadMoreBtn);
 
     appendNextBatch(m_activeQuery.isEmpty() ? 3 : 10);
     if (m_activeQuery.isEmpty() && m_renderedDivsCount < m_filteredDivisions.size()) {
@@ -351,8 +355,11 @@ void RankingsView::appendNextBatch(int count) {
         dt->setObjectName(QStringLiteral("SectionTitle"));
         header->addWidget(new SectionBar(card), 0, Qt::AlignVCenter);
         header->addWidget(dt, 0, Qt::AlignVCenter);
-        if (!div.weightSubtitle.isEmpty()) {
-            auto* sub = makeCompactPill(div.weightSubtitle, QStringLiteral("CountPill"), card, 24);
+        const QString weightText = div.weightSubtitle.isEmpty()
+            ? formatDivisionWithWeight(div.title, {})
+            : div.weightSubtitle;
+        if (!weightText.isEmpty() && weightText.compare(div.title, Qt::CaseInsensitive) != 0) {
+            auto* sub = makeCompactPill(weightText, QStringLiteral("CountPill"), card, 24);
             header->addWidget(sub, 0, Qt::AlignVCenter);
         }
         header->addStretch(1);
@@ -370,6 +377,10 @@ void RankingsView::appendNextBatch(int count) {
         if (!div.champion.name.isEmpty()) {
             auto* champFrame = new QFrame(card);
             champFrame->setObjectName(QStringLiteral("ChampCard"));
+            champFrame->setStyleSheet(QStringLiteral(
+                "QFrame#ChampCard { border-left: 3px solid %1; border-top: 1px solid %2; }")
+                .arg(pal::gold().name(), pal::borderSpecular().name(QColor::HexArgb)));
+            new motion::HoverGlowFilter(champFrame);
             auto* cfl = new QHBoxLayout(champFrame);
             cfl->setContentsMargins(14, 12, 18, 12);
             cfl->setSpacing(14);
@@ -441,6 +452,13 @@ void RankingsView::appendNextBatch(int count) {
             }
             auto* rowFrame = new QFrame(card);
             rowFrame->setObjectName(QStringLiteral("RankRow"));
+            if (a.rank >= 1 && a.rank <= 3) {
+                const QColor podium = rankRingColor(a.rank);
+                rowFrame->setStyleSheet(QStringLiteral(
+                    "QFrame#RankRow { background: %1; border-left: 3px solid %2; border-radius: 10px; }")
+                    .arg(pal::withAlpha(podium, 18).name(QColor::HexArgb), podium.name()));
+            }
+            new motion::HoverGlowFilter(rowFrame);
             auto* row = new QHBoxLayout(rowFrame);
             row->setContentsMargins(10, 7, 12, 7);
             row->setSpacing(10);

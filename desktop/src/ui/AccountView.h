@@ -1,10 +1,12 @@
 #pragma once
 
+#include <QSettings>
 #include <QWidget>
 
 class QLabel;
 class QProgressBar;
 class QPushButton;
+class QTimer;
 
 namespace evw {
 
@@ -43,6 +45,14 @@ private:
     QProgressBar* m_updateProgress = nullptr;
     QPushButton* m_updateActionBtn = nullptr;
     QPushButton* m_updateNotesBtn = nullptr;
+    QLabel* m_updateStatusIcon = nullptr;
+    QSettings m_settings;
+    QTimer* m_feedbackTimer = nullptr;
+    bool m_authInitialized = false;
+    bool m_lastAuthKnown = false;
+    bool m_lastAuthLoggedIn = false;
+    QString m_lastUpdateActionObj;
+    int m_lastUpdateStatusIconState = -1;
 };
 
 } // namespace evw

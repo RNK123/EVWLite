@@ -57,8 +57,10 @@ private:
     bool m_updateBannerDismissed = false;
     QStackedWidget* m_stack = nullptr;
     QVector<QPushButton*> m_tabs;
-    QFrame* m_indicator = nullptr;
+    QWidget* m_indicator = nullptr;
     QPropertyAnimation* m_indicatorAnim = nullptr;
+    QPropertyAnimation* m_pageFadeAnim = nullptr;
+    QWidget* m_fadingPage = nullptr;
     QLineEdit* m_search = nullptr;
     QPushButton* m_accountChip = nullptr;
     Page m_currentPage = PageHome;
