@@ -1,12 +1,25 @@
 package com.evwlite.app.ui
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -381,6 +394,37 @@ internal fun PlayerTopBar(
 }
 
 @Composable
+private fun HudTransportButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val haptics = LocalHapticFeedback.current
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(
+            stiffness = Spring.StiffnessMediumLow,
+            dampingRatio = Spring.DampingRatioMediumBouncy
+        ),
+        label = "hud_transport_scale"
+    )
+    IconButton(
+        onClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
+        interactionSource = interactionSource,
+        modifier = modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        },
+        content = content
+    )
+}
+
+@Composable
 internal fun PlayerCenterTransport(
     buffering: Boolean,
     paused: Boolean,
@@ -393,7 +437,7 @@ internal fun PlayerCenterTransport(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(28.dp)
     ) {
-        IconButton(
+        HudTransportButton(
             onClick = { onSeekStep(false) },
             modifier = Modifier
                 .size(54.dp)
@@ -425,7 +469,7 @@ internal fun PlayerCenterTransport(
                 )
             }
         } else {
-            IconButton(
+            HudTransportButton(
                 onClick = onPlayPause,
                 modifier = Modifier
                     .size(70.dp)
@@ -442,7 +486,7 @@ internal fun PlayerCenterTransport(
             }
         }
 
-        IconButton(
+        HudTransportButton(
             onClick = { onSeekStep(true) },
             modifier = Modifier
                 .size(54.dp)
@@ -518,12 +562,37 @@ internal fun PlayerBottomBar(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (isLive) {
+                    val isResumed = rememberEvwIsResumed()
+                    val dotAlpha = if (isResumed) {
+                        val pulse by rememberInfiniteTransition(label = "hud_live_dot")
+                            .animateFloat(
+                                initialValue = 1f,
+                                targetValue = 0.35f,
+                                animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+                                label = "hud_live_dot_alpha"
+                            )
+                        pulse
+                    } else {
+                        1f
+                    }
                     TextButton(onClick = onJumpToLive) {
-                        Text(
-                            text = "● REVENIR AU DIRECT",
-                            style = EvwBadgeTextStyle.copy(fontSize = 11.sp),
-                            color = EvwColors.WestBright
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .graphicsLayer { alpha = dotAlpha }
+                                    .clip(CircleShape)
+                                    .background(EvwColors.WestBright)
+                            )
+                            Text(
+                                text = "REVENIR AU DIRECT",
+                                style = EvwBadgeTextStyle.copy(fontSize = 11.sp),
+                                color = EvwColors.WestBright
+                            )
+                        }
                     }
                 } else if (hasDuration) {
                     PlayerTimeReadout(

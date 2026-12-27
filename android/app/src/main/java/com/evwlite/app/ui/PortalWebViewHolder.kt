@@ -243,12 +243,15 @@ class PersistentLiveWebViewHolder(
     }
 
     private fun loadCachedCatalog(): PortalCatalog {
-        val (cached, _) = diskCache.loadText("portal_catalog", 86400)
+        val (cached, _) = diskCache.loadText("portal_catalog", 1800)
         if (cached != null) {
             runCatching { return json.decodeFromString<PortalCatalog>(cached) }
         }
         return PortalCatalog()
     }
+
+    fun onHostPause() { setPollingPaused(true); webView?.onPause(); _popupWebView.value?.onPause(); flushCookiesNow() }
+    fun onHostResume() { webView?.onResume(); _popupWebView.value?.onResume(); setPollingPaused(false) }
 
     private inner class EvwNativeBridge {
         @JavascriptInterface

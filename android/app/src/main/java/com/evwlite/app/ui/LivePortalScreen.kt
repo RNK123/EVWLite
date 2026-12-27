@@ -1,5 +1,9 @@
 package com.evwlite.app.ui
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.view.ViewGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +41,19 @@ fun LivePortalScreen(
     catalogListState: LazyListState
 ) {
     val repo = vm.repo
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, holder) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> holder.onHostPause()
+                Lifecycle.Event.ON_RESUME -> holder.onHostResume()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val mode by holder.mode.collectAsState()
     val popupWv by holder.popupWebView.collectAsState()
 

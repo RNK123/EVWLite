@@ -1,5 +1,6 @@
 package com.evwlite.app.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -88,7 +89,12 @@ internal fun NativeEventDetailOverlay(
     val included = remember(title, tile?.title, fightCard) {
         includedMatchupsForTile(tile?.title.orEmpty(), fightCard) ?: includedMatchupsForTile(title, fightCard)
     }
-    var zoomedMatchup by remember { mutableStateOf<Matchup?>(null) }
+    val isLiveEvent = remember(tile, title, subtitle, dialogState.actions) {
+        (tile != null && portalTileStatus(tile) == TileStatus.LIVE) ||
+            LIVE_WORD_RE.containsMatchIn(title) ||
+            LIVE_WORD_RE.containsMatchIn(subtitle) ||
+            dialogState.actions.any { it.kind == "watch" && LIVE_WORD_RE.containsMatchIn(it.label) }
+    }
 
     Column(
         modifier = Modifier
@@ -148,7 +154,7 @@ internal fun NativeEventDetailOverlay(
                                 border = Color.White.copy(alpha = 0.18f),
                                 leadingIcon = Icons.Rounded.PlayArrow
                             )
-                            tile != null && portalTileStatus(tile) == TileStatus.LIVE -> EvwLiveBadge()
+                            isLiveEvent -> EvwLiveBadge()
                             else -> EvwUpcomingBadge()
                         }
                         tileTier?.let { EvwTierBadge(it) }
@@ -176,155 +182,171 @@ internal fun NativeEventDetailOverlay(
                     }
                 }
 
-                if (!dialogState.open) {
-                    Card(
-                        shape = EvwCardShape,
-                        border = EvwCardBorder,
-                        colors = CardDefaults.cardColors(containerColor = EvwColors.Surface),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = if (isReplay) "LANCEMENT DU REPLAY…" else "CHARGEMENT DE L'ÉVÉNEMENT…",
-                                style = EvwSectionTitleStyle.copy(fontSize = 13.sp)
-                            )
-                            LinearProgressIndicator(
-                                color = EvwColors.West,
-                                trackColor = EvwColors.East.copy(alpha = 0.22f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(4.dp)
-                                    .clip(EvwPillShape)
-                            )
-                            Text(
-                                text = "Vérification de l'accès et préparation du lecteur natif.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = EvwColors.Muted
-                            )
-                        }
-                    }
-                } else {
-                    if (dialogState.actions.isEmpty()) {
-                        Card(
-                            shape = EvwCardShape,
-                            border = EvwCardBorder,
-                            colors = CardDefaults.cardColors(containerColor = EvwColors.Surface),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Schedule,
-                                    contentDescription = null,
-                                    tint = EvwColors.Gold,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = "Cet événement n'a pas encore commencé.",
-                                    color = EvwColors.TextSecondary,
-                                    fontSize = 13.sp
-                                )
-                            }
-                        }
-                    }
-
-                    // Action buttons always prominently displayed above description
-                    dialogState.actions.forEach { act ->
-                        val btnLabel = localizePortalActionLabel(act.label, act.kind)
-                        val icon = when (act.kind) {
-                            "buy" -> AppIcons.ConfirmationNumber
-                            "watch" -> Icons.Rounded.PlayArrow
-                            "signin" -> Icons.Rounded.AccountCircle
-                            else -> null
-                        }
-                        if (act.kind == "other") {
-                            OutlinedButton(
-                                onClick = { onAction(act) },
-                                shape = EvwButtonShape,
-                                border = EvwStrongBorder,
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = EvwColors.Surface,
-                                    contentColor = EvwColors.Text
-                                ),
-                                contentPadding = PaddingValues(vertical = 12.dp, horizontal = 16.dp),
+                AnimatedContent(
+                    targetState = dialogState.open,
+                    label = "dialog_reveal"
+                ) { isOpen ->
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        if (!isOpen) {
+                            Card(
+                                shape = EvwCardShape,
+                                border = EvwCardBorder,
+                                colors = CardDefaults.cardColors(containerColor = EvwColors.Surface),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(btnLabel, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = if (isReplay) "LANCEMENT DU REPLAY…" else "CHARGEMENT DE L'ÉVÉNEMENT…",
+                                        style = EvwSectionTitleStyle.copy(fontSize = 13.sp)
+                                    )
+                                    LinearProgressIndicator(
+                                        color = EvwColors.West,
+                                        trackColor = EvwColors.East.copy(alpha = 0.22f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(EvwPillShape)
+                                    )
+                                    Text(
+                                        text = "Vérification de l'accès et préparation du lecteur natif.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = EvwColors.Muted
+                                    )
+                                }
                             }
                         } else {
-                            Button(
-                                onClick = { onAction(act) },
-                                shape = EvwButtonShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (act.kind == "signin") EvwColors.East else EvwColors.West,
-                                    contentColor = Color.White
-                                ),
-                                contentPadding = PaddingValues(vertical = 14.dp, horizontal = 16.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                if (icon != null) {
+                            if (dialogState.actions.isEmpty()) {
+                                Card(
+                                    shape = EvwCardShape,
+                                    border = EvwCardBorder,
+                                    colors = CardDefaults.cardColors(containerColor = EvwColors.Surface),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.Schedule,
+                                            contentDescription = null,
+                                            tint = EvwColors.Gold,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = "Cet événement n'a pas encore commencé.",
+                                            color = EvwColors.TextSecondary,
+                                            fontSize = 13.sp
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Action buttons always prominently displayed above description
+                            dialogState.actions.forEach { act ->
+                                val btnLabel = localizePortalActionLabel(act.label, act.kind)
+                                val icon = when (act.kind) {
+                                    "buy" -> AppIcons.ConfirmationNumber
+                                    "watch" -> Icons.Rounded.PlayArrow
+                                    "signin" -> Icons.Rounded.AccountCircle
+                                    else -> null
+                                }
+                                if (act.kind == "other") {
+                                    OutlinedButton(
+                                        onClick = { onAction(act) },
+                                        shape = EvwButtonShape,
+                                        border = EvwStrongBorder,
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = EvwColors.Surface,
+                                            contentColor = EvwColors.Text
+                                        ),
+                                        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 16.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(btnLabel, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { onAction(act) },
+                                        shape = EvwButtonShape,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (act.kind == "signin") EvwColors.East else EvwColors.West,
+                                            contentColor = Color.White
+                                        ),
+                                        contentPadding = PaddingValues(vertical = 14.dp, horizontal = 16.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        if (icon != null) {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(7.dp))
+                                        }
+                                        Text(btnLabel, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                    }
+                                }
+                            }
+
+                            if (!loggedIn && dialogState.actions.none { it.kind == "signin" }) {
+                                OutlinedButton(
+                                    onClick = onSignIn,
+                                    shape = EvwButtonShape,
+                                    border = EvwWestBorder,
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = EvwColors.ErrorBg,
+                                        contentColor = EvwColors.Text
+                                    ),
+                                    contentPadding = PaddingValues(vertical = 12.dp, horizontal = 16.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
                                     Icon(
-                                        imageVector = icon,
+                                        imageVector = Icons.Rounded.AccountCircle,
                                         contentDescription = null,
+                                        tint = EvwColors.WestBright,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(7.dp))
+                                    Text(
+                                        text = "Se connecter à mon compte EVW",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp
+                                    )
                                 }
-                                Text(btnLabel, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                            }
+
+                            included?.let { (tier, list) ->
+                                IncludedMatchupsSection(tier = tier, matchups = list, repo = repo)
+                            }
+
+                            if (dialogState.description.isNotEmpty()) {
+                                ExpandableDescriptionCard(description = dialogState.description)
                             }
                         }
-                    }
-
-                    if (!loggedIn && dialogState.actions.none { it.kind == "signin" }) {
-                        OutlinedButton(
-                            onClick = onSignIn,
-                            shape = EvwButtonShape,
-                            border = EvwWestBorder,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = EvwColors.ErrorBg,
-                                contentColor = EvwColors.Text
-                            ),
-                            contentPadding = PaddingValues(vertical = 12.dp, horizontal = 16.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AccountCircle,
-                                contentDescription = null,
-                                tint = EvwColors.WestBright,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(7.dp))
-                            Text(
-                                text = "Se connecter à mon compte EVW",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp
-                            )
-                        }
-                    }
-
-                    included?.let { (tier, list) ->
-                        IncludedMatchupsCard(
-                            tier = tier,
-                            matchups = list,
-                            repo = repo,
-                            onMatchupClick = { zoomedMatchup = it }
-                        )
-                    }
-
-                    if (dialogState.description.isNotEmpty()) {
-                        ExpandableDescriptionCard(description = dialogState.description)
                     }
                 }
             }
         }
     }
+}
 
+@Composable
+private fun IncludedMatchupsSection(
+    tier: MatchTier,
+    matchups: List<Matchup>,
+    repo: EvwRepository
+) {
+    var zoomedMatchup by remember { mutableStateOf<Matchup?>(null) }
+    IncludedMatchupsCard(
+        tier = tier,
+        matchups = matchups,
+        repo = repo,
+        onMatchupClick = { zoomedMatchup = it }
+    )
     zoomedMatchup?.let { mu ->
         MatchupZoomDialog(matchup = mu, repo = repo, onDismiss = { zoomedMatchup = null })
     }

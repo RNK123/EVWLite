@@ -375,6 +375,8 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
       if (pollingPaused) {
         clearTimeout(pushTimer);
         pushTimer = null;
+        clearTimeout(domMutationTimer);
+        domMutationTimer = null;
         cancelRetryTimers();
         cancelTransientObservers();
       } else {
@@ -396,11 +398,21 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
   const hookedDirtyVideos = new WeakSet();
   let pollingPaused = false;
   let pushTimer = null;
+  let domMutationTimer = null;
 
   function installDomDirtyObserver() {
     if (domObserverInstalled || !document.body || typeof MutationObserver === 'undefined') return;
     domObserverInstalled = true;
-    const obs = new MutationObserver(() => { domDirty = true; });
+    const obs = new MutationObserver(() => {
+      domDirty = true;
+      if (pollingPaused || domMutationTimer) return;
+      const isPlayer = document.body && document.body.classList.contains('evwlite-player-only');
+      if (isPlayer) return;
+      domMutationTimer = setTimeout(() => {
+        domMutationTimer = null;
+        if (!pollingPaused) pushUpdates();
+      }, 180);
+    });
     obs.observe(document.body, {
       childList: true,
       subtree: true,
@@ -472,7 +484,7 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
     const isPlayer = document.body && document.body.classList.contains('evwlite-player-only');
     if (isPlayer) window.__evwLaunching = false;
     const isLaunching = !isPlayer && (window.__evwLaunching || location.pathname.indexOf('/event') === 0);
-    const delayMs = isPlayer ? 900 : (isLaunching ? 250 : 1200);
+    const delayMs = isPlayer ? 900 : (isLaunching ? 250 : 2800);
     pushTimer = setTimeout(() => {
       pushTimer = null;
       if (pollingPaused) return;
@@ -498,7 +510,7 @@ internal const val PORTAL_BRIDGE_ACTIONS_JS = """
   };
   const initObserver = new MutationObserver(() => {
     domDirty = true;
-    if (document.querySelector('div.schedule-carousel button.schedule-tile')) {
+    if (document.querySelector('div.schedule-carousel button.schedule-tile, section[class*="hero"], div[class*="hero-banner"]')) {
       clearTimeout(obsTimer);
       obsTimer = setTimeout(() => {
         pushUpdates();
