@@ -566,6 +566,10 @@ void MainWindow::changeEvent(QEvent* event) {
             if (m_pageFadeAnim && m_pageFadeAnim->state() == QAbstractAnimation::Running) {
                 m_pageFadeAnim->stop();
             }
+            if (m_fadingPage) {
+                m_fadingPage->setGraphicsEffect(nullptr);
+                m_fadingPage = nullptr;
+            }
             if (m_liveView) m_liveView->setActive(false);
         } else if (m_liveView && isVisible()) {
             m_liveView->setActive(m_currentPage == PageHome);

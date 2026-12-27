@@ -1,9 +1,12 @@
 #include "data/EvwParsers.h"
+#include "ui/Motion.h"
 #include "ui/PortalBridgeHelpers.h"
 #include "ui/PortalCatalogHelpers.h"
 #include "ui/UiFormatters.h"
 
+#include <QApplication>
 #include <QJsonDocument>
+#include <QWidget>
 #include <iostream>
 
 #define ASSERT_TRUE(cond)                                                          \
@@ -22,7 +25,12 @@ QJsonObject parseObj(const char* raw) {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    }
+    QApplication app(argc, argv);
+
     // 1. parsePortalCatalogJson: full payload + defaultLoading fallback
     const auto catObj = parseObj(R"JSON({
         "loggedIn": true,
@@ -236,6 +244,38 @@ int main() {
     ASSERT_TRUE(!evw::hasPortalDialogChanged(d1, d2));
     d2.actions[0].label = QStringLiteral("Buy");
     ASSERT_TRUE(evw::hasPortalDialogChanged(d1, d2));
+
+    // 11. LivePulseBadge geometry regression
+    evw::motion::LivePulseBadge badge;
+    ASSERT_TRUE(badge.sizeHint().width() >= 50);
+    ASSERT_TRUE(badge.sizeHint().height() == 22);
+    ASSERT_TRUE(badge.minimumSizeHint().width() >= 50);
+    ASSERT_TRUE(badge.minimumSizeHint().height() == 22);
+
+    // 12. HoverGlowFilter cleanup on widget deletion
+    auto* w = new QWidget();
+    w->resize(120, 60);
+    w->show();
+    auto* filter = new evw::motion::HoverGlowFilter(w);
+    Q_UNUSED(filter);
+    const QWidget* rawPtr = w;
+    ASSERT_TRUE(evw::motion::HoverGlowFilter::glowFor(rawPtr) == 0.0);
+
+    // Entering hover on a visible widget advances glow within [0.0, 1.0].
+    QEvent enterEvent(QEvent::Enter);
+    QCoreApplication::sendEvent(w, &enterEvent);
+    QElapsedTimer waitTimer;
+    waitTimer.start();
+    while (waitTimer.elapsed() < 400 &&
+           evw::motion::HoverGlowFilter::glowFor(rawPtr) <= 0.0) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+    const qreal glow = evw::motion::HoverGlowFilter::glowFor(rawPtr);
+    ASSERT_TRUE(glow >= 0.0 && glow <= 1.0);
+    ASSERT_TRUE(glow > 0.0);
+
+    delete w;
+    ASSERT_TRUE(evw::motion::HoverGlowFilter::glowFor(rawPtr) == 0.0);
 
     std::cout << "All EVWLite desktop portal bridge & formatter tests passed!\n";
     return 0;
