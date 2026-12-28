@@ -140,3 +140,28 @@ target_include_directories(evwlite_ui_stress_tests PRIVATE src)
 target_link_libraries(evwlite_ui_stress_tests PRIVATE evwlite_core Qt6::Widgets)
 add_test(NAME EvwLiteUiStressTest COMMAND evwlite_ui_stress_tests)
 set_tests_properties(EvwLiteUiStressTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+set(EVWLITE_TEST_TARGETS
+    evwlite_tests
+    evwlite_tracker_tests
+    evwlite_portal_bridge_tests
+    evwlite_diagnostics_tests
+    evwlite_updater_tests
+    evwlite_discovery_tests
+    evwlite_ui_stress_tests
+)
+add_custom_target(evwlite_all_tests DEPENDS ${EVWLITE_TEST_TARGETS})
+
+if(EVWLITE_SANITIZERS)
+    set(EVWLITE_CTEST_NAMES
+        EvwLiteParsersAndCacheTest
+        EvwLiteTrackerFilterTest
+        EvwLitePortalBridgeAndFormattersTest
+        EvwLiteDiagnosticLoggerTest
+        EvwLiteUpdaterTest
+        EvwLiteDiscoveryAndMetadataTest
+        EvwLiteUiStressTest
+    )
+    # Clear host LD_PRELOAD wrappers (e.g. libwmclass_override.so) so libasan loads first.
+    set_property(TEST ${EVWLITE_CTEST_NAMES} APPEND PROPERTY ENVIRONMENT_MODIFICATION "LD_PRELOAD=unset:")
+endif()
