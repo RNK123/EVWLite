@@ -59,6 +59,7 @@ data class Matchup(
 @Immutable
 data class EventDetail(
     val id: Int,
+    val slug: String = "",
     val title: String,
     val dateLine: String = "",
     val timings: List<String> = emptyList(),

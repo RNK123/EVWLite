@@ -333,7 +333,10 @@ class MainActivity : ComponentActivity() {
                             vm = vm,
                             isFullscreen = isNativeFs,
                             onToggleFullscreen = { setNativeFullscreen(!isNativeFs) },
-                            onOpenFightCard = { showFightCard = true },
+                            onOpenFightCard = { eventId, slug ->
+                                vm.openEvent(eventId, slug)
+                                showFightCard = true
+                            },
                             onOpenAccount = { selectedTab = 3 },
                             catalogListState = catalogListState
                         )

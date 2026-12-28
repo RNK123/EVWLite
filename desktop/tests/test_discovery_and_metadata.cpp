@@ -326,16 +326,42 @@ void testRepositoryHttp304AndMultiPageDiscovery() {
     std::cout << "testRepositoryHttp304AndMultiPageDiscovery passed!" << std::endl;
 }
 
+static void testMergeHeroLinkAndDetailGuard() {
+    const qint64 now = 1800000000000LL;
+    EventSummary wp29, hero29, oldWp, pastHero;
+    wp29.id = 29000; wp29.slug = QStringLiteral("evw29"); wp29.title = QStringLiteral("EVW29");
+    wp29.link = QStringLiteral("https://evwsports.com/evw29/"); wp29.modifiedIso = QStringLiteral("2027-01-10T12:00:00"); wp29.sortOrder = 59;
+    hero29.slug = QStringLiteral("evw29"); hero29.title = QStringLiteral("EVW 29");
+    hero29.link = QStringLiteral("https://evwsports.com/"); hero29.startTimeUtcMs = now + 86400000LL; hero29.isUpcoming = true;
+    QVector<EventSummary> list{wp29};
+    mergeHeroEventIntoList(list, hero29, now);
+    if (list.size() != 1 || list.first().link != QLatin1String("https://evwsports.com/evw29/")) std::exit(1);
+
+    oldWp.id = 100; oldWp.slug = QStringLiteral("evw5-matches"); oldWp.modifiedIso = QStringLiteral("2023-06-07T00:00:00"); oldWp.sortOrder = 11;
+    pastHero.slug = QStringLiteral("evw29"); pastHero.startTimeUtcMs = now - 3600000LL; pastHero.sortOrder = 59;
+    QVector<EventSummary> sorted{oldWp, pastHero};
+    sortEventsList(sorted);
+    if (sorted.first().slug != QLatin1String("evw29")) std::exit(1);
+
+    EvwRepository repo;
+    int errCount = 0;
+    QObject::connect(&repo, &EvwRepository::errorOccurred, &repo, [&](const QString&, const QString&) { ++errCount; });
+    repo.fetchEventDetail(0, true);
+    repo.fetchEventDetail(-100001, true);
+    QCoreApplication::processEvents();
+    if (errCount != 0) std::exit(1);
+    std::cout << "testMergeHeroLinkAndDetailGuard passed!" << std::endl;
+}
+
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
-    
     testRomanNumeralsAndBroadSlugs();
     testMasonryCaptionsAndFilenameMetadata();
     testNonNumberedFutureCountdownHero();
     testTribeEventsAndCombineDiscovered();
     testMatchMetadataCrossRefAndFormatters();
     testRepositoryHttp304AndMultiPageDiscovery();
-    
+    testMergeHeroLinkAndDetailGuard();
     std::cout << "All EVWLite discovery, metadata & HTTP 304 tests passed!" << std::endl;
     return 0;
 }

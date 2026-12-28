@@ -41,7 +41,7 @@ public:
 signals:
     void fullscreenRequested(bool enter);
     void authStateChanged(bool known, bool loggedIn);
-    void openEventsRequested();
+    void openEventsRequested(int eventId = -1, const QString& eventSlug = {});
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

@@ -34,7 +34,7 @@ signals:
     void tileSelected(const evw::PortalTile& tile);
     void signInRequested();
     void refreshRequested();
-    void openEventsRequested();
+    void openEventsRequested(int eventId = -1, const QString& eventSlug = {});
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
@@ -71,6 +71,8 @@ private:
     QPointer<QWidget> m_matchupsHost;
     int m_homeEventId = -1;
     QString m_homeEventTitle;
+    QString m_homeEventSlug;
+    bool m_homeEventLoaded = false;
     EventDetail m_homeEvent;
     QString m_homeEventSig;
     QString m_lastCatalogSig;

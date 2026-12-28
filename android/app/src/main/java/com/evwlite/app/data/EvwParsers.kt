@@ -574,6 +574,14 @@ object EvwParsers {
                 .thenByDescending { it.sortOrder }
         )
 
+    private fun isEvwHomepageRootUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return true
+        val noQuery = trimmed.substringBefore('#').substringBefore('?').trimEnd('/')
+        return noQuery.equals("https://evwsports.com", ignoreCase = true) ||
+            noQuery.equals("https://www.evwsports.com", ignoreCase = true)
+    }
+
     fun mergeHeroEvent(
         events: List<EventSummary>,
         hero: HomeHeroEvent?,
@@ -594,6 +602,7 @@ object EvwParsers {
                     bannerUrl = hero.bannerUrl.ifEmpty { ev.bannerUrl },
                     ppvUrl = hero.ppvUrl.ifEmpty { ev.ppvUrl },
                     ticketsUrl = hero.ticketsUrl.ifEmpty { ev.ticketsUrl },
+                    link = if (!isEvwHomepageRootUrl(hero.detailsUrl)) hero.detailsUrl else ev.link,
                     startTimeUtcMs = if (hero.startTimeUtcMs > 0L) hero.startTimeUtcMs else ev.startTimeUtcMs,
                     isUpcoming = heroUpcoming || ev.isUpcoming
                 )
@@ -608,7 +617,7 @@ object EvwParsers {
                 bannerUrl = hero.bannerUrl,
                 ppvUrl = hero.ppvUrl,
                 ticketsUrl = hero.ticketsUrl,
-                link = hero.detailsUrl.ifEmpty { "https://evwsports.com/" },
+                link = if (!isEvwHomepageRootUrl(hero.detailsUrl)) hero.detailsUrl else "https://evwsports.com/",
                 startTimeUtcMs = hero.startTimeUtcMs,
                 isUpcoming = heroUpcoming
             )
@@ -851,9 +860,10 @@ object EvwParsers {
     }
 
     fun parseEventDetail(wpJson: String): EventDetail {
-        val obj = parseFirstJsonObject(wpJson) ?: return EventDetail(0, "")
+        val obj = parseFirstJsonObject(wpJson) ?: return EventDetail(0, "", "")
 
         val id = obj["id"]?.jsonPrimitive?.intOrNull ?: 0
+        val slug = obj["slug"]?.jsonPrimitive?.content?.trim().orEmpty()
         val title = decodeHtmlEntities(
             obj["title"]?.jsonObject?.get("rendered")?.jsonPrimitive?.content?.trim().orEmpty()
         )
@@ -900,7 +910,7 @@ object EvwParsers {
             matchups += parseMatchCaptionAndUrl(mTitle, imgUrl, activeSection, caption)
         }
 
-        return EventDetail(id, title, dateLine, timings, matchups)
+        return EventDetail(id = id, slug = slug, title = title, dateLine = dateLine, timings = timings, matchups = matchups)
     }
 
     fun parseRankingsHtml(html: String): List<RankingDivision> {

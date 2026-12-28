@@ -9,6 +9,7 @@ import com.evwlite.app.data.MatchMetadata.parseDivisionText
 import com.evwlite.app.data.MatchMetadata.resolveMatchup
 import com.evwlite.app.data.MatchMetadata.resolveResultMatch
 import com.evwlite.app.model.EventSummary
+import com.evwlite.app.model.HomeHeroEvent
 import com.evwlite.app.model.MatchResult
 import com.evwlite.app.model.Matchup
 import com.evwlite.app.model.RankedAthlete
@@ -160,6 +161,34 @@ class MatchMetadataAndDiscoveryTest {
         val evw28Idx = combined.indexOfFirst { it.id == 280 }
         assertTrue(evw28Idx > 0)
         assertTrue(combined.take(evw28Idx).all { it.isUpcoming })
+    }
+
+    @Test
+    fun mergeHeroEventPreservesWpLinkWhenHeroDetailsUrlEmptyOrDefault() {
+        val wpLink = "https://evwsports.com/evw29/"
+        val nowMs = Instant.parse("2026-12-27T00:00:00Z").toEpochMilli()
+        val hero = HomeHeroEvent(
+            title = "EVW 29",
+            slug = "evw29",
+            promo = "evw",
+            number = 29,
+            startTimeUtcMs = Instant.parse("2028-05-01T18:00:00Z").toEpochMilli()
+        )
+        val wpEvents = listOf(
+            EventSummary(
+                id = 99999,
+                slug = "evw29",
+                title = "EVW 29",
+                link = wpLink,
+                modifiedIso = "2026-12-25"
+            )
+        )
+        for (detailsUrl in listOf("", "https://evwsports.com/")) {
+            val merged = EvwParsers.mergeHeroEvent(wpEvents, hero.copy(detailsUrl = detailsUrl), nowMs)
+            assertEquals(1, merged.size)
+            val ev = merged.first { it.id == 99999 }
+            assertEquals(wpLink, ev.link)
+        }
     }
 
     @Test

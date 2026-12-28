@@ -512,6 +512,7 @@ class EvwRepository(
         force: Boolean = false,
         onCached: ((EventDetail) -> Unit)? = null
     ): EventDetail? = withContext(Dispatchers.IO) {
+        if (eventId <= 0) return@withContext null
         fetchWithStaleCache(
             cacheKey = "event_detail_$eventId",
             url = "$wpBaseUrl/pages/$eventId?_fields=id,slug,title,link,modified,content",

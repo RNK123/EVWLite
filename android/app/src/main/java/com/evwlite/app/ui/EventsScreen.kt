@@ -34,7 +34,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,7 +44,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontStyle
@@ -90,25 +88,22 @@ fun EventsScreen(
     val detail by vm.selectedEventDetail.collectAsState()
     val eventsLoading by vm.eventsLoading.collectAsState()
     val detailLoading by vm.eventDetailLoading.collectAsState()
+    val selectedEventId by vm.selectedEventId.collectAsState()
+    val selectedUpcomingEvent by vm.selectedUpcomingEvent.collectAsState()
     val crossRef by vm.matchCrossRefContext.collectAsState()
     LaunchedEffect(Unit) { vm.ensureCrossRefLoaded() }
     var selectedMatchIdx by remember { mutableStateOf<Int?>(null) }
-    // Synthetic upcoming events (id <= 0) have no detail endpoint — show the announcement view.
-    var selectedUpcomingEvent by remember { mutableStateOf<EventSummary?>(null) }
+    val announcementGridState = rememberLazyGridState()
 
     val isLoading = eventsLoading || detailLoading
     val hero = upcomingHero
-    val currentDetailTitle = detail?.title?.takeIf { it.isNotEmpty() }
     val announcementEvent = selectedUpcomingEvent ?: hero?.takeIf { detail == null && !isLoading && it.id <= 0 }
     val showAnnouncement = announcementEvent != null
+    val selectedEvent = selectedEventId?.let { id -> events.firstOrNull { it.id == id } }
     val selectedTitle = when {
-        showAnnouncement -> announcementEvent.title.takeIf { it.isNotEmpty() } ?: "Événement à venir"
-        currentDetailTitle != null -> currentDetailTitle
-        else -> events.firstOrNull()?.title ?: "Sélectionner un événement"
-    }
-
-    val heroScrollOffset by remember(gridState) {
-        derivedStateOf { if (gridState.firstVisibleItemIndex == 0) gridState.firstVisibleItemScrollOffset.toFloat() else 0f }
+        selectedUpcomingEvent != null -> selectedUpcomingEvent?.title?.takeIf { it.isNotEmpty() } ?: "Événement à venir"
+        selectedEvent != null -> selectedEvent.title.takeIf { it.isNotEmpty() } ?: "Sélectionner un événement"
+        else -> "Sélectionner un événement"
     }
 
     Column(
@@ -132,14 +127,13 @@ fun EventsScreen(
                 items = events,
                 isSelected = { item ->
                     val sel = selectedUpcomingEvent
-                    if (sel != null) item.id == sel.id && item.slug == sel.slug else item.id == detail?.id
+                    if (sel != null) item.id == sel.id && item.slug == sel.slug else item.id == selectedEventId
                 },
-                itemLabel = { it.title },
+                itemLabel = { item -> if (item.isUpcoming) "${item.title} · À venir" else item.title },
                 onSelect = { item ->
                     if (item.id <= 0) {
-                        selectedUpcomingEvent = item
+                        vm.selectUpcomingEvent(item)
                     } else {
-                        selectedUpcomingEvent = null
                         vm.selectEvent(item.id)
                     }
                 },
@@ -157,7 +151,7 @@ fun EventsScreen(
             showAnnouncement -> {
                 val ev = announcementEvent
                 LazyVerticalGrid(
-                    state = gridState,
+                    state = announcementGridState,
                     columns = GridCells.Adaptive(minSize = 152.dp),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -169,7 +163,7 @@ fun EventsScreen(
                             event = ev,
                             repo = vm.repo,
                             onOpenLive = onOpenLive,
-                            onBackToCard = if (currentDetail != null) ({ selectedUpcomingEvent = null }) else null
+                            onBackToCard = if (currentDetail != null) ({ vm.selectEvent(currentDetail.id) }) else null
                         )
                     }
                 }
@@ -215,17 +209,6 @@ fun EventsScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    if (hero != null && !(selectedUpcomingEvent != null && (selectedUpcomingEvent?.slug == hero.slug || selectedUpcomingEvent?.id == hero.id))) {
-                        item(key = "broadcast_spotlight_${hero.id}_${hero.title}", span = { GridItemSpan(maxLineSpan) }, contentType = "broadcast_hero") {
-                            BroadcastHeroSpotlight(
-                                event = hero,
-                                repo = vm.repo,
-                                scrollOffset = heroScrollOffset,
-                                onOpenLive = onOpenLive,
-                                onClick = { selectedUpcomingEvent = hero }
-                            )
-                        }
-                    }
                     item(key = "hero_${currentDetail.id}", span = { GridItemSpan(maxLineSpan) }, contentType = "event_hero") {
                         EventHeroCard(detail = currentDetail, onOpenLive = onOpenLive)
                     }
@@ -346,75 +329,6 @@ private fun EventHeroCtas(
                 onClick = { runCatching { uriHandler.openUri(ticketsUrl) } },
                 modifier = Modifier.weight(1f)
             )
-        }
-    }
-}
-
-/** Full-bleed broadcast hero for the next upcoming event, with scroll parallax. */
-@Composable
-private fun BroadcastHeroSpotlight(
-    event: EventSummary,
-    repo: EvwRepository,
-    scrollOffset: Float,
-    onOpenLive: () -> Unit,
-    onClick: () -> Unit
-) {
-    val dateText = remember(event.startTimeUtcMs) { formatEventLocalDateTime(event.startTimeUtcMs) }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(16f / 9f)
-            .clip(EvwHeroShape)
-            .border(1.dp, EvwSpecularBorderGradient, EvwHeroShape)
-            .evwPressClickable(pressedScale = 0.99f, haptic = true, onClick = onClick)
-    ) {
-        EvwAsyncImage(
-            url = event.bannerUrl,
-            contentDescription = event.title,
-            repo = repo,
-            maxDim = 1080,
-            showMonogram = true,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    translationY = scrollOffset * 0.22f
-                    alpha = 1f - (scrollOffset / 900f).coerceIn(0f, 0.18f)
-                }
-        )
-        Box(Modifier.fillMaxSize().background(EventHeroScrim))
-        Column(
-            verticalArrangement = Arrangement.spacedBy(7.dp),
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-        ) {
-            EventHeroBadges(event)
-            Text(
-                text = event.title,
-                style = EvwHeroTitleStyle,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (dateText.isNotEmpty()) {
-                    Text(
-                        text = dateText,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = EvwColors.Gold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                }
-                EvwCountdownPill(startTimeUtcMs = event.startTimeUtcMs)
-            }
-            EventHeroCtas(event = event, onOpenLive = onOpenLive)
         }
     }
 }

@@ -113,7 +113,7 @@ internal fun NativeCatalogOverlay(
     onPlayTile: (PortalTile) -> Unit,
     onSignIn: () -> Unit,
     onRefresh: () -> Unit,
-    onOpenFightCard: () -> Unit,
+    onOpenFightCard: (eventId: Int?, slug: String?) -> Unit,
     onOpenAccount: () -> Unit,
     listState: LazyListState = rememberLazyListState()
 ) {
@@ -299,17 +299,17 @@ private fun HeroSlot(
     repo: EvwRepository,
     listState: LazyListState,
     onPlay: (PortalTile) -> Unit,
-    onOpenFightCard: () -> Unit,
+    onOpenFightCard: (eventId: Int?, slug: String?) -> Unit,
     onRefresh: () -> Unit
 ) {
-    val fightCard by vm.selectedEventDetail.collectAsState()
+    val homeDetail by vm.homeEventDetail.collectAsState()
     when {
         featured != null -> HomeHero(
             tile = featured,
-            fightCard = fightCard,
+            fightCard = homeDetail,
             repo = repo,
             onPlay = { onPlay(featured) },
-            onOpenFightCard = onOpenFightCard,
+            onOpenFightCard = { onOpenFightCard(homeDetail?.id, homeDetail?.slug) },
             status = featuredStatus,
             scrollOffsetProvider = {
                 if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 10000f
@@ -332,11 +332,11 @@ private fun HeroSlot(
 private fun UpcomingHeroSpotlightSlot(
     vm: EvwViewModel,
     repo: EvwRepository,
-    onClick: () -> Unit
+    onClick: (eventId: Int?, slug: String?) -> Unit
 ) {
     val upcoming by vm.upcomingHeroEvent.collectAsState()
     val event = upcoming ?: return
-    UpcomingHeroSpotlightCard(event = event, repo = repo, onClick = onClick)
+    UpcomingHeroSpotlightCard(event = event, repo = repo, onClick = { onClick(event.id, event.slug) })
 }
 
 @Composable
@@ -396,6 +396,12 @@ private fun UpcomingHeroSpotlightCard(
             if (event.startTimeUtcMs > 0L) {
                 EvwCountdownPill(startTimeUtcMs = event.startTimeUtcMs)
             }
+            Spacer(Modifier.height(2.dp))
+            EvwGlassButton(
+                text = if (event.id <= 0) "Voir l'événement" else "Voir la carte",
+                onClick = onClick,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -404,10 +410,10 @@ private fun UpcomingHeroSpotlightCard(
 private fun FightCardRowSlot(
     vm: EvwViewModel,
     repo: EvwRepository,
-    onSeeAll: () -> Unit
+    onSeeAll: (eventId: Int?, slug: String?) -> Unit
 ) {
-    val fightCard by vm.selectedEventDetail.collectAsState()
-    val fightCardLoading by vm.eventDetailLoading.collectAsState()
+    val fightCard by vm.homeEventDetail.collectAsState()
+    val fightCardLoading by vm.homeEventLoading.collectAsState()
     val crossRef by vm.matchCrossRefContext.collectAsState()
     LaunchedEffect(Unit) { vm.ensureCrossRefLoaded() }
     var selectedMatchIdx by remember { mutableStateOf<Int?>(null) }
@@ -415,7 +421,7 @@ private fun FightCardRowSlot(
         detail = fightCard,
         loading = fightCardLoading,
         repo = repo,
-        onSeeAll = onSeeAll,
+        onSeeAll = { onSeeAll(fightCard?.id, fightCard?.slug) },
         onPosterClick = { mu -> selectedMatchIdx = fightCard?.matchups?.indexOf(mu) ?: -1 },
         crossRef = crossRef
     )

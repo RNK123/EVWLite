@@ -109,21 +109,14 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
     headRow1->addWidget(ppvBtn, 0, Qt::AlignVCenter);
     root->addLayout(headRow1);
 
-    // ── Broadcast Hero Spotlight (upcoming event) ──
-    m_spotlight = new QFrame(this);
-    m_spotlight->setObjectName(QStringLiteral("BroadcastSpotlight"));
-    m_spotlight->setVisible(false);
-    auto* spotLay = new QVBoxLayout(m_spotlight);
-    spotLay->setContentsMargins(0, 0, 0, 0);
-    root->addWidget(m_spotlight);
-
     auto* escSc = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     escSc->setContext(Qt::WidgetWithChildrenShortcut);
     connect(escSc, &QShortcut::activated, this, &EventsView::backRequested);
     connect(backBtn, &QPushButton::clicked, this, &EventsView::backRequested);
 
     // ── Hero card: event identity (East→West gradient strip) ──
-    auto* hero = new QFrame(this);
+    m_heroCard = new QFrame(this);
+    auto* hero = m_heroCard;
     hero->setObjectName(QStringLiteral("HeroCard"));
     auto* heroOuter = new QHBoxLayout(hero);
     heroOuter->setContentsMargins(18, 16, 22, 16);
@@ -204,7 +197,6 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
         m_hasSelectedEvent = true;
         m_selectedEventId = ev.id;
         m_selectedEventSlug = ev.slug;
-        refreshSpotlight();
         m_heroTitle->setText(ev.title);
         m_heroDate->setText(ev.startTimeUtcMs > 0
             ? formatEventLocalDateTime(ev.startTimeUtcMs)
@@ -215,11 +207,13 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
         m_showingUpcomingDetail = false;
         m_lastRenderedId = -1;
         if (ev.id <= 0) {
+            if (m_heroCard) m_heroCard->setVisible(false);
             // Synthetic upcoming event (before WP detail page exists): never fetch detail <= 0.
             if (m_loaded) renderUpcomingSpotlightDetail(ev, true);
             else showLoadingSkeletons();
             return;
         }
+        if (m_heroCard) m_heroCard->setVisible(true);
         if (m_loaded) showLoadingSkeletons();
         if (m_repo) m_repo->fetchEventDetail(ev.id);
     });
@@ -230,7 +224,7 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
     };
 
     if (m_repo) {
-        connect(m_repo, &EvwRepository::eventsListReady, this, [this](const QVector<EventSummary>& events, bool) {
+        connect(m_repo, &EvwRepository::eventsListReady, this, [this](const QVector<EventSummary>& events, bool fromCache) {
             if (events.isEmpty()) return;
             const bool hadSelection = m_hasSelectedEvent;
             int prevId = -1;
@@ -246,7 +240,21 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
             m_eventCombo->blockSignals(true);
             m_eventCombo->clear();
             int selectIdx = -1;
-            if (hadSelection) {
+
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+
+            // 1) Pending selection from Home navigation
+            if (m_hasPendingSelect) {
+                for (int i = 0; i < events.size(); ++i) {
+                    if (m_pendingSelectId > 0 && events[i].id == m_pendingSelectId) { selectIdx = i; break; }
+                    if (!m_pendingSelectSlug.isEmpty() && events[i].slug.compare(m_pendingSelectSlug, Qt::CaseInsensitive) == 0) { selectIdx = i; break; }
+                    if (m_pendingSelectId == 0 && m_pendingSelectSlug.isEmpty() && events[i].id == 0) { selectIdx = i; break; }
+                }
+                if (selectIdx >= 0 || !fromCache) m_hasPendingSelect = false;
+            }
+
+            // 2) Preserve previous selection
+            if (selectIdx < 0 && hadSelection) {
                 for (int i = 0; i < events.size(); ++i) {
                     if (events[i].id == prevId && (prevId != 0 || events[i].slug == prevSlug)) {
                         selectIdx = i;
@@ -255,15 +263,16 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
                 }
                 if (selectIdx < 0 && !prevSlug.isEmpty()) {
                     for (int i = 0; i < events.size(); ++i) {
-                        if (events[i].slug == prevSlug) {
+                        if (events[i].slug.compare(prevSlug, Qt::CaseInsensitive) == 0) {
                             selectIdx = i;
                             break;
                         }
                     }
                 }
             }
+
+            // 3) Default to first event with id > 0, falling back to 0.
             if (selectIdx < 0) {
-                // First load: default to the latest real card (id > 0), falling back to 0.
                 selectIdx = 0;
                 for (int i = 0; i < events.size(); ++i) {
                     if (events[i].id > 0) {
@@ -272,21 +281,32 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
                     }
                 }
             }
+
             for (int i = 0; i < events.size(); ++i) {
-                m_eventCombo->addItem(events[i].title, events[i].id);
+                const QString label = isUpcomingEvent(events[i], now)
+                    ? QStringLiteral("%1  ·  À venir").arg(events[i].title)
+                    : events[i].title;
+                m_eventCombo->addItem(label, events[i].id);
             }
             m_eventCombo->setCurrentIndex(selectIdx);
             m_eventCombo->blockSignals(false);
             m_hasSelectedEvent = true;
             m_selectedEventId = events[selectIdx].id;
             m_selectedEventSlug = events[selectIdx].slug;
-            refreshSpotlight();
+
+            // Update hero title/date immediately
+            m_heroTitle->setText(events[selectIdx].title);
+            m_heroDate->setText(events[selectIdx].startTimeUtcMs > 0
+                ? formatEventLocalDateTime(events[selectIdx].startTimeUtcMs)
+                : QStringLiteral("Chargement de la carte…"));
+            if (m_heroCard) m_heroCard->setVisible(m_selectedEventId > 0);
+
             m_showingUpcomingDetail = false;
             m_lastRenderedId = -1;
             if (m_selectedEventId <= 0) {
                 if (m_loaded) renderUpcomingSpotlightDetail(events[selectIdx], true);
             } else {
-                m_repo->fetchEventDetail(events[selectIdx].id);
+                if (m_repo) m_repo->fetchEventDetail(events[selectIdx].id);
             }
         });
 
@@ -294,6 +314,7 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
             if (m_selectedEventId <= 0 || detail.id != m_selectedEventId) return;
             m_showingUpcomingDetail = false;
             m_currentDetail = detail;
+            if (m_heroCard) m_heroCard->setVisible(true);
             if (m_loaded) renderDetail(detail);
         });
 
@@ -368,6 +389,48 @@ void EventsView::refresh() {
     }
 }
 
+void EventsView::selectEvent(int eventId, const QString& slug) {
+    if (m_events.isEmpty()) {
+        m_hasPendingSelect = true;
+        m_pendingSelectId = eventId;
+        m_pendingSelectSlug = slug;
+        return;
+    }
+    int idx = -1;
+    for (int i = 0; i < m_events.size(); ++i) {
+        const EventSummary& ev = m_events[i];
+        if (eventId > 0 && ev.id == eventId) { idx = i; break; }
+        if (!slug.isEmpty() && ev.slug.compare(slug, Qt::CaseInsensitive) == 0) { idx = i; break; }
+        if (eventId == 0 && slug.isEmpty() && ev.id == 0) { idx = i; break; }
+    }
+    if (idx < 0) {
+        m_hasPendingSelect = true;
+        m_pendingSelectId = eventId;
+        m_pendingSelectSlug = slug;
+        return;
+    }
+    const EventSummary& ev = m_events[idx];
+    if (m_eventCombo->currentIndex() == idx) {
+        m_heroTitle->setText(ev.title);
+        m_heroDate->setText(ev.startTimeUtcMs > 0
+            ? formatEventLocalDateTime(ev.startTimeUtcMs)
+            : QStringLiteral("Chargement de la carte…"));
+        if (m_heroCard) m_heroCard->setVisible(ev.id > 0);
+        m_hasSelectedEvent = true;
+        m_selectedEventId = ev.id;
+        m_selectedEventSlug = ev.slug;
+        m_showingUpcomingDetail = false;
+        m_lastRenderedId = -1;
+        if (ev.id <= 0) {
+            if (m_loaded) renderUpcomingSpotlightDetail(ev, true);
+        } else if (m_currentDetail.id != ev.id && m_repo) {
+            m_repo->fetchEventDetail(ev.id);
+        }
+        return;
+    }
+    m_eventCombo->setCurrentIndex(idx);
+}
+
 int EventsView::availableGridWidth() const {
     return availableScrollWidth(m_scroll, width(), 260);
 }
@@ -393,136 +456,8 @@ void EventsView::setupBannerImage(QLabel* banner, const QString& url, QSet<QStri
     }
 }
 
-void EventsView::refreshSpotlight() {
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    const EventSummary* upcoming = nullptr;
-    for (const auto& ev : m_events) {
-        if (isUpcomingEvent(ev, now)) { upcoming = &ev; break; }
-    }
-    if (!upcoming) {
-        m_hasSpotlight = false;
-        m_spotlightEvent = EventSummary();
-        m_spotlight->setVisible(false);
-        clearLayout(m_spotlight->layout());
-        return;
-    }
-    const EventSummary ev = *upcoming;
-    const bool selectedIsSpotlight = m_hasSelectedEvent &&
-        ((ev.id != 0 && m_selectedEventId == ev.id) ||
-         (!ev.slug.isEmpty() && m_selectedEventSlug == ev.slug));
-    if (m_hasSpotlight &&
-        m_spotlightEvent.id == ev.id &&
-        m_spotlightEvent.title == ev.title &&
-        m_spotlightEvent.bannerUrl == ev.bannerUrl &&
-        m_spotlightEvent.location == ev.location &&
-        m_spotlightEvent.link == ev.link &&
-        m_spotlightEvent.ticketsUrl == ev.ticketsUrl &&
-        m_spotlightEvent.startTimeUtcMs == ev.startTimeUtcMs &&
-        m_spotlightEvent.isUpcoming == ev.isUpcoming) {
-        m_spotlight->setVisible(!selectedIsSpotlight);
-        return;
-    }
-    m_hasSpotlight = true;
-    m_spotlightEvent = ev;
-    clearLayout(m_spotlight->layout());
-
-    auto* banner = new BannerLabel(m_spotlight);
-    banner->setObjectName(QStringLiteral("SpotlightBanner"));
-    m_spotlightBanner = banner;
-    banner->setMinimumHeight(202);
-    auto* bl = new QVBoxLayout(banner);
-    bl->setContentsMargins(26, 18, 26, 20);
-    bl->setSpacing(8);
-
-    auto* topRow = new QHBoxLayout();
-    topRow->setSpacing(10);
-    const bool isLive = ev.isUpcoming && ev.startTimeUtcMs > 0 && ev.startTimeUtcMs <= now;
-    if (isLive) {
-        topRow->addWidget(new motion::LivePulseBadge(banner), 0, Qt::AlignVCenter);
-    } else {
-        auto* upcomingPill = new QLabel(banner);
-        upcomingPill->setObjectName(QStringLiteral("UpcomingPill"));
-        upcomingPill->setFixedHeight(24);
-        // Crisp icon + uppercase label in one compact pill.
-        auto* pillRow = new QHBoxLayout(upcomingPill);
-        pillRow->setContentsMargins(8, 0, 10, 0);
-        pillRow->setSpacing(5);
-        auto* ico = new QLabel(upcomingPill);
-        ico->setFixedSize(13, 13);
-        ico->setPixmap(renderVectorIconPixmap(UiIcon::Clock, pal::goldSoft(), 13));
-        auto* txt = new QLabel(QStringLiteral("PROCHAIN ÉVÉNEMENT"), upcomingPill);
-        txt->setObjectName(QStringLiteral("UpcomingPillText"));
-        pillRow->addWidget(ico);
-        pillRow->addWidget(txt);
-        topRow->addWidget(upcomingPill, 0, Qt::AlignVCenter);
-    }
-    topRow->addStretch(1);
-    if (!ev.location.isEmpty()) {
-        auto* loc = makeCompactPill(ev.location, QStringLiteral("SpotlightLocation"), banner, 24);
-        topRow->addWidget(loc, 0, Qt::AlignVCenter);
-    }
-    bl->addLayout(topRow);
-    bl->addStretch(1);
-
-    auto* title = new QLabel(ev.title.isEmpty() ? QStringLiteral("EVW") : ev.title, banner);
-    title->setObjectName(QStringLiteral("SpotlightTitle"));
-    title->setWordWrap(true);
-    bl->addWidget(title);
-
-    auto* metaRow = new QHBoxLayout();
-    metaRow->setSpacing(12);
-    const QString localDate = ev.startTimeUtcMs > 0 ? formatEventLocalDateTime(ev.startTimeUtcMs) : QString();
-    if (!localDate.isEmpty()) {
-        auto* dt = new QLabel(localDate, banner);
-        dt->setObjectName(QStringLiteral("SpotlightDate"));
-        metaRow->addWidget(dt, 0, Qt::AlignVCenter);
-    }
-    if (ev.startTimeUtcMs > 0 && ev.startTimeUtcMs > now) {
-        auto* cd = new motion::CountdownBadge(banner);
-        cd->setObjectName(QStringLiteral("SpotlightCountdown"));
-        cd->setTargetUtcMs(ev.startTimeUtcMs);
-        metaRow->addWidget(cd, 0, Qt::AlignVCenter);
-    }
-    metaRow->addStretch(1);
-    bl->addLayout(metaRow);
-
-    auto* ctaRow = new QHBoxLayout();
-    ctaRow->setSpacing(10);
-    auto* liveBtn = new QPushButton(QStringLiteral("Ouvrir Live / PPV"), banner);
-    liveBtn->setObjectName(QStringLiteral("PrimaryBtn"));
-    liveBtn->setCursor(Qt::PointingHandCursor);
-    liveBtn->setIcon(makeVectorIcon(UiIcon::Play, Qt::white, 14));
-    liveBtn->setIconSize(QSize(14, 14));
-    connect(liveBtn, &QPushButton::clicked, this, &EventsView::openLiveRequested);
-    ctaRow->addWidget(liveBtn);
-
-    if (!ev.link.isEmpty()) {
-        auto* siteBtn = new QPushButton(QStringLiteral("Site officiel"), banner);
-        siteBtn->setObjectName(QStringLiteral("SecondaryBtn"));
-        siteBtn->setCursor(Qt::PointingHandCursor);
-        siteBtn->setIcon(makeVectorIcon(UiIcon::ExternalArrow, pal::text(), 14));
-        siteBtn->setIconSize(QSize(14, 14));
-        connect(siteBtn, &QPushButton::clicked, this, [url = ev.link]() { openExternalUrl(url); });
-        ctaRow->addWidget(siteBtn);
-    }
-    if (!ev.ticketsUrl.isEmpty()) {
-        auto* ticketsBtn = new QPushButton(QStringLiteral("Billets"), banner);
-        ticketsBtn->setObjectName(QStringLiteral("SecondaryBtn"));
-        ticketsBtn->setCursor(Qt::PointingHandCursor);
-        ticketsBtn->setIcon(makeVectorIcon(UiIcon::Ticket, pal::goldSoft(), 14));
-        ticketsBtn->setIconSize(QSize(14, 14));
-        connect(ticketsBtn, &QPushButton::clicked, this, [url = ev.ticketsUrl]() { openExternalUrl(url); });
-        ctaRow->addWidget(ticketsBtn);
-    }
-    ctaRow->addStretch(1);
-    bl->addLayout(ctaRow);
-
-    m_spotlight->layout()->addWidget(banner);
-    m_spotlight->setVisible(!selectedIsSpotlight);
-    setupBannerImage(banner, ev.bannerUrl);
-}
-
 void EventsView::renderUpcomingSpotlightDetail(const EventSummary& ev, bool forceRelayout) {
+    if (m_heroCard) m_heroCard->setVisible(false);
     const int availW = availableGridWidth();
     if (!forceRelayout &&
         m_showingUpcomingDetail &&
@@ -564,6 +499,7 @@ void EventsView::renderUpcomingSpotlightDetail(const EventSummary& ev, bool forc
 }
 
 void EventsView::showLoadingSkeletons() {
+    if (m_heroCard) m_heroCard->setVisible(true);
     const int availW = availableGridWidth();
     m_lastLayoutWidth = availW;
     m_gridContainer->setUpdatesEnabled(false);
@@ -583,6 +519,7 @@ void EventsView::showLoadingSkeletons() {
 }
 
 void EventsView::showErrorState(const QString& message) {
+    if (m_heroCard) m_heroCard->setVisible(true);
     m_gridContainer->setUpdatesEnabled(false);
     m_imageTargets.clear();
     clearLayout(m_grid);
@@ -600,6 +537,7 @@ void EventsView::showErrorState(const QString& message) {
 }
 
 void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
+    if (m_heroCard) m_heroCard->setVisible(true);
     const QString firstTitle = detail.matchups.isEmpty() ? QString() : detail.matchups.first().title;
     const int availW = availableGridWidth();
     if (!forceRelayout &&
@@ -759,16 +697,9 @@ void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
 }
 
 void EventsView::updateImageLabels(const QString& url, const QPixmap& px) {
-    const bool hasTargets = m_imageTargets.contains(url);
-    const bool isSpotlightBanner = m_spotlightBanner && m_hasSpotlight &&
-        url == m_spotlightEvent.bannerUrl;
-    if (!hasTargets && !isSpotlightBanner) return;
+    if (!m_imageTargets.contains(url)) return;
     const QPixmap base = (!px.isNull()) ? px : (m_repo ? m_repo->cachedPixmap(url) : QPixmap());
     if (base.isNull()) return;
-    if (isSpotlightBanner) {
-        if (auto* b = dynamic_cast<BannerLabel*>(m_spotlightBanner.data())) b->setBannerPixmap(base);
-    }
-    if (!hasTargets) return;
     const auto targets = m_imageTargets.take(url);
     for (const QPointer<QLabel>& lbl : targets) {
         if (!lbl) continue;

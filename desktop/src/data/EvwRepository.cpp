@@ -616,6 +616,7 @@ void EvwRepository::fetchEventsList(bool forceRefresh) {
 }
 
 void EvwRepository::fetchEventDetail(int eventId, bool forceRefresh) {
+    if (eventId <= 0) return;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     if (!forceRefresh) {
         if (const auto it = m_eventDetailsMem.constFind(eventId);

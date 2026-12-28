@@ -23,6 +23,15 @@ bool isAllowedEvwHttpsUrl(const QString& rawUrl) {
     return host == QLatin1String("evwsports.com") || host.endsWith(QLatin1String(".evwsports.com"));
 }
 
+bool isEvwHomepageRootUrl(const QString& rawUrl) {
+    const QUrl url(rawUrl.trimmed());
+    if (!url.isValid()) return true;
+    const QString host = url.host().toLower();
+    const QString path = url.path();
+    return (host == QLatin1String("evwsports.com") || host == QLatin1String("www.evwsports.com")) &&
+           (path.isEmpty() || path == QLatin1String("/"));
+}
+
 // Extracts the dynamic Avia post CSS URL (e.g. https://evwsports.com/.../dynamic_avia/avia_posts_css/post-2009.css).
 // Enforces https:// scheme and evwsports.com (or *.evwsports.com) host allowlist.
 QString extractAviaCssUrlImpl(const QString& html) {
@@ -92,13 +101,24 @@ QString extractHeroBgFromAviaCss(const QString& css, const QString& sectionClass
     return extractHeroBgFromAviaCssImpl(css, sectionClass);
 }
 
+static qint64 eventRecencySortKey(const EventSummary& ev) {
+    if (ev.startTimeUtcMs > 0) return ev.startTimeUtcMs;
+    if (ev.modifiedIso.isEmpty()) return 0;
+    QDateTime dt = QDateTime::fromString(ev.modifiedIso.left(19), Qt::ISODate);
+    if (!dt.isValid()) dt = QDateTime::fromString(ev.modifiedIso.left(10), QStringLiteral("yyyy-MM-dd"));
+    if (dt.isValid()) {
+        dt.setTimeZone(QTimeZone::utc());
+        return dt.toMSecsSinceEpoch();
+    }
+    return 0;
+}
+
 void sortEventsList(QVector<EventSummary>& list) {
     std::sort(list.begin(), list.end(), [](const EventSummary& a, const EventSummary& b) {
         if (a.isUpcoming != b.isUpcoming) return a.isUpcoming > b.isUpcoming;
-        const QStringView aDate = QStringView(a.modifiedIso).left(10);
-        const QStringView bDate = QStringView(b.modifiedIso).left(10);
-        if (aDate != bDate) return aDate > bDate;
-        if (a.startTimeUtcMs != b.startTimeUtcMs) return a.startTimeUtcMs > b.startTimeUtcMs;
+        const qint64 aKey = eventRecencySortKey(a);
+        const qint64 bKey = eventRecencySortKey(b);
+        if (aKey != bKey) return aKey > bKey;
         return a.sortOrder > b.sortOrder;
     });
 }
@@ -252,7 +272,7 @@ void mergeHeroEventIntoList(QVector<EventSummary>& events, const EventSummary& h
         }
         if (!hero.ppvUrl.isEmpty()) ev.ppvUrl = hero.ppvUrl;
         if (!hero.ticketsUrl.isEmpty()) ev.ticketsUrl = hero.ticketsUrl;
-        if (!hero.link.isEmpty()) ev.link = hero.link;
+        if (!hero.link.isEmpty() && !isEvwHomepageRootUrl(hero.link)) ev.link = hero.link;
         if (!hero.title.isEmpty()) ev.title = hero.title;
         break;
     }

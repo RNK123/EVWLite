@@ -68,21 +68,43 @@ PortalCatalogWidget::PortalCatalogWidget(EvwRepository* repo, QWidget* parent)
     if (m_repo) {
         connect(m_repo, &EvwRepository::eventsListReady, this, [this](const QVector<EventSummary>& events, bool) {
             if (events.isEmpty()) return;
-            const int id = events.first().id;
-            m_homeEventTitle = events.first().title;
-            if (id != m_homeEventId) {
-                m_homeEventId = id;
-                m_repo->fetchEventDetail(id);
+            EventSummary target;
+            bool found = false;
+            for (const auto& ev : events) {
+                if (ev.id > 0) { target = ev; found = true; break; }
+            }
+            if (!found) {
+                m_homeEventLoaded = true;
+                rebuildMatchupsRow();
+                return;
+            }
+            m_homeEventTitle = target.title;
+            m_homeEventSlug = target.slug;
+            if (target.id != m_homeEventId) {
+                m_homeEventId = target.id;
+                m_homeEvent = EventDetail();
+                m_homeEventSig.clear();
+                m_homeEventLoaded = false;
+                m_repo->fetchEventDetail(target.id);
             }
         });
         connect(m_repo, &EvwRepository::eventDetailReady, this, [this](const EventDetail& d, bool) {
-            if (d.id != m_homeEventId) return;
+            if (d.id <= 0 || d.id != m_homeEventId) return;
+            m_homeEventLoaded = true;
             QString sig = QString::number(d.id) + d.title + d.dateLine;
             for (const auto& mu : d.matchups) sig += mu.title + QLatin1Char('|') + mu.section;
             m_homeEvent = d;
             if (sig != m_homeEventSig) {
                 m_homeEventSig = sig;
                 render(); // hero + tiles show which fights each pass includes
+            } else {
+                rebuildMatchupsRow();
+            }
+        });
+        connect(m_repo, &EvwRepository::errorOccurred, this, [this](const QString& ctx, const QString&) {
+            if (ctx == QLatin1String("Carte de l'événement") && m_homeEvent.matchups.isEmpty() && !m_homeEventLoaded) {
+                m_homeEventLoaded = true;
+                rebuildMatchupsRow();
             }
         });
     }
@@ -287,7 +309,7 @@ QWidget* PortalCatalogWidget::buildHero(const PortalTile& tile, const QString& s
     card->setIcon(makeVectorIcon(UiIcon::Calendar, Qt::white, 15));
     card->setIconSize(QSize(15, 15));
     card->setMinimumHeight(44);
-    connect(card, &QPushButton::clicked, this, &PortalCatalogWidget::openEventsRequested);
+    connect(card, &QPushButton::clicked, this, [this]() { emit openEventsRequested(m_homeEventId, m_homeEventSlug); });
 
     btnRow->addWidget(play);
     btnRow->addWidget(card);
@@ -305,7 +327,7 @@ QWidget* PortalCatalogWidget::buildUpcomingSpotlight(const EventSummary& ev, int
             .arg(pal::surfaceElevated().name(), pal::borderSpecular().name(QColor::HexArgb)));
     card->setCursor(Qt::PointingHandCursor);
     new motion::HoverGlowFilter(card);
-    connect(card, &QAbstractButton::clicked, this, [this]() { emit openEventsRequested(); });
+    connect(card, &QAbstractButton::clicked, this, [this, ev]() { emit openEventsRequested(ev.id, ev.slug); });
 
     auto* row = new QHBoxLayout(card);
     row->setContentsMargins(16, 14, 20, 14);
@@ -349,11 +371,11 @@ QWidget* PortalCatalogWidget::buildUpcomingSpotlight(const EventSummary& ev, int
     }
     row->addLayout(info, 1);
 
-    auto* cta = new QPushButton(QStringLiteral("Voir la carte"), card);
+    auto* cta = new QPushButton(ev.id > 0 ? QStringLiteral("Voir la carte") : QStringLiteral("Voir l'événement"), card);
     cta->setObjectName(QStringLiteral("SecondaryBtn"));
     cta->setMinimumHeight(34);
     cta->setCursor(Qt::PointingHandCursor);
-    connect(cta, &QPushButton::clicked, this, [this]() { emit openEventsRequested(); });
+    connect(cta, &QPushButton::clicked, this, [this, ev]() { emit openEventsRequested(ev.id, ev.slug); });
     row->addWidget(cta, 0, Qt::AlignVCenter);
 
     return card;
@@ -486,16 +508,27 @@ void PortalCatalogWidget::rebuildMatchupsRow() {
     const QString evTitle = m_homeEvent.title.isEmpty() ? m_homeEventTitle : m_homeEvent.title;
 
     if (m_homeEvent.matchups.isEmpty()) {
-        // Lightweight skeleton strip while the official card loads
-        auto* row = new CarouselRow(QStringLiteral("Carte des combats"), QString(), host);
-        const int posterW = std::clamp(availW / 7, 150, 196);
-        for (int i = 0; i < 6; ++i) {
-            auto* sk = createSkeletonCard(row->contentParent(), static_cast<int>(posterW * 1.26), 1);
-            sk->setFixedWidth(posterW + 16);
-            row->addCard(sk);
+        if (!m_homeEventLoaded) {
+            // Lightweight skeleton strip while the official card loads
+            auto* row = new CarouselRow(QStringLiteral("Carte des combats"), QString(), host);
+            const int posterW = std::clamp(availW / 7, 150, 196);
+            for (int i = 0; i < 6; ++i) {
+                auto* sk = createSkeletonCard(row->contentParent(), static_cast<int>(posterW * 1.26), 1);
+                sk->setFixedWidth(posterW + 16);
+                row->addCard(sk);
+            }
+            row->finalize();
+            lay->addWidget(row);
+            return;
         }
+        auto* row = new CarouselRow(QStringLiteral("Carte des combats"), QString(), host);
+        row->addSeeAll(QStringLiteral("Tout voir"), [this]() { emit openEventsRequested(m_homeEventId, m_homeEventSlug); });
         row->finalize();
+        auto* lbl = new QLabel(QStringLiteral("Les affiches de combats ne sont pas encore disponibles."), host);
+        lbl->setObjectName(QStringLiteral("MutedLabel"));
+        lbl->setContentsMargins(20, 4, 20, 10);
         lay->addWidget(row);
+        lay->addWidget(lbl);
         return;
     }
 
@@ -510,7 +543,7 @@ void PortalCatalogWidget::rebuildMatchupsRow() {
     auto* row = new CarouselRow(QStringLiteral("Carte des combats"),
                                 QStringLiteral("%1 %2").arg(n).arg(n > 1 ? QStringLiteral("combats") : QStringLiteral("combat")),
                                 host);
-    row->addSeeAll(QStringLiteral("Tout voir"), [this]() { emit openEventsRequested(); });
+    row->addSeeAll(QStringLiteral("Tout voir"), [this]() { emit openEventsRequested(m_homeEventId, m_homeEventSlug); });
 
     if (!evTitle.isEmpty() || !m_homeEvent.dateLine.isEmpty()) {
         auto* metaW = new QWidget(row);

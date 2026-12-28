@@ -205,7 +205,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     // ── Wiring ──
     connect(m_search, &QLineEdit::textChanged, m_liveView, &LivePortalView::setCatalogSearch);
 
-    connect(m_liveView, &LivePortalView::openEventsRequested, this, [this]() { showPage(PageEvents); });
+    connect(m_liveView, &LivePortalView::openEventsRequested, this, [this](int eventId, const QString& eventSlug) {
+        if (eventId >= 0 || !eventSlug.isEmpty()) {
+            m_eventsView->selectEvent(eventId, eventSlug);
+        }
+        showPage(PageEvents);
+    });
     connect(m_eventsView, &EventsView::backRequested, this, [this]() { showPage(PageHome); });
     connect(m_eventsView, &EventsView::openLiveRequested, this, [this]() { showPage(PageHome); });
 

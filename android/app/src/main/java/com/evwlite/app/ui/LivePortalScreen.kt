@@ -37,7 +37,7 @@ fun LivePortalScreen(
     vm: EvwViewModel,
     isFullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
-    onOpenFightCard: () -> Unit,
+    onOpenFightCard: (eventId: Int?, slug: String?) -> Unit,
     onOpenAccount: () -> Unit,
     catalogListState: LazyListState
 ) {
@@ -116,7 +116,7 @@ fun LivePortalScreen(
                     val catalog by holder.catalog.collectAsState()
                     val selectedTile by holder.selectedTile.collectAsState()
                     val dialogState by holder.dialogState.collectAsState()
-                    val fightCard by vm.selectedEventDetail.collectAsState()
+                    val fightCard by vm.homeEventDetail.collectAsState()
                     NativeEventDetailOverlay(
                         tile = selectedTile,
                         dialogState = dialogState,

@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import com.evwlite.app.data.AppUpdater
 import com.evwlite.app.data.EvwRepository
 import com.evwlite.app.data.InstallLaunchResult
@@ -129,6 +130,27 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
     private val _eventDetailLoading = MutableStateFlow(false)
     val eventDetailLoading: StateFlow<Boolean> = _eventDetailLoading.asStateFlow()
 
+    // Home fight card state (separate from EventsScreen selection)
+    private val _homeEventDetail = MutableStateFlow<EventDetail?>(null)
+    val homeEventDetail: StateFlow<EventDetail?> = _homeEventDetail.asStateFlow()
+
+    private val _homeEventLoading = MutableStateFlow(false)
+    val homeEventLoading: StateFlow<Boolean> = _homeEventLoading.asStateFlow()
+
+    private var homeEventId: Int? = null
+    private var homeEventJob: Job? = null
+    private val homeEventGen = AtomicLong(0)
+
+    // EventsScreen selection state (survives config changes)
+    private val _selectedEventId = MutableStateFlow<Int?>(null)
+    val selectedEventId: StateFlow<Int?> = _selectedEventId.asStateFlow()
+
+    private val _selectedUpcomingEvent = MutableStateFlow<EventSummary?>(null)
+    val selectedUpcomingEvent: StateFlow<EventSummary?> = _selectedUpcomingEvent.asStateFlow()
+
+    private var pendingOpenEventId: Int? = null
+    private var pendingOpenEventSlug: String? = null
+
     private val _rankings = MutableStateFlow<List<RankingDivision>>(emptyList())
     val rankings: StateFlow<List<RankingDivision>> = _rankings.asStateFlow()
 
@@ -178,7 +200,7 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
     private val prefetchedSecondary = AtomicBoolean(false)
     @Volatile private var selectEventJob: Job? = null
     @Volatile private var rebuildIndicesJob: Job? = null
-    @Volatile private var selectedEventId: Int? = null
+    private val selectEventGen = AtomicLong(0)
     private val activeResultsLoads = AtomicInteger(0)
 
     override fun onCleared() {
@@ -284,16 +306,16 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch {
                     if (_events.value.isEmpty()) {
                         _events.value = cached
-                        val targetId = selectedEventId?.takeIf { id -> id > 0 && cached.any { it.id == id } } ?: cached.firstOrNull { it.id > 0 }?.id
-                        if (targetId != null) selectEvent(targetId, false)
+                        loadHomeEventDetailFromEvents(cached, false)
+                        applyPendingOrPreserveSelection(cached, force = false, fromCache = true)
                     }
                 }
             }
             if (list.isNotEmpty()) {
                 eventsLastSuccessMs = System.currentTimeMillis()
                 _events.value = list
-                val targetId = selectedEventId?.takeIf { id -> id > 0 && list.any { it.id == id } } ?: list.firstOrNull { it.id > 0 }?.id
-                if (targetId != null) selectEvent(targetId, force)
+                loadHomeEventDetailFromEvents(list, force)
+                applyPendingOrPreserveSelection(list, force = force, fromCache = false)
             }
         } finally {
             eventsInFlight.set(false)
@@ -301,20 +323,137 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun selectEvent(eventId: Int, force: Boolean = false) {
-        selectedEventId = eventId
+    private fun loadHomeEventDetailFromEvents(events: List<EventSummary>, force: Boolean = false) {
+        val targetId = events.firstOrNull { it.id > 0 }?.id
+        if (targetId != null) loadHomeEventDetail(targetId, force)
+    }
+
+    private fun loadHomeEventDetail(targetId: Int, force: Boolean) {
+        if (targetId <= 0) return
+        if (homeEventId == targetId && !force && _homeEventDetail.value != null) return
+        homeEventJob?.cancel()
+        val myGen = homeEventGen.incrementAndGet()
+        homeEventId = targetId
+        homeEventJob = viewModelScope.launch {
+            _homeEventLoading.value = true
+            try {
+                val detail = repo.getEventDetail(targetId, force) { cached ->
+                    if (homeEventGen.get() == myGen) _homeEventDetail.value = cached
+                }
+                if (detail != null && homeEventGen.get() == myGen) _homeEventDetail.value = detail
+            } finally {
+                if (homeEventGen.get() == myGen) _homeEventLoading.value = false
+            }
+        }
+    }
+
+    private fun applyPendingOrPreserveSelection(
+        events: List<EventSummary>,
+        force: Boolean = false,
+        fromCache: Boolean = false
+    ) {
+        val pendingId = pendingOpenEventId
+        val pendingSlug = pendingOpenEventSlug
+        if (pendingId != null || !pendingSlug.isNullOrBlank()) {
+            val match = events.firstOrNull { ev ->
+                (pendingId != null && pendingId > 0 && ev.id == pendingId) ||
+                    (!pendingSlug.isNullOrBlank() && ev.slug.equals(pendingSlug, ignoreCase = true)) ||
+                    (pendingId == 0 && pendingSlug.isNullOrBlank() && ev.id == 0)
+            }
+            if (match != null) {
+                pendingOpenEventId = null
+                pendingOpenEventSlug = null
+                if (match.id <= 0) selectUpcomingEvent(match)
+                else selectEvent(match.id, false)
+                return
+            }
+            if (!fromCache) {
+                pendingOpenEventId = null
+                pendingOpenEventSlug = null
+            }
+        }
+        val upcoming = _selectedUpcomingEvent.value
+        if (upcoming != null) {
+            val upgraded = events.firstOrNull { ev ->
+                ev.id > 0 && !upcoming.slug.isNullOrBlank() && ev.slug.equals(upcoming.slug, ignoreCase = true)
+            }
+            if (upgraded != null) {
+                selectEvent(upgraded.id, false)
+                return
+            }
+            if (events.any { it.id == upcoming.id && it.slug == upcoming.slug }) return
+        }
+        val currentId = _selectedEventId.value
+        if (currentId != null && currentId > 0 && events.any { it.id == currentId }) {
+            if (force) selectEvent(currentId, true)
+            return
+        }
+        val targetId = events.firstOrNull { it.id > 0 }?.id
+        if (targetId != null) selectEvent(targetId, force)
+        else {
+            val syn = events.firstOrNull { it.id <= 0 }
+            if (syn != null) selectUpcomingEvent(syn)
+        }
+    }
+
+    fun openEvent(eventId: Int?, slug: String? = null) {
+        val match = _events.value.firstOrNull { ev ->
+            (eventId != null && eventId > 0 && ev.id == eventId) ||
+                (!slug.isNullOrBlank() && ev.slug.equals(slug, ignoreCase = true)) ||
+                (eventId == 0 && slug.isNullOrBlank() && ev.id == 0)
+        }
+        if (match != null) {
+            pendingOpenEventId = null
+            pendingOpenEventSlug = null
+            if (match.id <= 0) selectUpcomingEvent(match) else selectEvent(match.id, false)
+        } else if (eventId != null || !slug.isNullOrBlank()) {
+            pendingOpenEventId = eventId
+            pendingOpenEventSlug = slug
+            ensureEventsLoaded()
+        } else {
+            val targetId = homeEventId ?: _events.value.firstOrNull { it.id > 0 }?.id
+            if (targetId != null && (_selectedUpcomingEvent.value != null || _selectedEventId.value != targetId)) {
+                selectEvent(targetId, false)
+            }
+        }
+    }
+
+    fun selectUpcomingEvent(event: EventSummary) {
         selectEventJob?.cancel()
+        selectEventGen.incrementAndGet()
+        _eventDetailLoading.value = false
+        _selectedUpcomingEvent.value = event
+        _selectedEventId.value = null
+    }
+
+    fun selectEvent(eventId: Int, force: Boolean = false) {
+        if (eventId <= 0) return
+        selectEventJob?.cancel()
+        val myGen = selectEventGen.incrementAndGet()
+        _selectedUpcomingEvent.value = null
+        if (_selectedEventId.value != eventId) {
+            _selectedEventDetail.value = null
+        }
+        _selectedEventId.value = eventId
         selectEventJob = viewModelScope.launch {
             _eventDetailLoading.value = true
             try {
                 val detail = repo.getEventDetail(eventId, force) { cached ->
-                    if (selectedEventId == eventId) _selectedEventDetail.value = cached
+                    if (selectEventGen.get() == myGen) {
+                        _selectedEventDetail.value = cached
+                        if (eventId == homeEventId) {
+                            _homeEventDetail.value = cached
+                        }
+                    }
                 }
-                if (selectedEventId == eventId && detail != null) {
+                if (selectEventGen.get() == myGen && detail != null) {
                     _selectedEventDetail.value = detail
+                    if (eventId == homeEventId) {
+                        _homeEventDetail.value = detail
+                    }
                 }
             } finally {
-                if (selectedEventId == eventId) {
+                if (selectEventGen.get() == myGen) {
                     _eventDetailLoading.value = false
                 }
             }

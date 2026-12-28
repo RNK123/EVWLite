@@ -98,7 +98,7 @@ internal fun FightCardRow(
         Spacer(Modifier.height(10.dp))
         val matchups = detail?.matchups.orEmpty()
         if (matchups.isEmpty()) {
-            if (loading || detail == null) {
+            if (loading) {
                 LazyRow(
                     state = rowState,
                     flingBehavior = snapFlingBehavior,

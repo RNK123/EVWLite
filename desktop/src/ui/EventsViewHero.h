@@ -139,8 +139,11 @@ inline QFrame* buildUpcomingSpotlightCard(QWidget* parent, const EventSummary& e
     pTitle->setWordWrap(true);
     pl->addWidget(pTitle);
     const QString localDate = ev.startTimeUtcMs > 0 ? formatEventLocalDateTime(ev.startTimeUtcMs) : QString();
-    if (!localDate.isEmpty() || !ev.location.isEmpty()) {
-        auto* info = new QLabel(QStringList{localDate, ev.location}.join(QStringLiteral("  ·  ")), poster);
+    QStringList infoParts;
+    if (!localDate.isEmpty()) infoParts << localDate;
+    if (!ev.location.isEmpty()) infoParts << ev.location;
+    if (!infoParts.isEmpty()) {
+        auto* info = new QLabel(infoParts.join(QStringLiteral("  ·  ")), poster);
         info->setObjectName(QStringLiteral("SpotlightDate"));
         info->setWordWrap(true);
         pl->addWidget(info);
@@ -169,15 +172,6 @@ inline QFrame* buildUpcomingSpotlightCard(QWidget* parent, const EventSummary& e
         cd->setObjectName(QStringLiteral("SpotlightDetailCountdown"));
         cd->setTargetUtcMs(ev.startTimeUtcMs);
         meta->addWidget(cd, 0, Qt::AlignVCenter);
-    }
-    if (!localDate.isEmpty()) {
-        auto* d = new QLabel(localDate, infoCard);
-        d->setObjectName(QStringLiteral("GoldLabelLg"));
-        meta->addWidget(d, 0, Qt::AlignVCenter);
-    }
-    if (!ev.location.isEmpty()) {
-        meta->addWidget(makeCompactPill(ev.location, QStringLiteral("CountPill"), infoCard, 24),
-                        0, Qt::AlignVCenter);
     }
     meta->addStretch(1);
     il->addLayout(meta);
