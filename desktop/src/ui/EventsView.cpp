@@ -233,8 +233,12 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
         connect(m_repo, &EvwRepository::eventsListReady, this, [this](const QVector<EventSummary>& events, bool) {
             if (events.isEmpty()) return;
             const bool hadSelection = m_hasSelectedEvent;
-            const int prevId = m_selectedEventId;
-            const QString prevSlug = m_selectedEventSlug;
+            int prevId = -1;
+            QString prevSlug;
+            if (hadSelection) {
+                prevId = m_selectedEventId;
+                prevSlug = m_selectedEventSlug;
+            }
             m_events = events;
             m_eventsCountPill->setText(QStringLiteral("%1 %2").arg(events.size()).arg(events.size() > 1 ? QStringLiteral("cartes") : QStringLiteral("carte")));
             m_eventsCountPill->setVisible(true);
@@ -242,25 +246,34 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
             m_eventCombo->blockSignals(true);
             m_eventCombo->clear();
             int selectIdx = -1;
-            int slugMatchIdx = -1;
-            int firstRealIdx = -1;
-            for (int i = 0; i < events.size(); ++i) {
-                m_eventCombo->addItem(events[i].title, events[i].id);
-                if (firstRealIdx < 0 && events[i].id > 0) firstRealIdx = i;
-                if (hadSelection) {
+            if (hadSelection) {
+                for (int i = 0; i < events.size(); ++i) {
                     if (events[i].id == prevId && (prevId != 0 || events[i].slug == prevSlug)) {
                         selectIdx = i;
-                    } else if (slugMatchIdx < 0 && !prevSlug.isEmpty() && events[i].slug == prevSlug) {
-                        slugMatchIdx = i;
+                        break;
+                    }
+                }
+                if (selectIdx < 0 && !prevSlug.isEmpty()) {
+                    for (int i = 0; i < events.size(); ++i) {
+                        if (events[i].slug == prevSlug) {
+                            selectIdx = i;
+                            break;
+                        }
                     }
                 }
             }
             if (selectIdx < 0) {
-                if (hadSelection && slugMatchIdx >= 0) {
-                    selectIdx = slugMatchIdx;
-                } else {
-                    selectIdx = (firstRealIdx >= 0) ? firstRealIdx : 0;
+                // First load: default to the latest real card (id > 0), falling back to 0.
+                selectIdx = 0;
+                for (int i = 0; i < events.size(); ++i) {
+                    if (events[i].id > 0) {
+                        selectIdx = i;
+                        break;
+                    }
                 }
+            }
+            for (int i = 0; i < events.size(); ++i) {
+                m_eventCombo->addItem(events[i].title, events[i].id);
             }
             m_eventCombo->setCurrentIndex(selectIdx);
             m_eventCombo->blockSignals(false);
@@ -644,6 +657,8 @@ void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
     const int posterH = static_cast<int>(std::lround(posterW * 1.26));
     const QSize posterSize(posterW, posterH);
 
+    const MatchCrossRefContext ctx = m_repo ? m_repo->matchCrossRefContext() : MatchCrossRefContext{};
+
     // Group matchups by tier (page order preserved: Main Card → Extended Pass → Preliminaries)
     QVector<MatchTier> order;
     order.reserve(4);
@@ -660,7 +675,6 @@ void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
     }
     const bool showHeaders = order.size() > 1 || (order.size() == 1 && order.first() != MatchTier::Other);
 
-    const MatchCrossRefContext ctx = m_repo ? m_repo->matchCrossRefContext() : MatchCrossRefContext{};
     QSet<QString> requestedUrls;
     int row = 0;
     for (const MatchTier tier : order) {
@@ -671,20 +685,27 @@ void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
         for (int k = 0; k < idxs.size(); ++k) {
             const int matchupIdx = idxs[k];
             const auto& mu = detail.matchups[matchupIdx];
-            const ResolvedMatchMetadata resolved = resolveMatchMetadata(mu, detail.title, detail.dateLine, ctx);
             auto* card = new ClickableCard(m_gridContainer);
             new motion::HoverGlowFilter(card);
             card->setToolTip(QStringLiteral("%1 — %2\nCliquer pour les détails").arg(mu.title, matchTierLabel(tier)));
-            connect(card, &QAbstractButton::clicked, this, [this, matchupIdx]() {
-                if (m_currentDetail.matchups.isEmpty()) return;
-                const MatchCrossRefContext freshCtx = m_repo ? m_repo->matchCrossRefContext() : MatchCrossRefContext{};
+            const QString muTitle = mu.title;
+            connect(card, &QAbstractButton::clicked, this, [this, muTitle, matchupIdx]() {
+                if (!m_repo || m_currentDetail.matchups.isEmpty()) return;
+                const MatchCrossRefContext freshCtx = m_repo->matchCrossRefContext();
                 QVector<ResolvedMatchMetadata> allResolved;
                 allResolved.reserve(m_currentDetail.matchups.size());
                 for (const auto& m : m_currentDetail.matchups) {
                     allResolved.append(resolveMatchMetadata(m, m_currentDetail.title, m_currentDetail.dateLine, freshCtx));
                 }
-                const int safeIdx = std::clamp(matchupIdx, 0, static_cast<int>(allResolved.size()) - 1);
-                MatchDetailModal::open(this, m_repo, allResolved, safeIdx, true);
+                int globalIdx = matchupIdx;
+                for (int i = 0; i < m_currentDetail.matchups.size(); ++i) {
+                    if (m_currentDetail.matchups[i].title == muTitle) {
+                        globalIdx = i;
+                        break;
+                    }
+                }
+                if (globalIdx < 0 || globalIdx >= static_cast<int>(allResolved.size())) return;
+                MatchDetailModal::open(this, m_repo, allResolved, globalIdx, true);
             });
 
             auto* cl = new QVBoxLayout(card);
@@ -716,14 +737,18 @@ void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
             lbl->setAlignment(Qt::AlignCenter | Qt::AlignTop);
             lbl->setMinimumHeight(36);
 
+            const ResolvedMatchMetadata resolved = resolveMatchMetadata(mu, detail.title, detail.dateLine, ctx);
+            const QString sub = resolved.cardSubtitle();
+
             cl->addWidget(poster, 0, Qt::AlignHCenter);
             cl->addWidget(lbl);
-            const QString sub = resolved.cardSubtitle();
             if (!sub.isEmpty()) {
                 auto* subLbl = new QLabel(sub, card);
+                subLbl->setObjectName(QStringLiteral("MatchCardSubtitle"));
                 subLbl->setWordWrap(true);
                 subLbl->setAlignment(Qt::AlignCenter | Qt::AlignTop);
-                subLbl->setStyleSheet(QStringLiteral("color: %1; font-size: 11px;").arg(pal::muted().name()));
+                subLbl->setStyleSheet(QStringLiteral("background: transparent; border: none; font-size: 11px; color: %1;")
+                    .arg(pal::muted().name()));
                 cl->addWidget(subLbl);
             }
             cl->addStretch(1);
