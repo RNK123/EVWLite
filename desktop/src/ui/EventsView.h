@@ -42,7 +42,7 @@ private:
     void showErrorState(const QString& message);
     void renderDetail(const EventDetail& detail, bool forceRelayout = false);
     void updateImageLabels(const QString& url, const QPixmap& px);
-    void openPosterZoomDialog(const QString& title, const QString& imageUrl);
+    void preloadCrossRefData();
 
     EvwRepository* m_repo = nullptr;
     QLabel* m_eventsCountPill = nullptr;
@@ -63,6 +63,8 @@ private:
     QVector<EventSummary> m_events;
     EventDetail m_currentDetail;
     int m_selectedEventId = -1;
+    QString m_selectedEventSlug;
+    bool m_hasSelectedEvent = false;
     int m_lastRenderedId = -1;
     int m_lastRenderedCount = -1;
     QString m_lastRenderedFirstTitle;

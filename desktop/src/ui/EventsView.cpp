@@ -1,7 +1,9 @@
 #include "ui/EventsView.h"
 #include "ui/EventsViewHero.h"
 #include "data/EvwRepository.h"
+#include "data/MatchMetadata.h"
 #include "ui/ImageUtils.h"
+#include "ui/MatchDetailModal.h"
 #include "ui/Motion.h"
 #include "ui/Palette.h"
 #include "ui/UiFormatters.h"
@@ -199,7 +201,10 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
     connect(m_eventCombo, &QComboBox::currentIndexChanged, this, [this](int idx) {
         if (idx < 0 || idx >= m_events.size()) return;
         const EventSummary& ev = m_events[idx];
+        m_hasSelectedEvent = true;
         m_selectedEventId = ev.id;
+        m_selectedEventSlug = ev.slug;
+        refreshSpotlight();
         m_heroTitle->setText(ev.title);
         m_heroDate->setText(ev.startTimeUtcMs > 0
             ? formatEventLocalDateTime(ev.startTimeUtcMs)
@@ -209,8 +214,8 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
         m_heroTimings->setVisible(false);
         m_showingUpcomingDetail = false;
         m_lastRenderedId = -1;
-        if (ev.id == 0) {
-            // Synthetic upcoming event (before /evw29/ exists on WP): never fetch detail 0.
+        if (ev.id <= 0) {
+            // Synthetic upcoming event (before WP detail page exists): never fetch detail <= 0.
             if (m_loaded) renderUpcomingSpotlightDetail(ev, true);
             else showLoadingSkeletons();
             return;
@@ -221,31 +226,51 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
 
     // Guard: an active synthetic upcoming event must never be replaced by an error card.
     const auto guardUpcomingError = [this]() {
-        return m_showingUpcomingDetail || (m_hasSpotlight && m_spotlightEvent.id == 0 && m_selectedEventId == 0);
+        return m_showingUpcomingDetail || m_selectedEventId <= 0;
     };
 
     if (m_repo) {
         connect(m_repo, &EvwRepository::eventsListReady, this, [this](const QVector<EventSummary>& events, bool) {
             if (events.isEmpty()) return;
-            const int prevId = m_eventCombo->currentData().toInt();
+            const bool hadSelection = m_hasSelectedEvent;
+            const int prevId = m_selectedEventId;
+            const QString prevSlug = m_selectedEventSlug;
             m_events = events;
             m_eventsCountPill->setText(QStringLiteral("%1 %2").arg(events.size()).arg(events.size() > 1 ? QStringLiteral("cartes") : QStringLiteral("carte")));
             m_eventsCountPill->setVisible(true);
 
             m_eventCombo->blockSignals(true);
             m_eventCombo->clear();
-            int selectIdx = 0;
+            int selectIdx = -1;
+            int slugMatchIdx = -1;
+            int firstRealIdx = -1;
             for (int i = 0; i < events.size(); ++i) {
                 m_eventCombo->addItem(events[i].title, events[i].id);
-                if (events[i].id == prevId) selectIdx = i;
+                if (firstRealIdx < 0 && events[i].id > 0) firstRealIdx = i;
+                if (hadSelection) {
+                    if (events[i].id == prevId && (prevId != 0 || events[i].slug == prevSlug)) {
+                        selectIdx = i;
+                    } else if (slugMatchIdx < 0 && !prevSlug.isEmpty() && events[i].slug == prevSlug) {
+                        slugMatchIdx = i;
+                    }
+                }
+            }
+            if (selectIdx < 0) {
+                if (hadSelection && slugMatchIdx >= 0) {
+                    selectIdx = slugMatchIdx;
+                } else {
+                    selectIdx = (firstRealIdx >= 0) ? firstRealIdx : 0;
+                }
             }
             m_eventCombo->setCurrentIndex(selectIdx);
             m_eventCombo->blockSignals(false);
+            m_hasSelectedEvent = true;
             m_selectedEventId = events[selectIdx].id;
+            m_selectedEventSlug = events[selectIdx].slug;
             refreshSpotlight();
             m_showingUpcomingDetail = false;
             m_lastRenderedId = -1;
-            if (m_selectedEventId == 0) {
+            if (m_selectedEventId <= 0) {
                 if (m_loaded) renderUpcomingSpotlightDetail(events[selectIdx], true);
             } else {
                 m_repo->fetchEventDetail(events[selectIdx].id);
@@ -253,7 +278,7 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
         });
 
         connect(m_repo, &EvwRepository::eventDetailReady, this, [this](const EventDetail& detail, bool) {
-            if (m_selectedEventId > 0 && detail.id != m_selectedEventId) return;
+            if (m_selectedEventId <= 0 || detail.id != m_selectedEventId) return;
             m_showingUpcomingDetail = false;
             m_currentDetail = detail;
             if (m_loaded) renderDetail(detail);
@@ -264,7 +289,7 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
         connect(m_repo, &EvwRepository::errorOccurred, this, [this, guardUpcomingError](const QString& ctx, const QString&) {
             if (guardUpcomingError()) return;
             if ((ctx == QLatin1String("Événements") || ctx == QLatin1String("Carte de l'événement")) &&
-                m_currentDetail.id == 0 && !m_showingUpcomingDetail && m_selectedEventId != 0) {
+                m_currentDetail.id == 0 && !m_showingUpcomingDetail && m_selectedEventId > 0) {
                 m_heroTitle->setText(QStringLiteral("Événements indisponibles"));
                 m_heroDate->setText(QStringLiteral("Impossible de récupérer la carte."));
                 m_heroMatchPill->setVisible(false);
@@ -279,7 +304,13 @@ EventsView::EventsView(EvwRepository* repo, QWidget* parent)
 void EventsView::preloadData() {
     if (m_dataRequested) return;
     m_dataRequested = true;
-    if (m_repo) m_repo->fetchEventsList(false);
+    if (m_repo) {
+        m_repo->fetchEventsList(false);
+        m_repo->fetchRankings(false);
+        m_repo->fetchResults(QStringLiteral("EVW"), false);
+        m_repo->fetchResults(QStringLiteral("KOTT"), false);
+        m_repo->fetchAthleteMedia(false);
+    }
 }
 
 void EventsView::ensureLoaded() {
@@ -287,13 +318,19 @@ void EventsView::ensureLoaded() {
         preloadData();
     } else if (m_repo) {
         m_repo->fetchEventsList(false);
+        m_repo->fetchRankings(false);
+        m_repo->fetchResults(QStringLiteral("EVW"), false);
+        m_repo->fetchResults(QStringLiteral("KOTT"), false);
+        m_repo->fetchAthleteMedia(false);
     }
     if (m_loaded) return;
     m_loaded = true;
     if (m_showingUpcomingDetail) {
         renderUpcomingSpotlightDetail(m_spotlightEvent, true);
-    } else if (m_selectedEventId == 0 && !m_events.isEmpty()) {
-        renderUpcomingSpotlightDetail(m_events[0], true);
+    } else if (m_hasSelectedEvent && m_selectedEventId <= 0 && !m_events.isEmpty()) {
+        const int idx = m_eventCombo ? m_eventCombo->currentIndex() : 0;
+        const int safeIdx = (idx >= 0 && idx < m_events.size()) ? idx : 0;
+        renderUpcomingSpotlightDetail(m_events[safeIdx], true);
     } else if (m_currentDetail.id > 0) {
         renderDetail(m_currentDetail, true);
     } else {
@@ -304,9 +341,13 @@ void EventsView::ensureLoaded() {
 void EventsView::refresh() {
     if (!m_repo) return;
     m_repo->fetchEventsList(true);
+    m_repo->fetchRankings(false);
+    m_repo->fetchResults(QStringLiteral("EVW"), false);
+    m_repo->fetchResults(QStringLiteral("KOTT"), false);
+    m_repo->fetchAthleteMedia(false);
     const int idx = m_eventCombo->currentIndex();
     if (idx >= 0 && idx < m_events.size()) {
-        if (m_events[idx].id == 0) {
+        if (m_events[idx].id <= 0) {
             if (m_loaded) renderUpcomingSpotlightDetail(m_events[idx], true);
         } else {
             m_repo->fetchEventDetail(m_events[idx].id, true);
@@ -353,6 +394,9 @@ void EventsView::refreshSpotlight() {
         return;
     }
     const EventSummary ev = *upcoming;
+    const bool selectedIsSpotlight = m_hasSelectedEvent &&
+        ((ev.id != 0 && m_selectedEventId == ev.id) ||
+         (!ev.slug.isEmpty() && m_selectedEventSlug == ev.slug));
     if (m_hasSpotlight &&
         m_spotlightEvent.id == ev.id &&
         m_spotlightEvent.title == ev.title &&
@@ -362,6 +406,7 @@ void EventsView::refreshSpotlight() {
         m_spotlightEvent.ticketsUrl == ev.ticketsUrl &&
         m_spotlightEvent.startTimeUtcMs == ev.startTimeUtcMs &&
         m_spotlightEvent.isUpcoming == ev.isUpcoming) {
+        m_spotlight->setVisible(!selectedIsSpotlight);
         return;
     }
     m_hasSpotlight = true;
@@ -460,7 +505,7 @@ void EventsView::refreshSpotlight() {
     bl->addLayout(ctaRow);
 
     m_spotlight->layout()->addWidget(banner);
-    m_spotlight->setVisible(true);
+    m_spotlight->setVisible(!selectedIsSpotlight);
     setupBannerImage(banner, ev.bannerUrl);
 }
 
@@ -541,58 +586,6 @@ void EventsView::showErrorState(const QString& message) {
     m_gridContainer->setUpdatesEnabled(true);
 }
 
-void EventsView::openPosterZoomDialog(const QString& title, const QString& imageUrl) {
-    if (!m_repo || imageUrl.isEmpty()) return;
-    const QPixmap px = m_repo->cachedPixmap(imageUrl);
-    if (px.isNull()) return;
-
-    auto* dlg = new QDialog(window());
-    dlg->setObjectName(QStringLiteral("PosterZoomDialog"));
-    dlg->setAttribute(Qt::WA_DeleteOnClose);
-    dlg->setWindowTitle(title);
-    dlg->setModal(true);
-
-    auto* lay = new QVBoxLayout(dlg);
-    lay->setContentsMargins(18, 14, 18, 16);
-    lay->setSpacing(12);
-
-    auto* topRow = new QHBoxLayout();
-    topRow->setSpacing(12);
-    auto* titleLbl = new QLabel(title, dlg);
-    titleLbl->setObjectName(QStringLiteral("PosterZoomTitle"));
-    titleLbl->setWordWrap(true);
-
-    auto* closeBtn = new QPushButton(QStringLiteral("Fermer"), dlg);
-    closeBtn->setObjectName(QStringLiteral("SecondaryBtn"));
-    closeBtn->setCursor(Qt::PointingHandCursor);
-    closeBtn->setIcon(makeVectorIcon(UiIcon::Close, pal::text(), 14));
-    closeBtn->setIconSize(QSize(14, 14));
-    connect(closeBtn, &QPushButton::clicked, dlg, &QDialog::accept);
-
-    topRow->addWidget(titleLbl, 1);
-    topRow->addWidget(closeBtn);
-    lay->addLayout(topRow);
-
-    const QRect avail = screen() ? screen()->availableGeometry() : QRect(0, 0, 1280, 960);
-    const int maxW = std::min(760, std::max(320, avail.width() - 100));
-    const int maxH = std::min(860, std::max(360, avail.height() - 160));
-    const QSize scaledSize = px.size().scaled(maxW, maxH, Qt::KeepAspectRatio);
-
-    auto* img = new DismissibleImageLabel(dlg, dlg);
-    img->setObjectName(QStringLiteral("AvatarLabel"));
-    img->setPixmap(roundedRectPixmap(px, scaledSize, 12));
-    img->setAlignment(Qt::AlignCenter);
-    lay->addWidget(img, 1, Qt::AlignCenter);
-
-    auto* hintLbl = new QLabel(QStringLiteral("Clique sur l'affiche ou appuie sur Échap pour fermer"), dlg);
-    hintLbl->setObjectName(QStringLiteral("DimLabelSm"));
-    hintLbl->setAlignment(Qt::AlignCenter);
-    lay->addWidget(hintLbl);
-
-    dlg->adjustSize();
-    dlg->show();
-}
-
 void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
     const QString firstTitle = detail.matchups.isEmpty() ? QString() : detail.matchups.first().title;
     const int availW = availableGridWidth();
@@ -667,6 +660,7 @@ void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
     }
     const bool showHeaders = order.size() > 1 || (order.size() == 1 && order.first() != MatchTier::Other);
 
+    const MatchCrossRefContext ctx = m_repo ? m_repo->matchCrossRefContext() : MatchCrossRefContext{};
     QSet<QString> requestedUrls;
     int row = 0;
     for (const MatchTier tier : order) {
@@ -675,14 +669,22 @@ void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
             m_grid->addWidget(makeTierHeader(tier, static_cast<int>(idxs.size()), m_gridContainer), row++, 0, 1, cols);
         }
         for (int k = 0; k < idxs.size(); ++k) {
-            const auto& mu = detail.matchups[idxs[k]];
+            const int matchupIdx = idxs[k];
+            const auto& mu = detail.matchups[matchupIdx];
+            const ResolvedMatchMetadata resolved = resolveMatchMetadata(mu, detail.title, detail.dateLine, ctx);
             auto* card = new ClickableCard(m_gridContainer);
             new motion::HoverGlowFilter(card);
-            card->setToolTip(QStringLiteral("%1 — %2\nCliquer pour agrandir").arg(mu.title, matchTierLabel(tier)));
-            const QString muTitle = mu.title;
-            const QString muUrl = mu.imageUrl;
-            connect(card, &QAbstractButton::clicked, this, [this, muTitle, muUrl]() {
-                openPosterZoomDialog(muTitle, muUrl);
+            card->setToolTip(QStringLiteral("%1 — %2\nCliquer pour les détails").arg(mu.title, matchTierLabel(tier)));
+            connect(card, &QAbstractButton::clicked, this, [this, matchupIdx]() {
+                if (m_currentDetail.matchups.isEmpty()) return;
+                const MatchCrossRefContext freshCtx = m_repo ? m_repo->matchCrossRefContext() : MatchCrossRefContext{};
+                QVector<ResolvedMatchMetadata> allResolved;
+                allResolved.reserve(m_currentDetail.matchups.size());
+                for (const auto& m : m_currentDetail.matchups) {
+                    allResolved.append(resolveMatchMetadata(m, m_currentDetail.title, m_currentDetail.dateLine, freshCtx));
+                }
+                const int safeIdx = std::clamp(matchupIdx, 0, static_cast<int>(allResolved.size()) - 1);
+                MatchDetailModal::open(this, m_repo, allResolved, safeIdx, true);
             });
 
             auto* cl = new QVBoxLayout(card);
@@ -716,6 +718,14 @@ void EventsView::renderDetail(const EventDetail& detail, bool forceRelayout) {
 
             cl->addWidget(poster, 0, Qt::AlignHCenter);
             cl->addWidget(lbl);
+            const QString sub = resolved.cardSubtitle();
+            if (!sub.isEmpty()) {
+                auto* subLbl = new QLabel(sub, card);
+                subLbl->setWordWrap(true);
+                subLbl->setAlignment(Qt::AlignCenter | Qt::AlignTop);
+                subLbl->setStyleSheet(QStringLiteral("color: %1; font-size: 11px;").arg(pal::muted().name()));
+                cl->addWidget(subLbl);
+            }
             cl->addStretch(1);
             m_grid->addWidget(card, row + k / cols, k % cols);
         }

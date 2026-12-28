@@ -1,11 +1,14 @@
 #include "ui/EventNativeWidget.h"
 #include "data/EvwRepository.h"
+#include "data/MatchMetadata.h"
+#include "ui/MatchDetailModal.h"
 #include "ui/ImageUtils.h"
 #include "ui/Motion.h"
 #include "ui/Palette.h"
 #include "ui/UiUtils.h"
 #include "ui/Widgets.h"
 
+#include <QAbstractButton>
 #include <QBoxLayout>
 #include <QEvent>
 #include <QFrame>
@@ -190,6 +193,9 @@ EventNativeWidget::EventNativeWidget(EvwRepository* repo, QWidget* parent)
     });
 
     m_includedBox = new QWidget(m_card);
+    m_includedLayout = new QVBoxLayout(m_includedBox);
+    m_includedLayout->setContentsMargins(0, 4, 0, 0);
+    m_includedLayout->setSpacing(10);
     m_includedBox->setVisible(false);
     cardLay->addWidget(m_includedBox);
 
@@ -428,10 +434,8 @@ void EventNativeWidget::setIncludedMatches(MatchTier tier, const QVector<Matchup
     m_includedMatches = matches;
     m_includedTargets.clear();
     m_includedBox->setUpdatesEnabled(false);
-    if (auto* old = m_includedBox->layout()) {
-        clearLayout(old);
-        old->setParent(nullptr);
-        delete old;
+    if (m_includedLayout) {
+        clearLayout(m_includedLayout);
     }
     m_includedBox->setVisible(!matches.isEmpty());
     if (matches.isEmpty()) {
@@ -439,9 +443,18 @@ void EventNativeWidget::setIncludedMatches(MatchTier tier, const QVector<Matchup
         return;
     }
 
-    auto* v = new QVBoxLayout(m_includedBox);
-    v->setContentsMargins(0, 4, 0, 0);
-    v->setSpacing(10);
+    if (!matches.isEmpty() && m_repo) {
+        if (m_repo->cachedRankings().isEmpty()) m_repo->fetchRankings(false);
+        if (m_repo->cachedResults(QStringLiteral("EVW")).isEmpty()) m_repo->fetchResults(QStringLiteral("EVW"), false);
+        if (m_repo->cachedResults(QStringLiteral("KOTT")).isEmpty()) m_repo->fetchResults(QStringLiteral("KOTT"), false);
+        if (m_repo->cachedAthleteMedia().isEmpty()) m_repo->fetchAthleteMedia(false);
+    }
+
+    const QString eventTitle = m_title ? m_title->text() : QString();
+    const QString eventDate = m_subtitle ? m_subtitle->text() : QString();
+    const MatchCrossRefContext ctx = m_repo ? m_repo->matchCrossRefContext() : MatchCrossRefContext{};
+
+    auto* v = m_includedLayout;
     auto* div = new QFrame(m_includedBox);
     div->setObjectName(QStringLiteral("Divider"));
     v->addWidget(div);
@@ -457,8 +470,21 @@ void EventNativeWidget::setIncludedMatches(MatchTier tier, const QVector<Matchup
     const QSize thumb(44, 55);
     for (int i = 0; i < matches.size(); ++i) {
         const auto& mu = matches[i];
-        auto* rowW = new QFrame(m_includedBox);
+        auto* rowW = new ClickableCard(m_includedBox);
         rowW->setObjectName(QStringLiteral("MatchRow"));
+        rowW->setCursor(Qt::PointingHandCursor);
+        rowW->setToolTip(QStringLiteral("%1\nCliquer pour les détails").arg(mu.title));
+        connect(rowW, &QAbstractButton::clicked, this, [this, i]() {
+            const MatchCrossRefContext freshCtx = m_repo ? m_repo->matchCrossRefContext() : MatchCrossRefContext{};
+            const QString eventTitle = m_title ? m_title->text() : QString();
+            const QString eventDate = m_subtitle ? m_subtitle->text() : QString();
+            QVector<ResolvedMatchMetadata> allResolved;
+            allResolved.reserve(m_includedMatches.size());
+            for (const auto& item : m_includedMatches) {
+                allResolved.append(resolveMatchMetadata(item, eventTitle, eventDate, freshCtx));
+            }
+            MatchDetailModal::open(this, m_repo, allResolved, i, true);
+        });
         auto* h = new QHBoxLayout(rowW);
         h->setContentsMargins(8, 8, 12, 8);
         h->setSpacing(12);
@@ -479,8 +505,19 @@ void EventNativeWidget::setIncludedMatches(MatchTier tier, const QVector<Matchup
         auto* name = new QLabel(mu.title, rowW);
         name->setObjectName(QStringLiteral("MatchCardName"));
         name->setWordWrap(true);
+        auto* textCol = new QVBoxLayout();
+        textCol->setContentsMargins(0, 0, 0, 0);
+        textCol->setSpacing(2);
+        textCol->addWidget(name);
+        const ResolvedMatchMetadata resolved = resolveMatchMetadata(mu, eventTitle, eventDate, ctx);
+        if (!resolved.cardSubtitle().isEmpty()) {
+            auto* subLbl = new QLabel(resolved.cardSubtitle(), rowW);
+            subLbl->setWordWrap(true);
+            subLbl->setStyleSheet(QStringLiteral("color: %1; font-size: 11px;").arg(pal::muted().name()));
+            textCol->addWidget(subLbl);
+        }
         h->addWidget(img);
-        h->addWidget(name, 1);
+        h->addLayout(textCol, 1);
         grid->addWidget(rowW, i / cols, i % cols);
     }
     v->addLayout(grid);

@@ -12,6 +12,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPointer>
+#include <QSharedPointer>
 #include <QThread>
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
@@ -211,203 +212,406 @@ void EvwRepository::fetchUrl(const QString& url,
         }
         if (netErr != QNetworkReply::NoError) {
             if (onError) onError();
-            emit errorOccurred(context, errStr);
+            if (!context.isEmpty()) emit errorOccurred(context, errStr);
             return;
         }
         onSuccess(body, respMeta);
     });
 }
 
-void EvwRepository::fetchEventsList(bool forceRefresh) {
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    if (!forceRefresh && !m_eventsMem.second.isEmpty() && (now - m_eventsMem.first) < kEventsTtl * 1000) {
-        emit eventsListReady(m_eventsMem.second, true);
+QVector<EventSummary> EvwRepository::combineDiscoveredEvents(const QVector<EventSummary>& wpEvents,
+                                                             const EventSummary& hero,
+                                                             const QVector<EventSummary>& tribeEvents,
+                                                             qint64 nowUtcMs) {
+    const qint64 now = nowUtcMs > 0 ? nowUtcMs : QDateTime::currentMSecsSinceEpoch();
+    QVector<EventSummary> combined = wpEvents;
+    if (!hero.slug.isEmpty() || hero.startTimeUtcMs > 0 || !hero.title.isEmpty()) {
+        mergeHeroEventIntoList(combined, hero, now);
+    }
+    if (!tribeEvents.isEmpty()) {
+        mergeTribeEventsIntoList(combined, tribeEvents, now);
+    }
+    sortEventsList(combined);
+    return combined;
+}
+
+void EvwRepository::rebuildAndEmitEvents(bool fromCache) {
+    if (m_wpEventsMem.second.isEmpty() && m_inFlightFetches.value(QStringLiteral("events_list_v2")) > 0) {
         return;
     }
-    const QString key = QStringLiteral("events_list");
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const auto combined = combineDiscoveredEvents(m_wpEventsMem.second, m_heroEventMem.second, m_tribeEventsMem.second, now);
+    if (combined.isEmpty()) return;
+    m_eventsMem = {now, combined};
+    emit eventsListReady(combined, fromCache);
+}
+
+void EvwRepository::fetchHomeHeroAsync(bool forceRefresh) {
+    if (m_homeUrl.isEmpty()) return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (!forceRefresh && m_heroLastCheckedMs > 0 && (now - m_heroLastCheckedMs) < kHomeHeroTtl * 1000) {
+        return;
+    }
+    const QString key = QStringLiteral("home_hero");
     if (!forceRefresh && m_inFlightFetches.value(key) > 0) return;
     ++m_inFlightFetches[key];
 
-    // Emit the WP list, then merge the homepage hero event when available.
-    // Non-blocking: the hero pass runs on the worker pool / network and falls
-    // back to emitting the WP list as-is if the homepage or CSS fetch fails.
-    auto finalizeList = [this, forceRefresh](QVector<EventSummary> events) {
-        if (!events.isEmpty()) m_eventsMem = {QDateTime::currentMSecsSinceEpoch(), events};
-        const QPointer<EvwRepository> self(this);
-        const CacheStore cache = m_cache;
-        auto deliver = [self, cache, events](const QString& html, const QString& css) {
-            if (!self) return;
-            EventSummary hero;
-            if (!html.isEmpty()) hero = parseHomeHeroEvent(html, css, QDateTime::currentMSecsSinceEpoch());
-            auto merged = events;
-            if (!hero.slug.isEmpty() || hero.startTimeUtcMs > 0) {
-                mergeHeroEventIntoList(merged, hero, QDateTime::currentMSecsSinceEpoch());
-            }
-            if (!merged.isEmpty()) self->m_eventsMem = {QDateTime::currentMSecsSinceEpoch(), merged};
-            emit self->eventsListReady(merged, false);
-            self->releaseInFlightFetch(QStringLiteral("events_list"));
-        };
-        (void)QtConcurrent::run(&m_workerPool, [self, cache, deliver, forceRefresh]() {
-            if (!self) return;
-            bool htmlStale = true;
-            const QByteArray cachedHtmlBytes = cache.loadJson(QStringLiteral("home_hero_html"), kHomeHeroTtl, &htmlStale);
-            const QString html = cachedHtmlBytes.isEmpty() ? QString() : QString::fromUtf8(cachedHtmlBytes);
+    const QPointer<EvwRepository> self(this);
+    const CacheStore cache = m_cache;
 
-            bool cssStale = true;
-            const QByteArray cachedCssBytes = cache.loadJson(QStringLiteral("home_hero_css"), kHeroCssTtl, &cssStale);
-            const QString fallbackCss = cachedCssBytes.isEmpty() ? QString() : QString::fromUtf8(cachedCssBytes);
-
-            if (!forceRefresh && !htmlStale && !html.isEmpty()) {
-                const QString cssUrl = extractAviaHeroCssUrl(html);
-                if (cssUrl.isEmpty() || (!cssStale && !fallbackCss.isEmpty())) {
-                    QMetaObject::invokeMethod(self, [self, deliver, html, cssUrl, fallbackCss]() {
-                        if (self) deliver(html, cssUrl.isEmpty() ? QString() : fallbackCss);
-                    }, Qt::QueuedConnection);
-                    return;
-                }
-                const QString cssUrlCapture = cssUrl;
-                QMetaObject::invokeMethod(self, [self, deliver, html, cssUrlCapture, fallbackCss, cache]() {
-                    if (!self) return;
-                    QNetworkReply* reply = self->m_nam.get(makeRequest(cssUrlCapture));
-                    connect(reply, &QNetworkReply::finished, self, [self, reply, cache, deliver, html, fallbackCss]() {
-                        reply->deleteLater();
-                        if (!self) return;
-                        QString css = fallbackCss;
-                        if (reply->error() == QNetworkReply::NoError) {
-                            const QString fetched = QString::fromUtf8(reply->readAll());
-                            if (!fetched.isEmpty()) {
-                                css = fetched;
-                                cache.saveJson(QStringLiteral("home_hero_css"), css.toUtf8());
-                            }
-                        }
-                        deliver(html, css);
-                    });
-                }, Qt::QueuedConnection);
-                return;
-            }
-
-            // Network fetch path (stale/missing or forceRefresh).
-            QMetaObject::invokeMethod(self, [self, deliver, cache, forceRefresh, cssStale, fallbackCss]() {
+    auto finishHero = [self, key](const QByteArray& htmlData, const QByteArray& cssData, bool fromCache) {
+        if (!self) return;
+        (void)QtConcurrent::run(&self->m_workerPool, [self, key, htmlData, cssData, fromCache]() {
+            const qint64 parsedNow = QDateTime::currentMSecsSinceEpoch();
+            const EventSummary hero = htmlData.isEmpty()
+                ? EventSummary{}
+                : parseHomeHeroEvent(QString::fromUtf8(htmlData), QString::fromUtf8(cssData), parsedNow);
+            QMetaObject::invokeMethod(self, [self, key, hero, parsedNow, fromCache]() {
                 if (!self) return;
-                QNetworkReply* reply = self->m_nam.get(makeRequest(QStringLiteral("https://evwsports.com/")));
-                connect(reply, &QNetworkReply::finished, self, [self, reply, cache, deliver, forceRefresh, cssStale, fallbackCss]() {
-                    reply->deleteLater();
-                    if (!self) return;
-                    QString html;
-                    if (reply->error() == QNetworkReply::NoError) {
-                        html = QString::fromUtf8(reply->readAll());
-                        if (!html.isEmpty()) cache.saveJson(QStringLiteral("home_hero_html"), html.toUtf8());
-                    }
-                    const QString cssUrl = html.isEmpty() ? QString() : extractAviaHeroCssUrl(html);
-                    if (!cssUrl.isEmpty() && (!forceRefresh && !cssStale && !fallbackCss.isEmpty())) {
-                        QMetaObject::invokeMethod(self, [self, deliver, html, fallbackCss]() {
-                            if (self) deliver(html, fallbackCss);
-                        }, Qt::QueuedConnection);
-                        return;
-                    }
-                    if (cssUrl.isEmpty()) {
-                        QMetaObject::invokeMethod(self, [self, deliver, html]() {
-                            if (self) deliver(html, QString());
-                        }, Qt::QueuedConnection);
-                        return;
-                    }
-                    QNetworkReply* cssReply = self->m_nam.get(makeRequest(cssUrl));
-                    connect(cssReply, &QNetworkReply::finished, self, [self, cssReply, cache, deliver, html, fallbackCss]() {
-                        cssReply->deleteLater();
-                        if (!self) return;
-                        QString css = fallbackCss;
-                        if (cssReply->error() == QNetworkReply::NoError) {
-                            const QString fetched = QString::fromUtf8(cssReply->readAll());
-                            if (!fetched.isEmpty()) {
-                                css = fetched;
-                                cache.saveJson(QStringLiteral("home_hero_css"), css.toUtf8());
-                            }
-                        }
-                        deliver(html, css);
-                    });
-                });
+                self->m_heroLastCheckedMs = parsedNow;
+                self->releaseInFlightFetch(key);
+                if (!hero.slug.isEmpty() || hero.startTimeUtcMs > 0 || !hero.title.isEmpty()) {
+                    self->m_heroEventMem = {parsedNow, hero};
+                    self->rebuildAndEmitEvents(fromCache);
+                }
             }, Qt::QueuedConnection);
         });
     };
 
-    auto startNetworkFetch = [this, key, finalizeList, forceRefresh](const CacheStore::HttpCacheMeta& reqMeta) {
-        const QString base = QStringLiteral(
-            "https://evwsports.com/wp-json/wp/v2/pages?per_page=100&orderby=date&order=desc"
-            "&_fields=id,slug,title,modified,link");
-        const CacheStore cache = m_cache;
-        fetchUrl(base + QLatin1String("&page=1"),
-            [this, key, base, cache, finalizeList](const QByteArray& data, const CacheStore::HttpCacheMeta& respMeta) {
-                QPointer<EvwRepository> self(this);
-                const QJsonArray page1 = QJsonDocument::fromJson(data).array();
-                auto parseAndFinish = [self, cache, key, finalizeList](const QByteArray& json, const CacheStore::HttpCacheMeta& meta) {
-                    if (!self) return;
-                    (void)QtConcurrent::run(&self->m_workerPool, [self, cache, key, json, meta, finalizeList]() {
-                        const auto parsed = parseEventsList(json);
-                        if (!parsed.isEmpty()) cache.saveJson(key, json, meta);
-                        QMetaObject::invokeMethod(self, [self, parsed, finalizeList]() {
-                            if (self) finalizeList(parsed);
-                        }, Qt::QueuedConnection);
+    auto startHeroNetwork = [this, self, cache, key, forceRefresh, finishHero](
+                                const CacheStore::HttpCacheMeta& htmlReqMeta,
+                                const QByteArray& fallbackCss) {
+        fetchUrl(
+            m_homeUrl,
+            [this, self, cache, key, forceRefresh, finishHero, fallbackCss](
+                const QByteArray& htmlData, const CacheStore::HttpCacheMeta& respMeta) {
+                if (!self) return;
+                if (!htmlData.isEmpty()) {
+                    (void)QtConcurrent::run(&m_workerPool, [cache, htmlData, respMeta]() {
+                        cache.saveJson(QStringLiteral("home_hero_html"), htmlData, respMeta);
                     });
-                };
-                if (page1.size() < 100) {
-                    parseAndFinish(data, respMeta);
+                }
+                const QString cssUrl = htmlData.isEmpty()
+                    ? QString()
+                    : extractAviaHeroCssUrl(QString::fromUtf8(htmlData));
+                if (cssUrl.isEmpty()) {
+                    finishHero(htmlData, {}, false);
                     return;
                 }
-                fetchUrl(base + QLatin1String("&page=2"),
-                    [parseAndFinish, page1](const QByteArray& data2, const CacheStore::HttpCacheMeta&) {
-                        const QJsonArray page2 = QJsonDocument::fromJson(data2).array();
-                        QJsonArray combined;
-                        for (const auto& v : page1) combined.append(v);
-                        for (const auto& v : page2) combined.append(v);
-                        parseAndFinish(QJsonDocument(combined).toJson(QJsonDocument::Compact), {});
-                    },
-                    QStringLiteral("Événements"), [self, key]() {
-                        if (self) self->releaseInFlightFetch(key);
-                    }, false, {}, nullptr);
+                (void)QtConcurrent::run(&m_workerPool, [self, cache, cssUrl, htmlData, fallbackCss, forceRefresh, finishHero]() {
+                    bool cssStale = true;
+                    const QByteArray cachedCss = forceRefresh
+                        ? QByteArray()
+                        : cache.loadJson(QStringLiteral("home_hero_css"), kHeroCssTtl, &cssStale);
+                    const CacheStore::HttpCacheMeta cssMeta = (!cachedCss.isEmpty() && cssStale)
+                        ? cache.loadMeta(QStringLiteral("home_hero_css"))
+                        : CacheStore::HttpCacheMeta{};
+                    const QByteArray effectiveCss = !cachedCss.isEmpty() ? cachedCss : fallbackCss;
+                    QMetaObject::invokeMethod(self, [self, cache, cssUrl, htmlData, effectiveCss, cssStale, cssMeta, forceRefresh, finishHero]() {
+                        if (!self) return;
+                        if (!forceRefresh && !cssStale && !effectiveCss.isEmpty()) {
+                            finishHero(htmlData, effectiveCss, false);
+                            return;
+                        }
+                        self->fetchUrl(
+                            cssUrl,
+                            [self, cache, htmlData, finishHero](const QByteArray& cssBytes, const CacheStore::HttpCacheMeta& cssRespMeta) {
+                                if (!self) return;
+                                if (!cssBytes.isEmpty()) {
+                                    (void)QtConcurrent::run(&self->m_workerPool, [cache, cssBytes, cssRespMeta]() {
+                                        cache.saveJson(QStringLiteral("home_hero_css"), cssBytes, cssRespMeta);
+                                    });
+                                }
+                                finishHero(htmlData, cssBytes, false);
+                            },
+                            QString(),
+                            [htmlData, effectiveCss, finishHero]() {
+                                finishHero(htmlData, effectiveCss, false);
+                            },
+                            forceRefresh,
+                            cssMeta,
+                            [self, cache, htmlData, effectiveCss, finishHero](const CacheStore::HttpCacheMeta& cssRespMeta) {
+                                if (!self) return;
+                                (void)QtConcurrent::run(&self->m_workerPool, [cache, cssRespMeta]() {
+                                    cache.touchJson(QStringLiteral("home_hero_css"));
+                                    if (!cssRespMeta.isEmpty()) cache.saveMeta(QStringLiteral("home_hero_css"), cssRespMeta);
+                                });
+                                finishHero(htmlData, effectiveCss, false);
+                            });
+                    }, Qt::QueuedConnection);
+                });
             },
-            QStringLiteral("Événements"), [this, key]() {
-                releaseInFlightFetch(key);
-            }, forceRefresh, reqMeta, [this, cache, key](const CacheStore::HttpCacheMeta& respMeta) {
-                releaseInFlightFetch(key);
-                if (!m_eventsMem.second.isEmpty()) {
-                    m_eventsMem.first = QDateTime::currentMSecsSinceEpoch();
-                    emit eventsListReady(m_eventsMem.second, true);
-                }
-                (void)QtConcurrent::run(&m_workerPool, [cache, key, respMeta]() {
-                    cache.touchJson(key);
-                    if (!respMeta.isEmpty()) cache.saveMeta(key, respMeta);
+            QString(),
+            [self, key]() {
+                if (!self) return;
+                self->m_heroLastCheckedMs = QDateTime::currentMSecsSinceEpoch();
+                self->releaseInFlightFetch(key);
+            },
+            forceRefresh,
+            htmlReqMeta,
+            [self, cache, key](const CacheStore::HttpCacheMeta& respMeta) {
+                if (!self) return;
+                self->m_heroLastCheckedMs = QDateTime::currentMSecsSinceEpoch();
+                self->releaseInFlightFetch(key);
+                (void)QtConcurrent::run(&self->m_workerPool, [cache, respMeta]() {
+                    cache.touchJson(QStringLiteral("home_hero_html"));
+                    if (!respMeta.isEmpty()) cache.saveMeta(QStringLiteral("home_hero_html"), respMeta);
                 });
             });
     };
 
+    if (forceRefresh) {
+        startHeroNetwork({}, {});
+        return;
+    }
+
+    (void)QtConcurrent::run(&m_workerPool, [self, cache, key, startHeroNetwork]() {
+        bool htmlStale = true;
+        const QByteArray cachedHtml = cache.loadJson(QStringLiteral("home_hero_html"), kHomeHeroTtl, &htmlStale);
+        bool cssStale = true;
+        const QByteArray cachedCss = cache.loadJson(QStringLiteral("home_hero_css"), kHeroCssTtl, &cssStale);
+        const CacheStore::HttpCacheMeta htmlMeta = (!cachedHtml.isEmpty() && htmlStale)
+            ? cache.loadMeta(QStringLiteral("home_hero_html"))
+            : CacheStore::HttpCacheMeta{};
+        const qint64 parsedNow = QDateTime::currentMSecsSinceEpoch();
+        const EventSummary cachedHero = cachedHtml.isEmpty()
+            ? EventSummary{}
+            : parseHomeHeroEvent(QString::fromUtf8(cachedHtml), QString::fromUtf8(cachedCss), parsedNow);
+        QMetaObject::invokeMethod(self, [self, key, cachedHtml, cachedCss, htmlStale, htmlMeta, cachedHero, parsedNow, startHeroNetwork]() {
+            if (!self) return;
+            if (!cachedHero.slug.isEmpty() || cachedHero.startTimeUtcMs > 0 || !cachedHero.title.isEmpty()) {
+                self->m_heroEventMem = {parsedNow, cachedHero};
+                self->rebuildAndEmitEvents(true);
+            }
+            if (!cachedHtml.isEmpty() && !htmlStale) {
+                self->m_heroLastCheckedMs = parsedNow;
+                self->releaseInFlightFetch(key);
+                return;
+            }
+            startHeroNetwork(htmlMeta, cachedCss);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void EvwRepository::fetchTribeEventsAsync(bool forceRefresh) {
+    if (m_tribeUrl.isEmpty()) return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (!forceRefresh && m_tribeLastCheckedMs > 0 && (now - m_tribeLastCheckedMs) < kEventsTtl * 1000) {
+        return;
+    }
+    const QString key = QStringLiteral("tribe_events");
+    const QString cacheKey = QStringLiteral("tribe_events_v1");
+    if (!forceRefresh && m_inFlightFetches.value(key) > 0) return;
+    ++m_inFlightFetches[key];
+
     const QPointer<EvwRepository> self(this);
     const CacheStore cache = m_cache;
+
+    auto startNetworkFetch = [this, self, cache, key, cacheKey, forceRefresh](const CacheStore::HttpCacheMeta& reqMeta) {
+        fetchUrl(
+            m_tribeUrl,
+            [self, cache, key, cacheKey](const QByteArray& data, const CacheStore::HttpCacheMeta& respMeta) {
+                if (!self) return;
+                (void)QtConcurrent::run(&self->m_workerPool, [self, cache, key, cacheKey, data, respMeta]() {
+                    const qint64 parsedNow = QDateTime::currentMSecsSinceEpoch();
+                    QJsonParseError err{};
+                    const QJsonDocument doc = QJsonDocument::fromJson(data, &err);
+                    const bool validJson = (err.error == QJsonParseError::NoError) && (doc.isObject() || doc.isArray());
+                    const auto parsed = validJson ? parseTribeEventsJson(data, parsedNow) : QVector<EventSummary>{};
+                    if (validJson) cache.saveJson(cacheKey, data, respMeta);
+                    QMetaObject::invokeMethod(self, [self, key, parsed, parsedNow]() {
+                        if (!self) return;
+                        self->m_tribeLastCheckedMs = parsedNow;
+                        self->releaseInFlightFetch(key);
+                        self->m_tribeEventsMem = {parsedNow, parsed};
+                        if (!parsed.isEmpty()) self->rebuildAndEmitEvents(false);
+                    }, Qt::QueuedConnection);
+                });
+            },
+            QString(),
+            [self, key]() {
+                if (!self) return;
+                self->m_tribeLastCheckedMs = QDateTime::currentMSecsSinceEpoch();
+                self->releaseInFlightFetch(key);
+            },
+            forceRefresh,
+            reqMeta,
+            [self, cache, key, cacheKey](const CacheStore::HttpCacheMeta& respMeta) {
+                if (!self) return;
+                self->m_tribeLastCheckedMs = QDateTime::currentMSecsSinceEpoch();
+                self->releaseInFlightFetch(key);
+                (void)QtConcurrent::run(&self->m_workerPool, [cache, cacheKey, respMeta]() {
+                    cache.touchJson(cacheKey);
+                    if (!respMeta.isEmpty()) cache.saveMeta(cacheKey, respMeta);
+                });
+            });
+    };
+
     runCachedFetch<QVector<EventSummary>>(
-        m_workerPool, self, cache, key, kEventsTtl, forceRefresh,
-        [cache](const QByteArray& cached) {
-            auto list = parseEventsList(cached);
-            if (!list.isEmpty()) {
-                bool htmlStale = true;
-                const QByteArray htmlBytes = cache.loadJson(QStringLiteral("home_hero_html"), kHomeHeroTtl, &htmlStale);
-                if (!htmlBytes.isEmpty()) {
-                    const QString html = QString::fromUtf8(htmlBytes);
-                    bool cssStale = true;
-                    const QByteArray cssBytes = cache.loadJson(QStringLiteral("home_hero_css"), kHeroCssTtl, &cssStale);
-                    const QString css = cssBytes.isEmpty() ? QString() : QString::fromUtf8(cssBytes);
-                    const EventSummary hero = parseHomeHeroEvent(html, css, QDateTime::currentMSecsSinceEpoch());
-                    if (!hero.slug.isEmpty() || hero.startTimeUtcMs > 0) {
-                        mergeHeroEventIntoList(list, hero, QDateTime::currentMSecsSinceEpoch());
-                    }
-                }
-            }
-            return list;
-        },
+        m_workerPool, self, cache, cacheKey, kEventsTtl, forceRefresh,
+        [](const QByteArray& cached) { return parseTribeEventsJson(cached, QDateTime::currentMSecsSinceEpoch()); },
         [](const QVector<EventSummary>& p) { return !p.isEmpty(); },
         [self](const QVector<EventSummary>& p) {
-            self->m_eventsMem = {QDateTime::currentMSecsSinceEpoch(), p};
-            emit self->eventsListReady(p, true);
+            const qint64 ts = QDateTime::currentMSecsSinceEpoch();
+            self->m_tribeEventsMem = {ts, p};
+            self->m_tribeLastCheckedMs = ts;
+            self->rebuildAndEmitEvents(true);
         },
-        [self, key]() { self->releaseInFlightFetch(key); },
+        [self, key]() {
+            self->m_tribeLastCheckedMs = QDateTime::currentMSecsSinceEpoch();
+            self->releaseInFlightFetch(key);
+        },
+        startNetworkFetch);
+}
+
+void EvwRepository::fetchEventsList(bool forceRefresh) {
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const bool wpMemFresh = !forceRefresh && !m_wpEventsMem.second.isEmpty()
+        && (now - m_wpEventsMem.first) < kEventsTtl * 1000;
+    if (wpMemFresh) {
+        rebuildAndEmitEvents(true);
+        fetchHomeHeroAsync(false);
+        fetchTribeEventsAsync(false);
+        return;
+    }
+
+    const QString key = QStringLiteral("events_list_v2");
+    if (!forceRefresh && m_inFlightFetches.value(key) > 0) {
+        fetchHomeHeroAsync(false);
+        fetchTribeEventsAsync(false);
+        return;
+    }
+    ++m_inFlightFetches[key];
+
+    // Always run Home Hero and Tribe Events discovery independently so fresh WP
+    // cache or HTTP 304 on WP pages never skips upcoming event discovery.
+    fetchHomeHeroAsync(forceRefresh);
+    fetchTribeEventsAsync(forceRefresh);
+
+    const QPointer<EvwRepository> self(this);
+    const CacheStore cache = m_cache;
+
+    auto startNetworkFetch = [this, self, cache, key, forceRefresh](const CacheStore::HttpCacheMeta& reqMeta) {
+        const QString base = m_wpApiBase + QStringLiteral(
+            "/pages?per_page=100&orderby=date&order=desc&_fields=id,slug,title,modified,link");
+        QNetworkReply* reply = m_nam.get(makeRequest(base + QLatin1String("&page=1"), forceRefresh, reqMeta));
+        connect(reply, &QNetworkReply::finished, this, [this, self, reply, cache, key, base, forceRefresh]() {
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            CacheStore::HttpCacheMeta respMeta;
+            respMeta.etag = reply->rawHeader("ETag").trimmed();
+            respMeta.lastModified = reply->rawHeader("Last-Modified").trimmed();
+            int headerTotalPages = 0;
+            for (const auto& hdr : reply->rawHeaderPairs()) {
+                if (hdr.first.compare("X-WP-TotalPages", Qt::CaseInsensitive) == 0) {
+                    headerTotalPages = hdr.second.trimmed().toInt();
+                    break;
+                }
+            }
+            const QNetworkReply::NetworkError netErr = reply->error();
+            const QString errStr = reply->errorString();
+            const QByteArray body = (netErr == QNetworkReply::NoError && status != 304)
+                ? reply->readAll()
+                : QByteArray();
+            reply->deleteLater();
+            if (!self) return;
+
+            if (status == 304) {
+                releaseInFlightFetch(key);
+                const qint64 ts = QDateTime::currentMSecsSinceEpoch();
+                if (!m_wpEventsMem.second.isEmpty()) {
+                    m_wpEventsMem.first = ts;
+                }
+                rebuildAndEmitEvents(true);
+                (void)QtConcurrent::run(&m_workerPool, [cache, key, respMeta]() {
+                    cache.touchJson(key);
+                    if (!respMeta.isEmpty()) cache.saveMeta(key, respMeta);
+                });
+                return;
+            }
+            if (netErr != QNetworkReply::NoError) {
+                releaseInFlightFetch(key);
+                rebuildAndEmitEvents(false);
+                emit errorOccurred(QStringLiteral("Événements"), errStr);
+                return;
+            }
+
+            auto finishCombined = [self, cache, key](const QByteArray& json, const CacheStore::HttpCacheMeta& meta) {
+                if (!self) return;
+                (void)QtConcurrent::run(&self->m_workerPool, [self, cache, key, json, meta]() {
+                    const auto parsed = parseEventsList(json);
+                    if (!parsed.isEmpty()) cache.saveJson(key, json, meta);
+                    QMetaObject::invokeMethod(self, [self, key, parsed]() {
+                        if (!self) return;
+                        self->releaseInFlightFetch(key);
+                        if (!parsed.isEmpty()) {
+                            self->m_wpEventsMem = {QDateTime::currentMSecsSinceEpoch(), parsed};
+                        }
+                        self->rebuildAndEmitEvents(false);
+                    }, Qt::QueuedConnection);
+                });
+            };
+
+            const QJsonArray page1 = QJsonDocument::fromJson(body).array();
+            const int totalPages = std::clamp(
+                headerTotalPages > 0 ? headerTotalPages : (page1.size() >= 100 ? 2 : 1),
+                1, 5);
+            if (totalPages <= 1) {
+                finishCombined(body, respMeta);
+                return;
+            }
+
+            struct MultiPageCollector {
+                QVector<QJsonArray> pages;
+                int remaining = 0;
+                bool allOk = true;
+                CacheStore::HttpCacheMeta page1Meta;
+            };
+            auto collector = QSharedPointer<MultiPageCollector>::create();
+            collector->pages.resize(totalPages);
+            collector->pages[0] = page1;
+            collector->remaining = totalPages - 1;
+            collector->page1Meta = respMeta;
+
+            auto onPageDone = [collector, finishCombined]() {
+                if (--collector->remaining > 0) return;
+                QJsonArray merged;
+                for (const auto& arr : collector->pages) {
+                    for (const auto& v : arr) merged.append(v);
+                }
+                finishCombined(
+                    QJsonDocument(merged).toJson(QJsonDocument::Compact),
+                    collector->allOk ? collector->page1Meta : CacheStore::HttpCacheMeta{});
+            };
+
+            for (int p = 2; p <= totalPages; ++p) {
+                fetchUrl(
+                    base + QStringLiteral("&page=%1").arg(p),
+                    [collector, p, onPageDone](const QByteArray& dataP, const CacheStore::HttpCacheMeta&) {
+                        collector->pages[p - 1] = QJsonDocument::fromJson(dataP).array();
+                        onPageDone();
+                    },
+                    QString(),
+                    [collector, onPageDone]() {
+                        collector->allOk = false;
+                        onPageDone();
+                    },
+                    forceRefresh);
+            }
+        });
+    };
+
+    runCachedFetch<QVector<EventSummary>>(
+        m_workerPool, self, cache, key, kEventsTtl, forceRefresh,
+        [](const QByteArray& cached) { return parseEventsList(cached); },
+        [](const QVector<EventSummary>& p) { return !p.isEmpty(); },
+        [self](const QVector<EventSummary>& p) {
+            self->m_wpEventsMem = {QDateTime::currentMSecsSinceEpoch(), p};
+            self->rebuildAndEmitEvents(true);
+        },
+        [self, key]() {
+            self->releaseInFlightFetch(key);
+            self->rebuildAndEmitEvents(true);
+        },
         startNetworkFetch);
 }
 
@@ -425,7 +629,7 @@ void EvwRepository::fetchEventDetail(int eventId, bool forceRefresh) {
     ++m_inFlightFetches[key];
 
     auto startNetworkFetch = [this, key, eventId, forceRefresh](const CacheStore::HttpCacheMeta& reqMeta) {
-        const QString url = QStringLiteral("https://evwsports.com/wp-json/wp/v2/pages/%1?_fields=id,slug,title,link,modified,content").arg(eventId);
+        const QString url = m_wpApiBase + QStringLiteral("/pages/%1?_fields=id,slug,title,link,modified,content").arg(eventId);
         const CacheStore cache = m_cache;
         fetchUrl(url, [this, cache, key, eventId](const QByteArray& data, const CacheStore::HttpCacheMeta& respMeta) {
             QPointer<EvwRepository> self(this);
@@ -545,7 +749,7 @@ void EvwRepository::fetchResults(const QString& promotion, bool forceRefresh) {
     ++m_inFlightFetches[key];
 
     auto startNetworkFetch = [this, key, slug, promotion, forceRefresh](const CacheStore::HttpCacheMeta& reqMeta) {
-        const QString url = QStringLiteral("https://evwsports.com/wp-json/wp/v2/pages?slug=%1&_fields=id,modified,content").arg(slug);
+        const QString url = m_wpApiBase + QStringLiteral("/pages?slug=%1&_fields=id,modified,content").arg(slug);
         const CacheStore cache = m_cache;
         fetchUrl(url, [this, cache, key, promotion](const QByteArray& data, const CacheStore::HttpCacheMeta& respMeta) {
             QPointer<EvwRepository> self(this);
@@ -592,10 +796,10 @@ void EvwRepository::fetchAthleteMedia(bool forceRefresh) {
     QVector<MediaReq> reqs;
     reqs.reserve(4);
     reqs.append({QStringLiteral("athlete_media_p1"),
-                 QStringLiteral("https://evwsports.com/wp-json/wp/v2/media?search=Athletes&per_page=100&page=1&_fields=title,source_url")});
+                 m_wpApiBase + QStringLiteral("/media?search=Athletes&per_page=100&page=1&_fields=title,source_url")});
     for (int page = 2; page <= 4; ++page) {
         reqs.append({QStringLiteral("athlete_media_all_p%1").arg(page),
-                     QStringLiteral("https://evwsports.com/wp-json/wp/v2/media?per_page=100&page=%1&_fields=title,source_url").arg(page)});
+                     m_wpApiBase + QStringLiteral("/media?per_page=100&page=%1&_fields=title,source_url").arg(page)});
     }
 
     for (const auto& r : reqs) {
@@ -614,7 +818,12 @@ void EvwRepository::fetchAthleteMedia(bool forceRefresh) {
                     QMetaObject::invokeMethod(self, [self, key, parsed]() {
                         if (!self) return;
                         self->releaseInFlightFetch(key);
-                        if (!parsed.isEmpty()) emit self->athleteMediaReady(parsed);
+                        if (!parsed.isEmpty()) {
+                            for (auto it = parsed.cbegin(); it != parsed.cend(); ++it) {
+                                self->m_athleteMediaMem.insert(it.key(), it.value());
+                            }
+                            emit self->athleteMediaReady(parsed);
+                        }
                     }, Qt::QueuedConnection);
                 });
             }, QStringLiteral("Portraits athlètes"), [this, key]() {
@@ -634,10 +843,63 @@ void EvwRepository::fetchAthleteMedia(bool forceRefresh) {
             m_workerPool, self, cache, key, kMediaTtl, forceRefresh,
             [](const QByteArray& cached) { return parseAthleteMediaJson(cached); },
             [](const QHash<QString, QString>& p) { return !p.isEmpty(); },
-            [self](const QHash<QString, QString>& p) { emit self->athleteMediaReady(p); },
+            [self](const QHash<QString, QString>& p) {
+                for (auto it = p.cbegin(); it != p.cend(); ++it) {
+                    self->m_athleteMediaMem.insert(it.key(), it.value());
+                }
+                emit self->athleteMediaReady(p);
+            },
             [self, key]() { self->releaseInFlightFetch(key); },
             startNetworkFetch);
     }
+}
+
+QVector<EventSummary> EvwRepository::cachedEvents() const {
+    return m_eventsMem.second;
+}
+
+EventDetail EvwRepository::cachedEventDetail(int eventId) const {
+    return m_eventDetailsMem.value(eventId).second;
+}
+
+QVector<RankingDivision> EvwRepository::cachedRankings() const {
+    return m_rankingsMem.second;
+}
+
+QVector<ResultEvent> EvwRepository::cachedResults(const QString& promotion) const {
+    return m_resultsMem.value(promotion).second;
+}
+
+QHash<QString, QString> EvwRepository::cachedAthleteMedia() const {
+    return m_athleteMediaMem;
+}
+
+QHash<QString, QString> EvwRepository::cachedDivisionWeights() const {
+    return buildDivisionWeightsMap(m_rankingsMem.second);
+}
+
+MatchCrossRefContext EvwRepository::matchCrossRefContext() const {
+    MatchCrossRefContext ctx;
+    ctx.rankings = m_rankingsMem.second;
+    ctx.evwResults = m_resultsMem.value(QStringLiteral("EVW")).second;
+    ctx.kottResults = m_resultsMem.value(QStringLiteral("KOTT")).second;
+    ctx.athleteMedia = m_athleteMediaMem;
+    ctx.divisionWeights = buildDivisionWeightsMap(m_rankingsMem.second);
+    return ctx;
+}
+
+void EvwRepository::setEndpointsForTesting(const QString& wpApiBase,
+                                           const QString& homeUrl,
+                                           const QString& tribeUrl) {
+    m_wpApiBase = wpApiBase;
+    m_homeUrl = homeUrl;
+    m_tribeUrl = tribeUrl;
+    m_eventsMem = {};
+    m_wpEventsMem = {};
+    m_heroEventMem = {};
+    m_tribeEventsMem = {};
+    m_heroLastCheckedMs = 0;
+    m_tribeLastCheckedMs = 0;
 }
 
 QPixmap EvwRepository::cachedPixmap(const QString& url) const {

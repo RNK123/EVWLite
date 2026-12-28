@@ -1,4 +1,5 @@
 #include "data/EvwParsers.h"
+#include "data/MatchMetadata.h"
 #include "ui/UiUtils.h"
 
 #include <QDate>
@@ -33,11 +34,69 @@ inline bool startsWithAsciiCI(QStringView sv, QLatin1StringView lit) noexcept {
     return true;
 }
 
-// Parses ^(evw|kott?)-?(\d+)(?:-(?:matches|card|event))?$ case-insensitively.
+inline bool isRomanChar(char16_t u) noexcept {
+    const char16_t l = toAsciiLowerCh(u);
+    return l == u'i' || l == u'v' || l == u'x' || l == u'l' || l == u'c';
+}
+
+inline int romanCharValue(char16_t u) noexcept {
+    switch (toAsciiLowerCh(u)) {
+    case u'i': return 1;
+    case u'v': return 5;
+    case u'x': return 10;
+    case u'l': return 50;
+    case u'c': return 100;
+    default: return 0;
+    }
+}
+
+inline int romanToIntLoose(QStringView rv) noexcept {
+    int total = 0;
+    int prev = 0;
+    for (qsizetype i = rv.size() - 1; i >= 0; --i) {
+        const int v = romanCharValue(rv[i].unicode());
+        if (v < prev) total -= v;
+        else total += v;
+        prev = v;
+    }
+    return total;
+}
+
+inline QString intToRomanCanonical(int n) noexcept {
+    static const char* tens[] = {"", "X", "XX", "XXX", "XL", "L", "LX", "LXX", "LXXX", "XC"};
+    static const char* ones[] = {"", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"};
+    if (n < 1 || n > 99) return {};
+    return QString::fromLatin1(tens[n / 10]) + QString::fromLatin1(ones[n % 10]);
+}
+
+inline int parseRomanStrict(QStringView rv) noexcept {
+    if (rv.isEmpty()) return -1;
+    for (qsizetype i = 0; i < rv.size(); ++i) {
+        if (!isRomanChar(rv[i].unicode())) return -1;
+    }
+    const int val = romanToIntLoose(rv);
+    if (val < 1 || val > 99) return -1;
+    const QString canon = intToRomanCanonical(val);
+    if (canon.size() != rv.size()) return -1;
+    for (qsizetype i = 0; i < canon.size(); ++i) {
+        if (toAsciiLowerCh(rv[i].unicode()) != toAsciiLowerCh(canon[i].unicode())) return -1;
+    }
+    return val;
+}
+
+// Parses event slug: prefixes (case-insensitive, optional hyphen before number),
+// digits or canonical Roman I..XCIX, optional exact trailing suffix -matches/-card/-event/-fight-card.
+// Returns true if valid slug like evw28, EVW-XX, evw28-matches, kott-x-card, etc.
 bool parseEventSlugImpl(QStringView slug, bool& isEvw, int& num) noexcept {
-    if (slug.size() < 3) return false;
+    if (slug.size() < 2) return false;
     qsizetype i = 0;
-    if (startsWithAsciiCI(slug, QLatin1StringView("evw"))) {
+    if (startsWithAsciiCI(slug, QLatin1StringView("east-vs-west"))) {
+        isEvw = true;
+        i = 12;
+    } else if (startsWithAsciiCI(slug, QLatin1StringView("king-of-the-table"))) {
+        isEvw = false;
+        i = 17;
+    } else if (startsWithAsciiCI(slug, QLatin1StringView("evw"))) {
         isEvw = true;
         i = 3;
     } else if (startsWithAsciiCI(slug, QLatin1StringView("kott"))) {
@@ -49,25 +108,36 @@ bool parseEventSlugImpl(QStringView slug, bool& isEvw, int& num) noexcept {
     } else {
         return false;
     }
+    // Optional hyphen before number
     if (i < slug.size() && slug[i] == QLatin1Char('-')) ++i;
 
-    const qsizetype digitStart = i;
+    const qsizetype numStart = i;
     int val = 0;
-    while (i < slug.size() && isAsciiDigitCh(slug[i].unicode())) {
-        const int digit = slug[i].unicode() - u'0';
-        if (val > (std::numeric_limits<int>::max() - digit) / 10) return false;
-        val = val * 10 + digit;
-        ++i;
+    if (i < slug.size() && isAsciiDigitCh(slug[i].unicode())) {
+        while (i < slug.size() && isAsciiDigitCh(slug[i].unicode())) {
+            const int digit = slug[i].unicode() - u'0';
+            if (val > (std::numeric_limits<int>::max() - digit) / 10) return false;
+            val = val * 10 + digit;
+            ++i;
+        }
+    } else {
+        const qsizetype rStart = i;
+        while (i < slug.size() && isRomanChar(slug[i].unicode())) ++i;
+        if (i == rStart) return false;
+        val = parseRomanStrict(slug.sliced(rStart, i - rStart));
+        if (val < 0) return false;
     }
-    if (i == digitStart) return false;
+    if (i == numStart) return false;
+
     if (i < slug.size()) {
         if (slug[i] != QLatin1Char('-')) return false;
         const QStringView rest = slug.sliced(i + 1);
-        if (!startsWithAsciiCI(rest, QLatin1StringView("matches")) &&
-            !startsWithAsciiCI(rest, QLatin1StringView("card")) &&
-            !startsWithAsciiCI(rest, QLatin1StringView("event"))) {
-            return false;
-        }
+        const bool okSuffix =
+            (rest.compare(QLatin1StringView("matches"), Qt::CaseInsensitive) == 0) ||
+            (rest.compare(QLatin1StringView("card"), Qt::CaseInsensitive) == 0) ||
+            (rest.compare(QLatin1StringView("event"), Qt::CaseInsensitive) == 0) ||
+            (rest.compare(QLatin1StringView("fight-card"), Qt::CaseInsensitive) == 0);
+        if (!okSuffix) return false;
     }
     num = val;
     return true;
@@ -217,6 +287,70 @@ QString stripHiddenAviaSections(const QString& html) {
 
 bool parseEventSlug(QStringView slug, bool& isEvw, int& num) noexcept {
     return parseEventSlugImpl(slug, isEvw, num);
+}
+
+bool parseEventTitleOrSlug(QStringView text, bool& isEvw, int& num) noexcept {
+    const QStringView t = text.trimmed();
+    if (parseEventSlugImpl(t, isEvw, num)) return true;
+
+    static const QRegularExpression re(
+        QStringLiteral("(?:east\\s+vs\\.?\\s+west|east-vs-west|evw|king\\s+of\\s+the\\s+table|king-of-the-table|kott?)[\\s#-]+(\\d+|[IVXLC]+)\\b"),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto m = re.match(t.toString());
+    if (!m.hasMatch()) return false;
+
+    const QString numStr = m.captured(1);
+    bool ok = false;
+    if (!numStr.isEmpty() && numStr[0].isDigit()) {
+        num = numStr.toInt(&ok);
+        if (!ok) return false;
+    } else {
+        num = parseRomanStrict(QStringView(numStr));
+        if (num < 0) return false;
+    }
+    if (num < 1) return false;
+
+    const QString matched = m.captured(0).toLower();
+    isEvw = matched.contains(QLatin1String("evw")) || matched.contains(QLatin1String("east"));
+    return true;
+}
+
+void parseMatchCaptionAndUrl(Matchup& mu) {
+    splitMatchupAthletes(mu.title, mu.athleteA, mu.athleteB);
+
+    QString filename = mu.imageUrl;
+    const qsizetype slash = filename.lastIndexOf(QLatin1Char('/'));
+    if (slash >= 0) filename = filename.mid(slash + 1);
+
+    static const QRegularExpression boutRe(
+        QStringLiteral("(?i)(?:evw|kott?)\\d*[-_](\\d{1,2})[-_]"),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto bm = boutRe.match(filename);
+    if (bm.hasMatch()) mu.boutNumber = bm.captured(1).toInt();
+
+    QString dummyWeightLimit;
+    QString dummyNotes;
+    bool dummyWomens = false;
+    parseDivisionText(mu.caption, mu.arm, mu.weightClass, dummyWeightLimit, mu.stakes, dummyNotes, dummyWomens);
+
+    if (mu.arm.isEmpty()) {
+        static const QRegularExpression rightRe(
+            QStringLiteral("(?i)(?:^|[-_/])(right|rh)(?:[-_./]|$)"),
+            QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression leftRe(
+            QStringLiteral("(?i)(?:^|[-_/])(left|lh)(?:[-_./]|$)"),
+            QRegularExpression::CaseInsensitiveOption);
+        if (rightRe.match(filename).hasMatch()) mu.arm = QStringLiteral("Right");
+        else if (leftRe.match(filename).hasMatch()) mu.arm = QStringLiteral("Left");
+    }
+
+    if (mu.weightClass.isEmpty()) {
+        static const QRegularExpression weightRe(
+            QStringLiteral("(?i)(115kg|105kg|95kg|85kg|77kg|70kg|shw|lhw)"),
+            QRegularExpression::CaseInsensitiveOption);
+        const auto wm = weightRe.match(filename);
+        if (wm.hasMatch()) mu.weightClass = wm.captured(1).toLower();
+    }
 }
 
 QString decodeHtmlEntities(QString text) {
@@ -434,6 +568,15 @@ EventDetail parseEventDetail(const QByteArray& wpJson) {
         mu.title = title;
         mu.imageUrl = imgUrl;
         mu.section = sectionCursor > 0 ? sectionHeads[sectionCursor - 1].second : defaultSection;
+        static const QRegularExpression captionRe(
+            QStringLiteral("<div\\b[^>]*class=[\"'][^\"']*av-masonry-entry-content[^\"']*[\"'][^>]*>(.*?)</div>"),
+            QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+        if (const auto cm = captionRe.matchView(inner); cm.hasMatch()) {
+            mu.caption = stripHtmlTags(cm.captured(1));
+        } else {
+            mu.caption = QString();
+        }
+        parseMatchCaptionAndUrl(mu);
         detail.matchups.append(std::move(mu));
     }
 

@@ -1,6 +1,8 @@
 #include "ui/ResultsView.h"
 #include "data/EvwRepository.h"
+#include "data/MatchMetadata.h"
 #include "ui/AccountView.h"
+#include "ui/MatchDetailModal.h"
 #include "ui/ImageUtils.h"
 #include "ui/Motion.h"
 #include "ui/ResultsViewHelpers.h"
@@ -388,12 +390,12 @@ void ResultsView::populateMatchRow(QFrame* rowFrame, const ResultEvent& ev, cons
     if (!rowFrame) return;
     rowFrame->setUpdatesEnabled(false);
 
-    if (auto* oldLay = rowFrame->layout()) {
-        clearLayout(oldLay);
-        delete oldLay;
+    auto* rowLay = qobject_cast<QVBoxLayout*>(rowFrame->layout());
+    if (rowLay) {
+        clearLayout(rowLay);
+    } else {
+        rowLay = new QVBoxLayout(rowFrame);
     }
-
-    auto* rowLay = new QVBoxLayout(rowFrame);
     rowLay->setContentsMargins(14, 12, 14, 10);
     rowLay->setSpacing(8);
 
@@ -403,6 +405,32 @@ void ResultsView::populateMatchRow(QFrame* rowFrame, const ResultEvent& ev, cons
 
     const QPointer<QFrame> safeRow(rowFrame);
     const QString key = matchKey(ev, m);
+
+    auto openDetails = [this, ev, m, revealed]() {
+        if (m_repo) {
+            if (m_repo->cachedRankings().isEmpty()) m_repo->fetchRankings(false);
+            if (m_repo->cachedAthleteMedia().isEmpty()) m_repo->fetchAthleteMedia(false);
+            if (m_repo->cachedResults(QStringLiteral("EVW")).isEmpty()) m_repo->fetchResults(QStringLiteral("EVW"), false);
+            if (m_repo->cachedResults(QStringLiteral("KOTT")).isEmpty()) m_repo->fetchResults(QStringLiteral("KOTT"), false);
+        }
+        const MatchCrossRefContext ctx = m_repo ? m_repo->matchCrossRefContext() : MatchCrossRefContext{};
+        QVector<ResolvedMatchMetadata> resolvedMatches;
+        int matchIdx = 0;
+        if (ev.matches.isEmpty()) {
+            resolvedMatches.append(resolveResultMatchMetadata(ev, m, ctx));
+        } else {
+            resolvedMatches.reserve(ev.matches.size());
+            for (const auto& item : ev.matches) {
+                if (item.winner == m.winner && item.loser == m.loser &&
+                    item.score == m.score && item.division == m.division) {
+                    matchIdx = resolvedMatches.size();
+                }
+                resolvedMatches.append(resolveResultMatchMetadata(ev, item, ctx));
+            }
+        }
+        const bool spoilerSafe = (m_antiSpoiler && !revealed);
+        MatchDetailModal::open(this, m_repo, resolvedMatches, matchIdx, spoilerSafe);
+    };
 
     if (!revealed) {
         const auto [leftName, rightName] = spoilerSafeMatchOrder(m);
@@ -430,6 +458,13 @@ void ResultsView::populateMatchRow(QFrame* rowFrame, const ResultEvent& ev, cons
         rightAv->setAlignment(Qt::AlignCenter);
         applyAvatar({rightAv, rightName, false, false, 2});
 
+        auto* detailsBtn = new QPushButton(QStringLiteral("Détails"), rowFrame);
+        detailsBtn->setObjectName(QStringLiteral("SecondaryBtn"));
+        detailsBtn->setFixedHeight(32);
+        detailsBtn->setCursor(Qt::PointingHandCursor);
+        detailsBtn->setToolTip(QStringLiteral("Voir la fiche du combat"));
+        connect(detailsBtn, &QPushButton::clicked, rowFrame, openDetails);
+
         auto* revealBtn = new QPushButton(QStringLiteral("Révéler"), rowFrame);
         revealBtn->setObjectName(QStringLiteral("SecondaryBtn"));
         revealBtn->setToolTip(QStringLiteral("Afficher le vainqueur et le score"));
@@ -441,7 +476,8 @@ void ResultsView::populateMatchRow(QFrame* rowFrame, const ResultEvent& ev, cons
         sbRow->addWidget(vsBadge, 0, Qt::AlignVCenter);
         sbRow->addWidget(rightLbl, 1);
         sbRow->addWidget(rightAv);
-        sbRow->addSpacing(8);
+        sbRow->addSpacing(6);
+        sbRow->addWidget(detailsBtn);
         sbRow->addWidget(revealBtn);
 
         connect(revealBtn, &QPushButton::clicked, rowFrame, [this, safeRow, ev, m, key, onRevealChanged]() {
@@ -527,9 +563,10 @@ void ResultsView::populateMatchRow(QFrame* rowFrame, const ResultEvent& ev, cons
     rowLay->addLayout(sbRow);
 
     // ── Bottom Category + Weight Row ──
-    if (!m.division.isEmpty() || (m_antiSpoiler && revealed)) {
+    if (!m.division.isEmpty() || revealed) {
         auto* footRow = new QHBoxLayout();
         footRow->setContentsMargins(2, 0, 2, 0);
+        footRow->setSpacing(8);
         if (!m.division.isEmpty()) {
             auto* divLbl = new QLabel(formatDivisionWithWeight(m.division, m_divisionWeights), rowFrame);
             divLbl->setObjectName(QStringLiteral("DivisionChip"));
@@ -537,6 +574,14 @@ void ResultsView::populateMatchRow(QFrame* rowFrame, const ResultEvent& ev, cons
             footRow->addWidget(divLbl);
         }
         footRow->addStretch(1);
+        if (revealed) {
+            auto* detailsBtn = new QPushButton(QStringLiteral("Détails"), rowFrame);
+            detailsBtn->setObjectName(QStringLiteral("MatchHideBtn"));
+            detailsBtn->setCursor(Qt::PointingHandCursor);
+            detailsBtn->setToolTip(QStringLiteral("Voir la fiche du combat"));
+            connect(detailsBtn, &QPushButton::clicked, rowFrame, openDetails);
+            footRow->addWidget(detailsBtn);
+        }
         if (m_antiSpoiler && revealed) {
             auto* hideBtn = new QPushButton(QStringLiteral("Masquer"), rowFrame);
             hideBtn->setObjectName(QStringLiteral("MatchHideBtn"));

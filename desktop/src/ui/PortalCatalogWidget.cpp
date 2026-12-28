@@ -1,6 +1,8 @@
 #include "ui/PortalCatalogWidget.h"
 #include "data/EvwRepository.h"
+#include "data/MatchMetadata.h"
 #include "ui/ImageUtils.h"
+#include "ui/MatchDetailModal.h"
 #include "ui/Motion.h"
 #include "ui/Palette.h"
 #include "ui/PortalCatalogHelpers.h"
@@ -497,6 +499,13 @@ void PortalCatalogWidget::rebuildMatchupsRow() {
         return;
     }
 
+    if (m_repo) {
+        if (m_repo->cachedRankings().isEmpty()) m_repo->fetchRankings(false);
+        if (m_repo->cachedResults(QStringLiteral("EVW")).isEmpty()) m_repo->fetchResults(QStringLiteral("EVW"), false);
+        if (m_repo->cachedResults(QStringLiteral("KOTT")).isEmpty()) m_repo->fetchResults(QStringLiteral("KOTT"), false);
+        if (m_repo->cachedAthleteMedia().isEmpty()) m_repo->fetchAthleteMedia(false);
+    }
+
     const qsizetype n = m_homeEvent.matchups.size();
     auto* row = new CarouselRow(QStringLiteral("Carte des combats"),
                                 QStringLiteral("%1 %2").arg(n).arg(n > 1 ? QStringLiteral("combats") : QStringLiteral("combat")),
@@ -528,7 +537,10 @@ void PortalCatalogWidget::rebuildMatchupsRow() {
     for (const auto& mu : m_homeEvent.matchups) tierCounts[static_cast<int>(matchTierFromText(mu.section))]++;
     const bool tiered = tierCounts.size() > 1 || !tierCounts.contains(static_cast<int>(MatchTier::Other));
     int lastTier = -1;
-    for (const auto& mu : m_homeEvent.matchups) {
+    const MatchCrossRefContext ctx = m_repo ? m_repo->matchCrossRefContext() : MatchCrossRefContext{};
+    const QString evDate = cleanDateSubtitle(m_homeEvent.dateLine);
+    for (int matchupIdx = 0; matchupIdx < m_homeEvent.matchups.size(); ++matchupIdx) {
+        const auto& mu = m_homeEvent.matchups[matchupIdx];
         const MatchTier tier = matchTierFromText(mu.section);
         if (tiered && static_cast<int>(tier) != lastTier) {
             lastTier = static_cast<int>(tier);
@@ -561,7 +573,17 @@ void PortalCatalogWidget::rebuildMatchupsRow() {
         card->setObjectName(QStringLiteral("TileCard"));
         card->setFixedWidth(posterW + 16);
         card->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
-        connect(card, &QAbstractButton::clicked, this, &PortalCatalogWidget::openEventsRequested);
+        connect(card, &QAbstractButton::clicked, this, [this, matchupIdx, evTitle, evDate]() {
+            if (m_homeEvent.matchups.isEmpty()) return;
+            const MatchCrossRefContext freshCtx = m_repo ? m_repo->matchCrossRefContext() : MatchCrossRefContext{};
+            QVector<ResolvedMatchMetadata> allResolved;
+            allResolved.reserve(m_homeEvent.matchups.size());
+            for (const auto& item : m_homeEvent.matchups) {
+                allResolved.append(resolveMatchMetadata(item, evTitle, evDate, freshCtx));
+            }
+            const int safeIdx = std::clamp(matchupIdx, 0, static_cast<int>(allResolved.size()) - 1);
+            MatchDetailModal::open(this, m_repo, allResolved, safeIdx, true);
+        });
         auto* cl = new QVBoxLayout(card);
         cl->setContentsMargins(8, 8, 8, 10);
         cl->setSpacing(8);
@@ -569,7 +591,7 @@ void PortalCatalogWidget::rebuildMatchupsRow() {
         poster->setFixedSize(posterSize);
         trackImage(poster, mu.imageUrl, posterSize, kThumbRadius, 640);
         if (tiered) addTierOverlay(poster, tier);
-        card->setToolTip(QStringLiteral("%1 — %2").arg(mu.title, matchTierLabel(tier)));
+        card->setToolTip(QStringLiteral("%1 — %2\nCliquer pour les détails").arg(mu.title, matchTierLabel(tier)));
         auto* t = new QLabel(mu.title, card);
         t->setObjectName(QStringLiteral("MatchCardNameSm"));
         t->setWordWrap(true);
@@ -577,6 +599,14 @@ void PortalCatalogWidget::rebuildMatchupsRow() {
         t->setMaximumHeight(36);
         cl->addWidget(poster);
         cl->addWidget(t);
+        const QString sub = resolveMatchMetadata(mu, evTitle, evDate, ctx).cardSubtitle();
+        if (!sub.isEmpty()) {
+            auto* subLbl = new QLabel(sub, card);
+            subLbl->setWordWrap(true);
+            subLbl->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+            subLbl->setStyleSheet(QStringLiteral("color: %1; font-size: 10px;").arg(pal::muted().name()));
+            cl->addWidget(subLbl);
+        }
         cl->addStretch(1);
         row->addCard(card);
     }

@@ -46,6 +46,7 @@ add_library(evwlite_core STATIC
     src/data/CacheStore.cpp
     src/data/EvwRepository.cpp
     src/data/AppUpdater.cpp
+    src/data/MatchMetadata.cpp
     src/util/DiagnosticLogger.cpp
 )
 target_include_directories(evwlite_core PUBLIC src)
@@ -68,6 +69,7 @@ add_executable(evwlite
     src/ui/RankingsView.cpp
     src/ui/ResultsView.cpp
     src/ui/AccountView.cpp
+    src/ui/MatchDetailModal.cpp
     src/ui/MainWindow.cpp
     packaging/icons.qrc
 )
@@ -121,3 +123,20 @@ add_executable(evwlite_updater_tests
 target_include_directories(evwlite_updater_tests PRIVATE src)
 target_link_libraries(evwlite_updater_tests PRIVATE evwlite_core)
 add_test(NAME EvwLiteUpdaterTest COMMAND evwlite_updater_tests)
+
+add_executable(evwlite_discovery_tests
+    tests/test_discovery_and_metadata.cpp
+)
+target_include_directories(evwlite_discovery_tests PRIVATE src)
+target_link_libraries(evwlite_discovery_tests PRIVATE evwlite_core)
+add_test(NAME EvwLiteDiscoveryAndMetadataTest COMMAND evwlite_discovery_tests)
+
+add_executable(evwlite_ui_stress_tests
+    tests/test_ui_stress.cpp
+    src/ui/EventNativeWidget.cpp
+    src/ui/MatchDetailModal.cpp
+)
+target_include_directories(evwlite_ui_stress_tests PRIVATE src)
+target_link_libraries(evwlite_ui_stress_tests PRIVATE evwlite_core Qt6::Widgets)
+add_test(NAME EvwLiteUiStressTest COMMAND evwlite_ui_stress_tests)
+set_tests_properties(EvwLiteUiStressTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

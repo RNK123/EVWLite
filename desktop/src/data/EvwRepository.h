@@ -1,6 +1,7 @@
 #pragma once
 
 #include "data/CacheStore.h"
+#include "data/MatchMetadata.h"
 #include "model/EvwModels.h"
 #include <QCache>
 #include <QColor>
@@ -26,6 +27,16 @@ public:
     void fetchResults(const QString& promotion, bool forceRefresh = false);
     void fetchAthleteMedia(bool forceRefresh = false);
 
+    QVector<EventSummary> cachedEvents() const;
+    EventDetail cachedEventDetail(int eventId) const;
+    QVector<RankingDivision> cachedRankings() const;
+    QVector<ResultEvent> cachedResults(const QString& promotion) const;
+    QHash<QString, QString> cachedAthleteMedia() const;
+    QHash<QString, QString> cachedDivisionWeights() const;
+    MatchCrossRefContext matchCrossRefContext() const;
+    void setEndpointsForTesting(const QString& wpApiBase, const QString& homeUrl, const QString& tribeUrl);
+    static QVector<EventSummary> combineDiscoveredEvents(const QVector<EventSummary>& wpEvents, const EventSummary& hero, const QVector<EventSummary>& tribeEvents, qint64 nowUtcMs = 0);
+
     void requestImage(const QString& url, int maxDim = 960);
     QPixmap cachedPixmap(const QString& url) const;
     QPixmap cachedRoundedPixmap(const QString& url, const QSize& target, int radius);
@@ -44,6 +55,9 @@ signals:
 
 private:
     void releaseInFlightFetch(const QString& key);
+    void fetchHomeHeroAsync(bool forceRefresh);
+    void fetchTribeEventsAsync(bool forceRefresh);
+    void rebuildAndEmitEvents(bool fromCache);
     void fetchUrl(const QString& url,
                   const std::function<void(const QByteArray&, const CacheStore::HttpCacheMeta&)>& onSuccess,
                   const QString& context,
@@ -70,9 +84,18 @@ private:
     QHash<QString, int> m_inFlightFetches;
 
     QPair<qint64, QVector<EventSummary>> m_eventsMem;
+    QPair<qint64, QVector<EventSummary>> m_wpEventsMem;
+    QPair<qint64, EventSummary> m_heroEventMem;
+    QPair<qint64, QVector<EventSummary>> m_tribeEventsMem;
+    qint64 m_heroLastCheckedMs = 0;
+    qint64 m_tribeLastCheckedMs = 0;
+    QHash<QString, QString> m_athleteMediaMem;
     QHash<int, QPair<qint64, EventDetail>> m_eventDetailsMem;
     QPair<qint64, QVector<RankingDivision>> m_rankingsMem;
     QHash<QString, QPair<qint64, QVector<ResultEvent>>> m_resultsMem;
+    QString m_wpApiBase = QStringLiteral("https://evwsports.com/wp-json/wp/v2");
+    QString m_homeUrl = QStringLiteral("https://evwsports.com/");
+    QString m_tribeUrl = QStringLiteral("https://evwsports.com/wp-json/tribe/events/v1/events?per_page=20&status=publish");
     QThreadPool m_workerPool;
 };
 

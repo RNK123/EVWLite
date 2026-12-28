@@ -60,6 +60,7 @@ private:
     QLabel* m_desc = nullptr;
     QPushButton* m_descToggleBtn = nullptr;
     QWidget* m_includedBox = nullptr;
+    QVBoxLayout* m_includedLayout = nullptr;
     QHash<QString, QVector<QPointer<QLabel>>> m_includedTargets;
     MatchTier m_includedTier = MatchTier::Other;
     QVector<Matchup> m_includedMatches;

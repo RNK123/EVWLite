@@ -197,10 +197,13 @@ public:
     }
 
     QSize sizeHint() const override {
-        const qreal dotR = std::max(3.0, 22.0 * 0.17);
+        const qreal dotR = std::max(2.6, 22.0 * 0.14);
+        const qreal maxRingR = std::min(22.0 * 0.42, dotR * 2.35);
+        const qreal cx = maxRingR + 4.0;
+        const qreal textX = cx + maxRingR + 4.0;
         const int textW = fontMetrics().horizontalAdvance(QStringLiteral("LIVE"));
-        const int w = static_cast<int>(std::ceil(dotR * 4.0 + textW + dotR * 2.5)) + 6;
-        return QSize(std::max(56, w), 22);
+        const int w = static_cast<int>(std::ceil(textX + textW + 10.0));
+        return QSize(std::max(64, w), 22);
     }
 
     QSize minimumSizeHint() const override {
@@ -234,14 +237,16 @@ protected:
         p.setBrush(pal::withAlpha(pal::west(), 34));
         p.drawRoundedRect(pill, h * 0.5, h * 0.5);
 
-        const qreal dotR = std::max(3.0, h * 0.17);
-        const QPointF c(dotR * 2.2, h * 0.5);
+        const qreal dotR = std::max(2.6, h * 0.14);
+        const qreal maxRingR = std::min(h * 0.42, dotR * 2.35);
+        const QPointF c(maxRingR + 4.0, h * 0.5);
 
-        // Expanding ring
+        // Expanding ring (bounded strictly inside pill height & before "LIVE" label)
         const qreal e = easeInOut(m_phase);
+        const qreal ringR = dotR + e * (maxRingR - dotR);
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(pal::withAlpha(pal::westBright(), static_cast<int>(160 * (1.0 - e))), 1.4));
-        p.drawEllipse(c, dotR + e * dotR * 2.4, dotR + e * dotR * 2.4);
+        p.setPen(QPen(pal::withAlpha(pal::westBright(), static_cast<int>(160 * (1.0 - e))), 1.3));
+        p.drawEllipse(c, ringR, ringR);
 
         // Core dot (breathing brightness)
         const int a = static_cast<int>(190 + 65 * (0.5 + 0.5 * std::cos(m_phase * 2.0 * M_PI)));
@@ -249,8 +254,9 @@ protected:
         p.setBrush(pal::withAlpha(pal::westBright(), a));
         p.drawEllipse(c, dotR, dotR);
 
+        const qreal textX = c.x() + maxRingR + 4.0;
         p.setPen(pal::text());
-        p.drawText(QRectF(dotR * 4.0, 0.0, std::max(0.0, width() - dotR * 4.0 - 4.0), h),
+        p.drawText(QRectF(textX, 0.0, std::max(0.0, width() - textX - 6.0), h),
                    Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("LIVE"));
     }
 
@@ -460,8 +466,6 @@ private:
             s_glows.remove(m_rawWidget);
             if (m_overlay) m_overlay->setGlow(0.0);
         }
-
-        if (m_widget) m_widget->update();
 
         if ((m_value <= 0.0 && m_goal <= 0.0) || (m_value >= 1.0 && m_goal >= 1.0)) {
             m_value = m_goal;

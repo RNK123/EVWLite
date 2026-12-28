@@ -2,6 +2,9 @@
 
 #include <QDate>
 #include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QTime>
 #include <QTimeZone>
@@ -128,16 +131,12 @@ EventSummary parseHomeHeroEvent(const QString& html, const QString& cssOpt, qint
         hero.title = stripHtmlTags(tm.captured(1)).simplified();
     }
 
-    static const QRegularExpression slugRe(
-        QStringLiteral("\\b(EVW|KOTT?)[\\s-]*(\\d+)\\b"),
-        QRegularExpression::CaseInsensitiveOption);
-    if (const auto m = slugRe.match(hero.title); m.hasMatch()) {
-        const bool isEvw = m.captured(1).startsWith(QLatin1Char('E'), Qt::CaseInsensitive);
-        hero.slug = (isEvw ? QStringLiteral("evw") : QStringLiteral("kot")) + m.captured(2);
-    }
     bool heroIsEvw = false;
     int heroNum = 0;
-    parseEventSlug(hero.slug, heroIsEvw, heroNum);
+    if (parseEventTitleOrSlug(hero.title, heroIsEvw, heroNum)) {
+        hero.slug = (heroIsEvw ? QStringLiteral("evw") : QStringLiteral("kot")) + QString::number(heroNum);
+        hero.sortOrder = heroNum * 2 + (heroIsEvw ? 1 : 0);
+    }
 
     static const QRegularExpression subRe(
         QStringLiteral("<div\\b[^>]*class=[\"'][^\"']*av-subheading[^\"']*[\"'][^>]*>(.*?)</div>"),
@@ -172,10 +171,24 @@ EventSummary parseHomeHeroEvent(const QString& html, const QString& cssOpt, qint
         }
     }
 
+    if (hero.slug.isEmpty() && !hero.title.isEmpty() && hero.isUpcoming) {
+        QString ascii;
+        for (const QChar c : hero.title) {
+            const char16_t u = c.unicode();
+            if (u < 128 && ( (u >= u'a' && u <= u'z') || (u >= u'A' && u <= u'Z') || (u >= u'0' && u <= u'9') )) {
+                ascii.append(QChar(static_cast<char16_t>(u >= u'A' && u <= u'Z' ? u + 32 : u)));
+            } else if (u == u' ' || u == u'-' || u == u'_') {
+                if (!ascii.isEmpty() && !ascii.endsWith(QLatin1Char('-'))) ascii.append(QLatin1Char('-'));
+            }
+        }
+        while (ascii.startsWith(QLatin1Char('-'))) ascii.remove(0, 1);
+        while (ascii.endsWith(QLatin1Char('-'))) ascii.chop(1);
+        if (!ascii.isEmpty()) hero.slug = QStringLiteral("hero-") + ascii;
+    }
     auto hasMismatchedEventNum = [](const QString& url, int expectedNum) -> bool {
         if (expectedNum <= 0 || url.isEmpty()) return false;
         static const QRegularExpression numRe(
-            QStringLiteral("(?:evw|kott?)-?(\\d+)"),
+            QStringLiteral("(?:evw|east-vs-west|kott?|king-of-the-table)-?(\\d+)"),
             QRegularExpression::CaseInsensitiveOption);
         auto nit = numRe.globalMatch(url);
         while (nit.hasNext()) {
@@ -211,14 +224,22 @@ EventSummary parseHomeHeroEvent(const QString& html, const QString& cssOpt, qint
 
 void mergeHeroEventIntoList(QVector<EventSummary>& events, const EventSummary& hero, qint64 nowUtcMs) {
     if (hero.slug.isEmpty() && hero.startTimeUtcMs <= 0) return;
+    const qint64 now = nowUtcMs > 0 ? nowUtcMs : QDateTime::currentMSecsSinceEpoch();
+    auto tryParse = [](const QString& text, bool& isEvw, int& num) -> bool {
+        if (parseEventSlug(text, isEvw, num)) return true;
+        return parseEventTitleOrSlug(text, isEvw, num);
+    };
     bool heroIsEvw = false;
     int heroNum = 0;
-    const bool hasHeroNum = parseEventSlug(hero.slug, heroIsEvw, heroNum);
+    bool hasHeroNum = tryParse(hero.slug, heroIsEvw, heroNum);
+    if (!hasHeroNum) hasHeroNum = tryParse(hero.title, heroIsEvw, heroNum);
+
     bool matched = false;
     for (auto& ev : events) {
         bool evIsEvw = false;
         int evNum = 0;
-        const bool hasEvNum = parseEventSlug(ev.slug, evIsEvw, evNum);
+        bool hasEvNum = tryParse(ev.slug, evIsEvw, evNum);
+        if (!hasEvNum) hasEvNum = tryParse(ev.title, evIsEvw, evNum);
         const bool same = (!hero.slug.isEmpty() && ev.slug.compare(hero.slug, Qt::CaseInsensitive) == 0) ||
                           (hasHeroNum && hasEvNum && heroNum == evNum && heroIsEvw == evIsEvw);
         if (!same) continue;
@@ -227,7 +248,7 @@ void mergeHeroEventIntoList(QVector<EventSummary>& events, const EventSummary& h
         if (!hero.location.isEmpty()) ev.location = hero.location;
         if (hero.startTimeUtcMs > 0) {
             ev.startTimeUtcMs = hero.startTimeUtcMs;
-            ev.isUpcoming = hero.startTimeUtcMs > nowUtcMs;
+            ev.isUpcoming = hero.startTimeUtcMs > now;
         }
         if (!hero.ppvUrl.isEmpty()) ev.ppvUrl = hero.ppvUrl;
         if (!hero.ticketsUrl.isEmpty()) ev.ticketsUrl = hero.ticketsUrl;
@@ -238,9 +259,172 @@ void mergeHeroEventIntoList(QVector<EventSummary>& events, const EventSummary& h
     if (!matched) {
         EventSummary synthetic = hero;
         synthetic.id = 0;
-        synthetic.isUpcoming = hero.startTimeUtcMs > nowUtcMs;
+        synthetic.isUpcoming = hero.startTimeUtcMs > now;
         if (synthetic.link.isEmpty()) synthetic.link = QStringLiteral("https://evwsports.com/");
         events.prepend(std::move(synthetic));
+    }
+    sortEventsList(events);
+}
+
+static qint64 parseTribeDateMs(const QJsonValue& v) {
+    if (v.isDouble()) return static_cast<qint64>(v.toDouble() * 1000.0);
+    if (!v.isString()) return 0;
+    QString s = v.toString().trimmed();
+    if (s.isEmpty()) return 0;
+    // Try ISO with Z
+    if (s.endsWith(QLatin1Char('Z'))) {
+        QDateTime dt = QDateTime::fromString(s, Qt::ISODate);
+        if (dt.isValid()) return dt.toMSecsSinceEpoch();
+    }
+    // Try "yyyy-MM-dd HH:mm:ss"
+    QDateTime dt = QDateTime::fromString(s, QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    if (dt.isValid()) {
+        dt.setTimeZone(QTimeZone::utc());
+        return dt.toMSecsSinceEpoch();
+    }
+    dt = QDateTime::fromString(s, Qt::ISODate);
+    if (dt.isValid()) return dt.toMSecsSinceEpoch();
+    return 0;
+}
+
+QVector<EventSummary> parseTribeEventsJson(const QByteArray& tribeJson, qint64 nowUtcMs) {
+    QVector<EventSummary> out;
+    const auto doc = QJsonDocument::fromJson(tribeJson);
+    QJsonArray arr;
+    if (doc.isArray()) arr = doc.array();
+    else if (doc.isObject()) {
+        const auto obj = doc.object();
+        if (obj.contains(QLatin1String("events")) && obj.value(QLatin1String("events")).isArray())
+            arr = obj.value(QLatin1String("events")).toArray();
+        else if (obj.contains(QLatin1String("data")) && obj.value(QLatin1String("data")).isArray())
+            arr = obj.value(QLatin1String("data")).toArray();
+    }
+    const qint64 now = nowUtcMs > 0 ? nowUtcMs : QDateTime::currentMSecsSinceEpoch();
+
+    for (const auto& val : arr) {
+        if (!val.isObject()) continue;
+        const auto o = val.toObject();
+        EventSummary ev;
+        // tribe id
+        int tribeId = 0;
+        if (o.contains(QLatin1String("id"))) {
+            if (o.value(QLatin1String("id")).isDouble()) tribeId = o.value(QLatin1String("id")).toInt();
+            else tribeId = o.value(QLatin1String("id")).toString().toInt();
+        }
+        ev.id = tribeId; // temporary; merge converts if needed
+
+        // title
+        QString title;
+        const auto tVal = o.value(QLatin1String("title"));
+        if (tVal.isString()) title = tVal.toString();
+        else if (tVal.isObject()) title = tVal.toObject().value(QLatin1String("rendered")).toString();
+        ev.title = decodeHtmlEntities(title.trimmed());
+
+        // slug
+        QString slug = o.value(QLatin1String("slug")).toString().trimmed();
+        if (slug.isEmpty()) {
+            bool isEvw = false; int num = 0;
+            if (parseEventTitleOrSlug(ev.title, isEvw, num)) {
+                slug = (isEvw ? QStringLiteral("evw") : QStringLiteral("kot")) + QString::number(num);
+            }
+        }
+        ev.slug = slug;
+
+        // start time
+        qint64 startMs = 0;
+        for (const char* key : {"utc_start_date", "start_date_utc", "start_utc", "start", "start_date", "date", "dateTime"}) {
+            if (o.contains(QLatin1String(key))) {
+                startMs = parseTribeDateMs(o.value(QLatin1String(key)));
+                if (startMs > 0) break;
+            }
+        }
+        ev.startTimeUtcMs = startMs;
+        ev.isUpcoming = (startMs > 0) ? (startMs > now) : false;
+
+        // location
+        if (o.contains(QLatin1String("location"))) {
+            const auto loc = o.value(QLatin1String("location"));
+            if (loc.isString()) ev.location = loc.toString().trimmed();
+            else if (loc.isObject()) {
+                const auto lo = loc.toObject();
+                if (lo.contains(QLatin1String("full"))) ev.location = lo.value(QLatin1String("full")).toString().trimmed();
+                else if (lo.contains(QLatin1String("city"))) ev.location = lo.value(QLatin1String("city")).toString().trimmed();
+            }
+        }
+        if (ev.location.isEmpty()) {
+            for (const char* key : {"venue", "city"}) {
+                if (o.contains(QLatin1String(key)) && o.value(QLatin1String(key)).isString()) {
+                    ev.location = o.value(QLatin1String(key)).toString().trimmed();
+                    break;
+                }
+            }
+        }
+
+        // link
+        if (o.contains(QLatin1String("url")) && o.value(QLatin1String("url")).isString()) ev.link = o.value(QLatin1String("url")).toString().trimmed();
+        else if (o.contains(QLatin1String("link")) && o.value(QLatin1String("link")).isString()) ev.link = o.value(QLatin1String("link")).toString().trimmed();
+
+        // banner
+        if (o.contains(QLatin1String("image")) && o.value(QLatin1String("image")).isString()) ev.bannerUrl = o.value(QLatin1String("image")).toString().trimmed();
+        else if (o.contains(QLatin1String("bannerUrl")) && o.value(QLatin1String("bannerUrl")).isString()) ev.bannerUrl = o.value(QLatin1String("bannerUrl")).toString().trimmed();
+
+        // filter: recognized EVW/KOTT or upcoming future
+        bool isEvw = false; int num = 0;
+        const bool recognized = parseEventSlug(ev.slug, isEvw, num) || parseEventTitleOrSlug(ev.title, isEvw, num) || parseEventTitleOrSlug(ev.slug, isEvw, num);
+        if (!recognized && !ev.isUpcoming) continue;
+        if (recognized) {
+            if (num > 0) ev.sortOrder = num * 2 + (isEvw ? 1 : 0);
+        }
+        if (ev.link.isEmpty()) ev.link = QStringLiteral("https://evwsports.com/");
+        out.append(std::move(ev));
+    }
+    return out;
+}
+
+void mergeTribeEventsIntoList(QVector<EventSummary>& events, const QVector<EventSummary>& tribeEvents, qint64 nowUtcMs) {
+    const qint64 now = nowUtcMs > 0 ? nowUtcMs : QDateTime::currentMSecsSinceEpoch();
+    auto tryParse = [](const QString& text, bool& isEvw, int& num) -> bool {
+        if (parseEventSlug(text, isEvw, num)) return true;
+        return parseEventTitleOrSlug(text, isEvw, num);
+    };
+
+    for (const auto& tribe : tribeEvents) {
+        // find matching existing WP/hero event
+        bool tribeIsEvw = false; int tribeNum = 0;
+        bool hasTribeNum = tryParse(tribe.slug, tribeIsEvw, tribeNum);
+        if (!hasTribeNum) hasTribeNum = tryParse(tribe.title, tribeIsEvw, tribeNum);
+
+        int matchIndex = -1;
+        for (int i = 0; i < events.size(); ++i) {
+            bool evIsEvw = false; int evNum = 0;
+            bool hasEvNum = tryParse(events[i].slug, evIsEvw, evNum);
+            if (!hasEvNum) hasEvNum = tryParse(events[i].title, evIsEvw, evNum);
+            const bool sameSlug = !tribe.slug.isEmpty() && events[i].slug.compare(tribe.slug, Qt::CaseInsensitive) == 0;
+            const bool sameNum = hasTribeNum && hasEvNum && tribeNum == evNum && tribeIsEvw == evIsEvw;
+            if (sameSlug || sameNum) { matchIndex = i; break; }
+        }
+
+        if (matchIndex >= 0) {
+            auto& ev = events[matchIndex];
+            if (!tribe.bannerUrl.isEmpty()) ev.bannerUrl = tribe.bannerUrl;
+            if (!tribe.location.isEmpty()) ev.location = tribe.location;
+            if (tribe.startTimeUtcMs > 0) {
+                ev.startTimeUtcMs = tribe.startTimeUtcMs;
+                ev.isUpcoming = tribe.startTimeUtcMs > now;
+            }
+            if (!tribe.ppvUrl.isEmpty()) ev.ppvUrl = tribe.ppvUrl;
+            if (!tribe.ticketsUrl.isEmpty()) ev.ticketsUrl = tribe.ticketsUrl;
+            if (!tribe.link.isEmpty() && tribe.link != QStringLiteral("https://evwsports.com/")) ev.link = tribe.link;
+            if (!tribe.title.isEmpty()) ev.title = tribe.title;
+        } else {
+            EventSummary synthetic = tribe;
+            if (synthetic.id >= 0) synthetic.id = -100000 - (tribe.id > 0 ? tribe.id : 0);
+            // ensure negative
+            if (synthetic.id >= 0) synthetic.id = -100000;
+            synthetic.isUpcoming = tribe.startTimeUtcMs > 0 ? tribe.startTimeUtcMs > now : tribe.isUpcoming;
+            if (synthetic.link.isEmpty()) synthetic.link = QStringLiteral("https://evwsports.com/");
+            events.prepend(std::move(synthetic));
+        }
     }
     sortEventsList(events);
 }

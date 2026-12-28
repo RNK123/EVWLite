@@ -49,6 +49,13 @@ struct Matchup {
     QString title;
     QString imageUrl;
     QString section;
+    QString caption;
+    QString arm;         // "Right" | "Left" | ""
+    QString weightClass; // e.g. "Super Heavyweight (115kg+)"
+    QString stakes;      // e.g. "World Title" | "Supermatch" | ""
+    int boutNumber = 0;
+    QString athleteA;
+    QString athleteB;
 };
 
 struct EventDetail {
