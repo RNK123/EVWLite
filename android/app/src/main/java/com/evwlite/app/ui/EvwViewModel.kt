@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import com.evwlite.app.data.AppUpdater
 import com.evwlite.app.data.EvwRepository
 import com.evwlite.app.data.InstallLaunchResult
+import com.evwlite.app.data.MatchCrossRefContext
 import com.evwlite.app.data.UpdateState
 import com.evwlite.app.data.UpdateVersionUtils
 import com.evwlite.app.model.EventDetail
@@ -145,6 +146,19 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
     private val _divisionWeights = MutableStateFlow<Map<String, String>>(emptyMap())
     val divisionWeights: StateFlow<Map<String, String>> = _divisionWeights.asStateFlow()
 
+    private val _matchCrossRefContext = MutableStateFlow(MatchCrossRefContext())
+    val matchCrossRefContext: StateFlow<MatchCrossRefContext> = _matchCrossRefContext.asStateFlow()
+
+    private fun rebuildCrossRefContext() {
+        _matchCrossRefContext.value = MatchCrossRefContext(
+            rankings = _rankings.value,
+            evwResults = _evwResults.value,
+            kottResults = _kottResults.value,
+            athleteMedia = athleteMedia,
+            divisionWeights = _divisionWeights.value
+        )
+    }
+
     private val _eventsLoading = MutableStateFlow(false)
     val eventsLoading: StateFlow<Boolean> = _eventsLoading.asStateFlow()
 
@@ -195,6 +209,11 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun ensureCrossRefLoaded() {
+        ensureRankingsLoaded()
+        ensureResultsLoaded()
+    }
+
     fun ensureResultsLoaded() {
         val now = System.currentTimeMillis()
         val hasAnyResults = _evwResults.value.isNotEmpty() || _kottResults.value.isNotEmpty()
@@ -208,6 +227,7 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
                     if (fetched.isNotEmpty()) {
                         athleteMedia = fetched
                         mediaLastSuccessMs = System.currentTimeMillis()
+                        rebuildCrossRefContext()
                         rebuildPhotoAndWeightIndices()
                     }
                 }
@@ -253,6 +273,7 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
             }
             _athletePhotoIndex.value = idx
             _divisionWeights.value = weights
+            rebuildCrossRefContext()
         }
     }
 
@@ -308,6 +329,7 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
                 if (_rankings.value.isEmpty()) {
                     _rankings.value = cached
                     rebuilt = true
+                    rebuildCrossRefContext()
                     rebuildPhotoAndWeightIndices()
                 }
             }
@@ -316,6 +338,7 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
                 val changed = res != _rankings.value
                 _rankings.value = res
                 if (changed || !rebuilt) {
+                    rebuildCrossRefContext()
                     rebuildPhotoAndWeightIndices()
                 }
             }
@@ -330,12 +353,18 @@ class EvwViewModel(app: Application) : AndroidViewModel(app) {
         _resultsLoading.value = true
         try {
             val res = repo.getResults(promo, force) { cached ->
-                if (promo == "KOTT" && _kottResults.value.isEmpty()) _kottResults.value = cached
-                else if (promo != "KOTT" && _evwResults.value.isEmpty()) _evwResults.value = cached
+                if (promo == "KOTT" && _kottResults.value.isEmpty()) {
+                    _kottResults.value = cached
+                    rebuildCrossRefContext()
+                } else if (promo != "KOTT" && _evwResults.value.isEmpty()) {
+                    _evwResults.value = cached
+                    rebuildCrossRefContext()
+                }
             }
             if (res.isNotEmpty()) {
                 resultsLastSuccessMs = System.currentTimeMillis()
                 if (promo == "KOTT") _kottResults.value = res else _evwResults.value = res
+                rebuildCrossRefContext()
             }
         } finally {
             val remaining = activeResultsLoads.decrementAndGet().coerceAtLeast(0)

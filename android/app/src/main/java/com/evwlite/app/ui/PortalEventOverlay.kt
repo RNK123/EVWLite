@@ -49,6 +49,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.evwlite.app.data.EvwRepository
+import com.evwlite.app.data.MatchCrossRefContext
+import com.evwlite.app.data.resolveMatchup
 import com.evwlite.app.model.EventDetail
 import com.evwlite.app.model.MatchTier
 import com.evwlite.app.model.Matchup
@@ -74,6 +76,7 @@ internal fun NativeEventDetailOverlay(
     loggedIn: Boolean,
     fightCard: EventDetail?,
     repo: EvwRepository,
+    crossRef: MatchCrossRefContext = MatchCrossRefContext(),
     onBack: () -> Unit,
     onSignIn: () -> Unit,
     onAction: (PortalDialogAction) -> Unit
@@ -320,7 +323,14 @@ internal fun NativeEventDetailOverlay(
                             }
 
                             included?.let { (tier, list) ->
-                                IncludedMatchupsSection(tier = tier, matchups = list, repo = repo)
+                                IncludedMatchupsSection(
+                                    tier = tier,
+                                    matchups = list,
+                                    eventTitle = fightCard?.title.orEmpty().ifEmpty { title },
+                                    eventDate = fightCard?.dateLine.orEmpty().ifEmpty { subtitle },
+                                    crossRef = crossRef,
+                                    repo = repo
+                                )
                             }
 
                             if (dialogState.description.isNotEmpty()) {
@@ -338,17 +348,31 @@ internal fun NativeEventDetailOverlay(
 private fun IncludedMatchupsSection(
     tier: MatchTier,
     matchups: List<Matchup>,
+    eventTitle: String,
+    eventDate: String,
+    crossRef: MatchCrossRefContext,
     repo: EvwRepository
 ) {
-    var zoomedMatchup by remember { mutableStateOf<Matchup?>(null) }
+    var selectedMatchIdx by remember { mutableStateOf<Int?>(null) }
+    val resolved = remember(matchups, eventTitle, eventDate, crossRef) {
+        matchups.map { mu -> resolveMatchup(mu, eventTitle, eventDate, crossRef) }
+    }
     IncludedMatchupsCard(
         tier = tier,
         matchups = matchups,
+        subtitles = resolved.map { it.cardSubtitle() },
         repo = repo,
-        onMatchupClick = { zoomedMatchup = it }
+        onMatchupClick = { mu -> selectedMatchIdx = matchups.indexOf(mu) }
     )
-    zoomedMatchup?.let { mu ->
-        MatchupZoomDialog(matchup = mu, repo = repo, onDismiss = { zoomedMatchup = null })
+    val modalIdx = selectedMatchIdx
+    if (modalIdx != null && modalIdx in resolved.indices) {
+        MatchDetailModal(
+            matches = resolved,
+            initialIndex = modalIdx,
+            repo = repo,
+            spoilerSafeDefault = true,
+            onDismiss = { selectedMatchIdx = null }
+        )
     }
 }
 
@@ -413,6 +437,7 @@ private fun ExpandableDescriptionCard(description: String) {
 private fun IncludedMatchupsCard(
     tier: MatchTier,
     matchups: List<Matchup>,
+    subtitles: List<String>,
     repo: EvwRepository,
     onMatchupClick: (Matchup) -> Unit
 ) {
@@ -472,14 +497,27 @@ private fun IncludedMatchupsCard(
                         .border(1.dp, EvwColors.Border, EvwBadgeShape)
                 )
                 Spacer(Modifier.width(10.dp))
-                Text(
-                    text = mu.title,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = EvwColors.Text,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = mu.title,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = EvwColors.Text,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val subtitle = subtitles.getOrNull(idx).orEmpty()
+                    if (subtitle.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = subtitle,
+                            fontSize = 11.sp,
+                            color = EvwColors.Muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
     }

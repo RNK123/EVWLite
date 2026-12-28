@@ -30,6 +30,15 @@ object EvwParsers {
 
     private val slugRe = Regex("^(evw|kott?)-?(\\d+)(?:-(?:matches|card|event))?$", RegexOption.IGNORE_CASE)
     private val heroTitleNumRe = Regex("\\b(evw|kott?|east\\s+vs\\.?\\s+west|king\\s+of\\s+the\\s+table)\\s*[-#]?\\s*(\\d+)\\b", RegexOption.IGNORE_CASE)
+    private val eventTitleOrSlugRe = Regex(
+        "(?:east\\s+vs\\.?\\s+west|east-vs-west|evw|king\\s+of\\s+the\\s+table|king-of-the-table|kott?)[\\s#-]+(\\d+|[IVXLC]+)\\b",
+        RegexOption.IGNORE_CASE
+    )
+    private val boutFilenameRe = Regex("(?:evw|kott?)\\d*[-_](\\d{1,2})[-_]", RegexOption.IGNORE_CASE)
+    private val armRightFilenameRe = Regex("(?:^|[-_/])(right|rh)(?:[-_./]|$)", RegexOption.IGNORE_CASE)
+    private val armLeftFilenameRe = Regex("(?:^|[-_/])(left|lh)(?:[-_./]|$)", RegexOption.IGNORE_CASE)
+    private val weightFilenameRe = Regex("(115kg|105kg|95kg|85kg|77kg|70kg|shw|lhw)", RegexOption.IGNORE_CASE)
+    private val masonryContentRe = Regex("class=[\"'][^\"']*av-masonry-entry-content[^\"']*[\"'][^>]*>(.*?)</div>", htmlBlockOpts)
     private val embeddedEventNumRe = Regex("(evw|kott?)-?(\\d+)", RegexOption.IGNORE_CASE)
     private val aviaCssLinkRe = Regex("<link\\b[^>]*href=[\"']([^\"']*dynamic_avia/avia_posts_css/post-\\d+\\.css[^\"']*)[\"'][^>]*>", RegexOption.IGNORE_CASE)
     private val avTokenRe = Regex("\\b(av-[a-z0-9-]+)\\b", RegexOption.IGNORE_CASE)
@@ -292,7 +301,175 @@ object EvwParsers {
         return ""
     }
 
-    fun parseHomeHeroEvent(html: String, cssOpt: String? = null): HomeHeroEvent? {
+    private fun isRomanChar(c: Char): Boolean = when (c.lowercaseChar()) {
+        'i', 'v', 'x', 'l', 'c' -> true
+        else -> false
+    }
+
+    private fun romanCharValue(c: Char): Int = when (c.lowercaseChar()) {
+        'i' -> 1
+        'v' -> 5
+        'x' -> 10
+        'l' -> 50
+        'c' -> 100
+        else -> 0
+    }
+
+    private fun intToRomanCanonical(n: Int): String {
+        if (n !in 1..99) return ""
+        val tens = arrayOf("", "X", "XX", "XXX", "XL", "L", "LX", "LXX", "LXXX", "XC")
+        val ones = arrayOf("", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX")
+        return tens[n / 10] + ones[n % 10]
+    }
+
+    fun romanToInt(roman: String): Int {
+        var total = 0
+        var prev = 0
+        for (i in roman.length - 1 downTo 0) {
+            val v = romanCharValue(roman[i])
+            if (v < prev) total -= v else total += v
+            prev = v
+        }
+        return total
+    }
+
+    private fun parseRomanStrict(roman: String): Int {
+        if (roman.isEmpty() || roman.any { !isRomanChar(it) }) return -1
+        val valNum = romanToInt(roman)
+        if (valNum !in 1..99) return -1
+        val canon = intToRomanCanonical(valNum)
+        return if (canon.equals(roman, ignoreCase = true)) valNum else -1
+    }
+
+    private val allowedSlugSuffixes = setOf("matches", "card", "event", "fight-card")
+
+    /**
+     * Parses canonical event slugs like `evw-29`, `east-vs-west-xviii`, `kott-14`,
+     * `king-of-the-table-xiv`. Returns `Pair(promo, number)` where promo is `"evw"` or `"kot"`.
+     */
+    fun parseEventSlug(slug: String): Pair<String, Int>? {
+        val s = slug.trim()
+        if (s.length < 2) return null
+        val low = s.lowercase()
+        val (promo, startIdx) = when {
+            low.startsWith("east-vs-west") -> "evw" to 12
+            low.startsWith("king-of-the-table") -> "kot" to 17
+            low.startsWith("evw") -> "evw" to 3
+            low.startsWith("kott") -> "kot" to 4
+            low.startsWith("kot") -> "kot" to 3
+            else -> return null
+        }
+        var i = startIdx
+        if (i < s.length && s[i] == '-') i++
+        if (i >= s.length) return null
+        val numStart = i
+        val num: Int
+        if (s[i].isDigit()) {
+            var acc = 0L
+            while (i < s.length && s[i].isDigit()) {
+                acc = acc * 10 + (s[i] - '0')
+                if (acc > Int.MAX_VALUE) return null
+                i++
+            }
+            num = acc.toInt()
+        } else {
+            while (i < s.length && isRomanChar(s[i])) i++
+            if (i == numStart) return null
+            num = parseRomanStrict(s.substring(numStart, i))
+            if (num < 0) return null
+        }
+        if (i == numStart || num < 1) return null
+        if (i < s.length) {
+            if (s[i] != '-') return null
+            val rest = s.substring(i + 1).lowercase()
+            if (rest !in allowedSlugSuffixes) return null
+        }
+        return promo to num
+    }
+
+    /**
+     * Parses event titles or slugs like `"East vs. West XVIII"`, `"King of the Table 14"`,
+     * `"evw-29"`, `"kott-14"`. Returns `Pair(promo, number)` where promo is `"evw"` or `"kot"`.
+     */
+    fun parseEventTitleOrSlug(text: String): Pair<String, Int>? {
+        val t = text.trim()
+        parseEventSlug(t)?.let { return it }
+        val m = eventTitleOrSlugRe.find(t) ?: return null
+        val numStr = m.groupValues[1]
+        val num = if (numStr.isNotEmpty() && numStr[0].isDigit()) {
+            numStr.toIntOrNull() ?: return null
+        } else {
+            parseRomanStrict(numStr).takeIf { it > 0 } ?: return null
+        }
+        if (num < 1) return null
+        val matched = m.value.lowercase()
+        val promo = if (matched.contains("evw") || matched.contains("east")) "evw" else "kot"
+        return promo to num
+    }
+
+    private fun buildFutureHeroSlug(title: String): String {
+        val sb = StringBuilder(title.length)
+        for (c in title) {
+            when {
+                c in 'a'..'z' || c in '0'..'9' -> sb.append(c)
+                c in 'A'..'Z' -> sb.append(c.lowercaseChar())
+                c == ' ' || c == '-' || c == '_' -> {
+                    if (sb.isNotEmpty() && sb[sb.length - 1] != '-') sb.append('-')
+                }
+            }
+        }
+        val cleaned = sb.toString().trim('-')
+        return if (cleaned.isNotEmpty()) "hero-$cleaned" else ""
+    }
+
+    fun parseMatchCaptionAndUrl(
+        title: String,
+        imageUrl: String,
+        section: String,
+        caption: String
+    ): Matchup {
+        val (athleteA, athleteB) = MatchMetadata.splitMatchupAthletes(title)
+        val filename = imageUrl.substringAfterLast('/')
+        var boutNumber = boutFilenameRe.find(filename)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val parsed = MatchMetadata.parseDivisionText(caption)
+        var arm = parsed.arm
+        var weightClass = parsed.weightClass
+        val stakes = parsed.stakes
+        if (boutNumber == 0 || arm.isEmpty() || weightClass.isEmpty()) {
+            val (fnBout, fnArm, fnWeight) = MatchMetadata.parseFilenameMetadata(imageUrl)
+            if (boutNumber == 0 && fnBout > 0) boutNumber = fnBout
+            if (arm.isEmpty() && fnArm.isNotEmpty()) arm = fnArm
+            if (weightClass.isEmpty() && fnWeight.isNotEmpty()) weightClass = fnWeight
+        }
+        if (arm.isEmpty()) {
+            arm = when {
+                armRightFilenameRe.containsMatchIn(filename) -> "Right"
+                armLeftFilenameRe.containsMatchIn(filename) -> "Left"
+                else -> ""
+            }
+        }
+        if (weightClass.isEmpty()) {
+            weightFilenameRe.find(filename)?.groupValues?.get(1)?.let { weightClass = it.lowercase() }
+        }
+        return Matchup(
+            title = title,
+            imageUrl = imageUrl,
+            section = section,
+            caption = caption,
+            arm = arm,
+            weightClass = weightClass,
+            stakes = stakes,
+            boutNumber = boutNumber,
+            athleteA = athleteA,
+            athleteB = athleteB
+        )
+    }
+
+    fun parseHomeHeroEvent(
+        html: String,
+        cssOpt: String? = null,
+        nowUtcMs: Long = System.currentTimeMillis()
+    ): HomeHeroEvent? {
         if (html.isBlank()) return null
         val startMatch = heroSectionStartRe.find(html) ?: return null
         val sectionTag = startMatch.value
@@ -303,10 +480,9 @@ object EvwParsers {
         val title = h1Re.find(sectionHtml)?.groupValues?.get(1)?.let { stripHtmlTags(it) }.orEmpty()
         if (title.isBlank()) return null
 
-        val promoNumMatch = heroTitleNumRe.find(title)
-        val promo = promoNumMatch?.groupValues?.get(1)?.let(::canonicalPromo).orEmpty()
-        val num = promoNumMatch?.groupValues?.get(2)?.toIntOrNull() ?: 0
-        val slug = if (promo.isNotEmpty() && num > 0) "$promo$num" else ""
+        val promoNum = parseEventTitleOrSlug(title)
+        val promo = promoNum?.first.orEmpty()
+        val num = promoNum?.second ?: 0
 
         val rawSubheading = subheadingRe.find(sectionHtml)?.groupValues?.get(1)?.let { stripHtmlTags(it) }.orEmpty()
         val location = rawSubheading
@@ -323,15 +499,23 @@ object EvwParsers {
         val minute = cdTag?.let { parseHtmlAttr(it, "data-minute")?.toIntOrNull() } ?: 0
         val tzOffsetMin = cdTag?.let { parseHtmlAttr(it, "data-timezone")?.toIntOrNull() } ?: 0
         val startTimeUtcMs = computeCountdownUtcMs(year, month, day, hour, minute, tzOffsetMin)
+        val isUpcoming = startTimeUtcMs > 0L && startTimeUtcMs > nowUtcMs
+
+        val slug = when {
+            promo.isNotEmpty() && num > 0 -> "$promo$num"
+            isUpcoming -> buildFutureHeroSlug(title)
+            else -> ""
+        }
 
         var ppvUrl = ""
         var ticketsUrl = ""
         var detailsUrl = ""
-        if (promo.isNotEmpty() && num > 0) {
+        if (promo.isNotEmpty() && num > 0 || isUpcoming) {
             for (a in anchorRe.findAll(sectionHtml)) {
                 val href = decodeHtmlEntities(a.groupValues[1]).trim()
                 val label = stripHtmlTags(a.groupValues[2]).lowercase()
-                if (href.isEmpty() || isUrlStaleForEvent(href, promo, num)) continue
+                if (href.isEmpty()) continue
+                if (promo.isNotEmpty() && num > 0 && isUrlStaleForEvent(href, promo, num)) continue
                 when {
                     ppvUrl.isEmpty() && label.contains("ppv") -> ppvUrl = href
                     ticketsUrl.isEmpty() && label.contains("ticket") -> ticketsUrl = href
@@ -399,10 +583,8 @@ object EvwParsers {
         val heroUpcoming = hero.startTimeUtcMs > nowMs
         val matchIdx = events.indexOfFirst { ev ->
             if (hero.slug.isNotEmpty() && ev.slug.equals(hero.slug, ignoreCase = true)) return@indexOfFirst true
-            val m = slugRe.matchEntire(ev.slug) ?: return@indexOfFirst false
-            val evPromo = canonicalPromo(m.groupValues[1])
-            val evNum = m.groupValues[2].toIntOrNull() ?: 0
-            hero.promo.isNotEmpty() && hero.number > 0 && evPromo == hero.promo && evNum == hero.number
+            val parsed = parseEventSlug(ev.slug) ?: parseEventTitleOrSlug(ev.title) ?: return@indexOfFirst false
+            hero.promo.isNotEmpty() && hero.number > 0 && parsed.first == hero.promo && parsed.second == hero.number
         }
         val merged = if (matchIdx >= 0) {
             events.mapIndexed { idx, ev ->
@@ -435,6 +617,192 @@ object EvwParsers {
         return sortEvents(merged)
     }
 
+    private fun parseTribeDateMs(el: kotlinx.serialization.json.JsonElement?): Long {
+        if (el == null) return 0L
+        val prim = el as? kotlinx.serialization.json.JsonPrimitive ?: return 0L
+        val raw = prim.content.trim()
+        if (raw.isEmpty()) return 0L
+        raw.toLongOrNull()?.let { n ->
+            if (n > 1_000_000_000_000L) return n
+            if (n > 1_000_000_000L) return n * 1000L
+        }
+        return parseIsoToUtcMs(raw)
+    }
+
+    fun parseTribeEventsJson(
+        tribeJson: String,
+        nowUtcMs: Long = System.currentTimeMillis()
+    ): List<EventSummary> {
+        val root = runCatching { json.parseToJsonElement(tribeJson) }.getOrNull() ?: return emptyList()
+        val arr = when (root) {
+            is JsonArray -> root
+            is JsonObject -> (root["events"] as? JsonArray) ?: (root["data"] as? JsonArray)
+            else -> null
+        } ?: return emptyList()
+
+        val now = if (nowUtcMs > 0L) nowUtcMs else System.currentTimeMillis()
+        val out = mutableListOf<EventSummary>()
+
+        for (el in arr) {
+            val o = el as? JsonObject ?: continue
+            val tribeId = o["id"]?.jsonPrimitive?.let { p ->
+                p.intOrNull ?: p.content.trim().toIntOrNull()
+            } ?: 0
+
+            val titleEl = o["title"]
+            val rawTitle = when (titleEl) {
+                is JsonObject -> titleEl["rendered"]?.jsonPrimitive?.content.orEmpty()
+                is kotlinx.serialization.json.JsonPrimitive -> titleEl.content
+                else -> ""
+            }
+            val title = decodeHtmlEntities(rawTitle.trim())
+
+            var slug = o["slug"]?.jsonPrimitive?.content?.trim().orEmpty()
+            if (slug.isEmpty()) {
+                parseEventTitleOrSlug(title)?.let { (p, n) -> slug = "$p$n" }
+            }
+
+            var startMs = 0L
+            for (key in listOf("utc_start_date", "start_date_utc", "start_utc", "start", "start_date", "date", "dateTime")) {
+                startMs = parseTribeDateMs(o[key])
+                if (startMs > 0L) break
+            }
+            val isUpcoming = startMs > 0L && startMs > now
+
+            var location = ""
+            when (val loc = o["location"]) {
+                is kotlinx.serialization.json.JsonPrimitive -> location = loc.content.trim()
+                is JsonObject -> {
+                    location = loc["full"]?.jsonPrimitive?.content?.trim().orEmpty()
+                        .ifEmpty { loc["city"]?.jsonPrimitive?.content?.trim().orEmpty() }
+                }
+                else -> Unit
+            }
+            if (location.isEmpty()) {
+                when (val venueEl = o["venue"]) {
+                    is kotlinx.serialization.json.JsonPrimitive -> location = venueEl.content.trim()
+                    is JsonObject -> {
+                        val parts = listOf("venue", "city", "country").mapNotNull { k ->
+                            (venueEl[k] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim()?.takeIf { it.isNotEmpty() }
+                        }
+                        location = parts.joinToString(", ")
+                    }
+                    else -> Unit
+                }
+            }
+            if (location.isEmpty()) {
+                location = (o["city"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty()
+            }
+
+            val link = (o["url"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty()
+                .ifEmpty { (o["link"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty() }
+                .ifEmpty { "https://evwsports.com/" }
+
+            val bannerUrl = when (val img = o["image"]) {
+                is kotlinx.serialization.json.JsonPrimitive -> img.content.trim()
+                is JsonObject -> (img["url"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty()
+                else -> ""
+            }.ifEmpty { (o["bannerUrl"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty() }
+
+            val parsed = parseEventSlug(slug) ?: parseEventTitleOrSlug(title) ?: parseEventTitleOrSlug(slug)
+            if (parsed == null && !isUpcoming) continue
+            val sortOrder = parsed?.let { (p, n) -> n * 10 + if (p == "evw") 1 else 0 } ?: 0
+
+            out += EventSummary(
+                id = tribeId,
+                slug = slug,
+                title = title,
+                sortOrder = sortOrder,
+                location = location,
+                bannerUrl = bannerUrl,
+                link = link,
+                startTimeUtcMs = startMs,
+                isUpcoming = isUpcoming
+            )
+        }
+        return out
+    }
+
+    fun mergeTribeEventsIntoList(
+        events: MutableList<EventSummary>,
+        tribeEvents: List<EventSummary>,
+        nowUtcMs: Long = System.currentTimeMillis()
+    ) {
+        val now = if (nowUtcMs > 0L) nowUtcMs else System.currentTimeMillis()
+        for (tribe in tribeEvents) {
+            val tribeParsed = parseEventSlug(tribe.slug) ?: parseEventTitleOrSlug(tribe.title)
+            val matchIdx = events.indexOfFirst { ev ->
+                val sameSlug = tribe.slug.isNotEmpty() && ev.slug.equals(tribe.slug, ignoreCase = true)
+                val evParsed = parseEventSlug(ev.slug) ?: parseEventTitleOrSlug(ev.title)
+                val sameNum = tribeParsed != null && evParsed != null &&
+                    tribeParsed.first == evParsed.first && tribeParsed.second == evParsed.second
+                sameSlug || sameNum
+            }
+            if (matchIdx >= 0) {
+                val ev = events[matchIdx]
+                val nextStart = if (tribe.startTimeUtcMs > 0L) tribe.startTimeUtcMs else ev.startTimeUtcMs
+                events[matchIdx] = ev.copy(
+                    title = tribe.title.ifEmpty { ev.title },
+                    location = tribe.location.ifEmpty { ev.location },
+                    bannerUrl = tribe.bannerUrl.ifEmpty { ev.bannerUrl },
+                    ppvUrl = tribe.ppvUrl.ifEmpty { ev.ppvUrl },
+                    ticketsUrl = tribe.ticketsUrl.ifEmpty { ev.ticketsUrl },
+                    link = if (tribe.link.isNotEmpty() && tribe.link != "https://evwsports.com/") tribe.link else ev.link,
+                    startTimeUtcMs = nextStart,
+                    isUpcoming = if (tribe.startTimeUtcMs > 0L) tribe.startTimeUtcMs > now else ev.isUpcoming
+                )
+            } else {
+                val syntheticId = when {
+                    tribe.id < 0 -> tribe.id
+                    tribe.id > 0 -> -100_000 - tribe.id
+                    else -> -100_000
+                }
+                events.add(
+                    0,
+                    tribe.copy(
+                        id = syntheticId,
+                        isUpcoming = if (tribe.startTimeUtcMs > 0L) tribe.startTimeUtcMs > now else tribe.isUpcoming,
+                        link = tribe.link.ifEmpty { "https://evwsports.com/" }
+                    )
+                )
+            }
+        }
+        val sorted = sortEvents(events)
+        events.clear()
+        events.addAll(sorted)
+    }
+
+    fun combineDiscoveredEvents(
+        wpEvents: List<EventSummary>,
+        hero: EventSummary?,
+        tribeEvents: List<EventSummary>,
+        nowUtcMs: Long = System.currentTimeMillis()
+    ): List<EventSummary> {
+        val now = if (nowUtcMs > 0L) nowUtcMs else System.currentTimeMillis()
+        val list = wpEvents.toMutableList()
+        if (hero != null) {
+            val heroModel = HomeHeroEvent(
+                title = hero.title,
+                slug = hero.slug,
+                promo = parseEventSlug(hero.slug)?.first ?: parseEventTitleOrSlug(hero.title)?.first.orEmpty(),
+                number = parseEventSlug(hero.slug)?.second ?: parseEventTitleOrSlug(hero.title)?.second ?: 0,
+                location = hero.location,
+                startTimeUtcMs = hero.startTimeUtcMs,
+                bannerUrl = hero.bannerUrl,
+                ppvUrl = hero.ppvUrl,
+                ticketsUrl = hero.ticketsUrl,
+                detailsUrl = hero.link
+            )
+            val merged = mergeHeroEvent(list, heroModel, now)
+            list.clear()
+            list.addAll(merged)
+        }
+        if (tribeEvents.isNotEmpty()) {
+            mergeTribeEventsIntoList(list, tribeEvents, now)
+        }
+        return sortEvents(list)
+    }
+
     fun parseEventsList(wpJson: String): List<EventSummary> {
         val arr = runCatching { json.parseToJsonElement(wpJson).jsonArray }.getOrNull() ?: return emptyList()
         val out = mutableListOf<EventSummary>()
@@ -442,15 +810,15 @@ object EvwParsers {
         for (el in arr) {
             val obj = el as? JsonObject ?: continue
             val slug = obj["slug"]?.jsonPrimitive?.content?.trim() ?: continue
-            val m = slugRe.matchEntire(slug) ?: continue
             val id = obj["id"]?.jsonPrimitive?.intOrNull ?: continue
             val title = decodeHtmlEntities(
                 obj["title"]?.jsonObject?.get("rendered")?.jsonPrimitive?.content?.trim().orEmpty()
             )
+            val parsed = parseEventSlug(slug) ?: continue
             val modifiedIso = obj["modified"]?.jsonPrimitive?.content?.trim().orEmpty()
             val link = obj["link"]?.jsonPrimitive?.content?.trim().orEmpty()
-            val promo = canonicalPromo(m.groupValues[1])
-            val num = m.groupValues[2].toIntOrNull() ?: 0
+            val promo = parsed.first
+            val num = parsed.second
             val sortOrder = num * 10 + if (promo == "evw") 1 else 0
             out += EventSummary(
                 id = id,
@@ -526,7 +894,10 @@ object EvwParsers {
                 activeSection = sectionHeadings[headingIdx].second
                 headingIdx++
             }
-            matchups += Matchup(mTitle, imgUrl, activeSection)
+            val caption = masonryContentRe.find(inner)?.groupValues?.get(1)
+                ?.let { stripHtmlTags(it).trim() }
+                .orEmpty()
+            matchups += parseMatchCaptionAndUrl(mTitle, imgUrl, activeSection, caption)
         }
 
         return EventDetail(id, title, dateLine, timings, matchups)

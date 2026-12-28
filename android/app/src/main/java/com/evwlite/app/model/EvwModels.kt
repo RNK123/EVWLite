@@ -46,7 +46,14 @@ data class HomeHeroEvent(
 data class Matchup(
     val title: String,
     val imageUrl: String,
-    val section: String = DEFAULT_MATCH_SECTION
+    val section: String = DEFAULT_MATCH_SECTION,
+    val caption: String = "",
+    val arm: String = "",
+    val weightClass: String = "",
+    val stakes: String = "",
+    val boutNumber: Int = 0,
+    val athleteA: String = "",
+    val athleteB: String = ""
 )
 
 @Immutable

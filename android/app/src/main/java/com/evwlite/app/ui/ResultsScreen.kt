@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.evwlite.app.data.resolveResultMatch
 import com.evwlite.app.model.MatchResult
 import com.evwlite.app.model.ResultEvent
 
@@ -76,7 +77,10 @@ fun ResultsScreen(
     val photoIndex by vm.athletePhotoIndex.collectAsState()
     val divisionWeights by vm.divisionWeights.collectAsState()
     val resultsLoading by vm.resultsLoading.collectAsState()
+    val crossRef by vm.matchCrossRefContext.collectAsState()
     val antiSpoilerDefault by vm.prefs.antiSpoilerDefault.collectAsState()
+    LaunchedEffect(Unit) { vm.ensureCrossRefLoaded() }
+    var modalState by remember { mutableStateOf<Triple<ResultEvent, Int, Boolean>?>(null) }
 
     var promo by rememberSaveable { mutableStateOf("EVW") }
     var antiSpoiler by rememberSaveable(antiSpoilerDefault) { mutableStateOf(antiSpoilerDefault) }
@@ -263,11 +267,30 @@ fun ResultsScreen(
                             repo = vm.repo,
                             onToggleReveal = {
                                 if (revealed[revealKey] == true) revealed.remove(revealKey) else revealed[revealKey] = true
+                            },
+                            onOpenDetails = {
+                                val idx = ev.matches.indexOf(m)
+                                if (idx >= 0) modalState = Triple(ev, idx, antiSpoiler && !isShown)
                             }
                         )
                     }
                 }
             }
+        }
+    }
+
+    modalState?.let { (ev, idx, isSpoilerSafe) ->
+        if (idx in ev.matches.indices) {
+            val resolved = remember(ev, crossRef) {
+                ev.matches.map { m -> resolveResultMatch(ev, m, crossRef) }
+            }
+            MatchDetailModal(
+                matches = resolved,
+                initialIndex = idx,
+                repo = vm.repo,
+                spoilerSafeDefault = isSpoilerSafe,
+                onDismiss = { modalState = null }
+            )
         }
     }
 }

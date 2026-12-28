@@ -20,6 +20,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -56,6 +57,8 @@ fun LivePortalScreen(
 
     val mode by holder.mode.collectAsState()
     val popupWv by holder.popupWebView.collectAsState()
+    val crossRef by vm.matchCrossRefContext.collectAsState()
+    LaunchedEffect(Unit) { vm.ensureCrossRefLoaded() }
 
     val showTopBarAboveWebView = mode == PortalMode.LOGIN || mode == PortalMode.PORTAL_WEB
 
@@ -120,6 +123,7 @@ fun LivePortalScreen(
                         loggedIn = catalog.loggedIn,
                         fightCard = fightCard,
                         repo = repo,
+                        crossRef = crossRef,
                         onBack = { holder.returnToCatalog() },
                         onSignIn = { holder.openSignIn() },
                         onAction = { holder.triggerDialogAction(it) }

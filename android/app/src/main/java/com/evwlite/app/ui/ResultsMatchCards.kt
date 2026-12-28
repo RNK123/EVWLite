@@ -56,7 +56,8 @@ internal fun MatchResultCard(
     photoIndex: AthletePhotoIndex,
     divisionWeights: Map<String, String>,
     repo: EvwRepository,
-    onToggleReveal: () -> Unit
+    onToggleReveal: () -> Unit,
+    onOpenDetails: () -> Unit = {}
 ) {
     val winnerPhoto = remember(match.winner, photoIndex) {
         lookupAthletePhoto(match.winner, photoIndex.byKey, photoIndex.byLastInit)
@@ -103,19 +104,38 @@ internal fun MatchResultCard(
             }
         }
 
-        if (formattedDivision.isNotEmpty() || canToggleSpoiler) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            if (formattedDivision.isNotEmpty()) {
+                EvwInfoChip(text = formattedDivision, modifier = Modifier.weight(1f, fill = false))
+            } else {
+                Spacer(Modifier.width(1.dp))
+            }
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (formattedDivision.isNotEmpty()) {
-                    EvwInfoChip(text = formattedDivision, modifier = Modifier.weight(1f, fill = false))
-                } else {
-                    Spacer(Modifier.width(1.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(EvwPillShape)
+                        .background(EvwColors.SurfaceAlt)
+                        .border(1.dp, EvwColors.Border, EvwPillShape)
+                        .evwPressClickable(pressedScale = 0.985f, haptic = true, onClick = onOpenDetails)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = "Détails",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = EvwColors.TextSecondary
+                    )
                 }
                 if (canToggleSpoiler) {
-                    Spacer(Modifier.width(8.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),

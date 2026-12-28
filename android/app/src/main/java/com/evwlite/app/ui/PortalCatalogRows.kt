@@ -33,6 +33,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.evwlite.app.data.EvwRepository
+import com.evwlite.app.data.MatchCrossRefContext
+import com.evwlite.app.data.resolveMatchup
 import com.evwlite.app.model.EventDetail
 import com.evwlite.app.model.MatchTier
 import com.evwlite.app.model.Matchup
@@ -76,7 +78,8 @@ internal fun FightCardRow(
     loading: Boolean,
     repo: EvwRepository,
     onSeeAll: () -> Unit,
-    onPosterClick: (Matchup) -> Unit
+    onPosterClick: (Matchup) -> Unit,
+    crossRef: MatchCrossRefContext = MatchCrossRefContext()
 ) {
     val subtitle = remember(detail?.title, detail?.dateLine) {
         val d = detail ?: return@remember null
@@ -173,6 +176,19 @@ internal fun FightCardRow(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val cardSub = remember(mu, detail?.title, detail?.dateLine, crossRef) {
+                                resolveMatchup(mu, detail?.title.orEmpty(), detail?.dateLine.orEmpty(), crossRef).cardSubtitle()
+                            }
+                            if (cardSub.isNotBlank()) {
+                                Text(
+                                    text = cardSub,
+                                    fontSize = 10.sp,
+                                    lineHeight = 13.sp,
+                                    color = EvwColors.Muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

@@ -2,7 +2,6 @@ package com.evwlite.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -27,7 +25,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
@@ -35,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -55,16 +53,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.evwlite.app.data.EvwRepository
+import com.evwlite.app.data.resolveMatchup
 import com.evwlite.app.model.EventDetail
 import com.evwlite.app.model.EventSummary
 import com.evwlite.app.model.MatchTier
 import com.evwlite.app.model.Matchup
 import com.evwlite.app.model.tier
 
-private val ZoomDialogTitleStyle = EvwSectionTitleStyle.copy(fontSize = 13.sp)
 private val MatchupPosterTopScrim = Brush.verticalGradient(
     colorStops = arrayOf(
         0.0f to Color(0x9906080C),
@@ -94,16 +90,19 @@ fun EventsScreen(
     val detail by vm.selectedEventDetail.collectAsState()
     val eventsLoading by vm.eventsLoading.collectAsState()
     val detailLoading by vm.eventDetailLoading.collectAsState()
-    var zoomedMatchup by remember { mutableStateOf<Matchup?>(null) }
-    // Synthetic upcoming events (id == 0) have no detail endpoint — show the announcement view.
-    var selectedUpcomingOnly by rememberSaveable { mutableStateOf(false) }
+    val crossRef by vm.matchCrossRefContext.collectAsState()
+    LaunchedEffect(Unit) { vm.ensureCrossRefLoaded() }
+    var selectedMatchIdx by remember { mutableStateOf<Int?>(null) }
+    // Synthetic upcoming events (id <= 0) have no detail endpoint — show the announcement view.
+    var selectedUpcomingEvent by remember { mutableStateOf<EventSummary?>(null) }
 
     val isLoading = eventsLoading || detailLoading
     val hero = upcomingHero
     val currentDetailTitle = detail?.title?.takeIf { it.isNotEmpty() }
-    val showAnnouncement = hero != null && (selectedUpcomingOnly || (detail == null && !isLoading && hero.id == 0))
+    val announcementEvent = selectedUpcomingEvent ?: hero?.takeIf { detail == null && !isLoading && it.id <= 0 }
+    val showAnnouncement = announcementEvent != null
     val selectedTitle = when {
-        showAnnouncement -> hero.title.takeIf { it.isNotEmpty() } ?: "Événement à venir"
+        showAnnouncement -> announcementEvent.title.takeIf { it.isNotEmpty() } ?: "Événement à venir"
         currentDetailTitle != null -> currentDetailTitle
         else -> events.firstOrNull()?.title ?: "Sélectionner un événement"
     }
@@ -132,14 +131,15 @@ fun EventsScreen(
                 selectedLabel = selectedTitle,
                 items = events,
                 isSelected = { item ->
-                    if (selectedUpcomingOnly && hero != null && item.id == hero.id) true else item.id == detail?.id
+                    val sel = selectedUpcomingEvent
+                    if (sel != null) item.id == sel.id && item.slug == sel.slug else item.id == detail?.id
                 },
                 itemLabel = { it.title },
                 onSelect = { item ->
-                    if (item.id == 0) {
-                        selectedUpcomingOnly = true
+                    if (item.id <= 0) {
+                        selectedUpcomingEvent = item
                     } else {
-                        selectedUpcomingOnly = false
+                        selectedUpcomingEvent = null
                         vm.selectEvent(item.id)
                     }
                 },
@@ -155,7 +155,7 @@ fun EventsScreen(
         val currentDetail = detail
         when {
             showAnnouncement -> {
-                val ev = hero
+                val ev = announcementEvent
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Adaptive(minSize = 152.dp),
@@ -169,7 +169,7 @@ fun EventsScreen(
                             event = ev,
                             repo = vm.repo,
                             onOpenLive = onOpenLive,
-                            onBackToCard = if (currentDetail != null) ({ selectedUpcomingOnly = false }) else null
+                            onBackToCard = if (currentDetail != null) ({ selectedUpcomingEvent = null }) else null
                         )
                     }
                 }
@@ -215,14 +215,14 @@ fun EventsScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    if (hero != null) {
+                    if (hero != null && !(selectedUpcomingEvent != null && (selectedUpcomingEvent?.slug == hero.slug || selectedUpcomingEvent?.id == hero.id))) {
                         item(key = "broadcast_spotlight_${hero.id}_${hero.title}", span = { GridItemSpan(maxLineSpan) }, contentType = "broadcast_hero") {
                             BroadcastHeroSpotlight(
                                 event = hero,
                                 repo = vm.repo,
                                 scrollOffset = heroScrollOffset,
                                 onOpenLive = onOpenLive,
-                                onClick = { selectedUpcomingOnly = true }
+                                onClick = { selectedUpcomingEvent = hero }
                             )
                         }
                     }
@@ -260,12 +260,19 @@ fun EventsScreen(
                                 key = { _, (muKey, _) -> muKey },
                                 contentType = { _, _ -> "matchup_card" }
                             ) { idx, (_, mu) ->
+                                val meta = remember(mu, currentDetail.title, currentDetail.dateLine, crossRef) {
+                                    resolveMatchup(mu, currentDetail.title, currentDetail.dateLine, crossRef)
+                                }
                                 MatchupPosterCard(
                                     matchup = mu,
                                     tier = tier,
                                     isMainEvent = gIdx == 0 && idx == 0 && tier == MatchTier.MAIN,
                                     repo = vm.repo,
-                                    onClick = { zoomedMatchup = mu }
+                                    subtitle = meta.cardSubtitle(),
+                                    onClick = {
+                                        val fullIdx = currentDetail.matchups.indexOf(mu)
+                                        if (fullIdx >= 0) selectedMatchIdx = fullIdx
+                                    }
                                 )
                             }
                         }
@@ -275,8 +282,19 @@ fun EventsScreen(
         }
     }
 
-    zoomedMatchup?.let { mu ->
-        MatchupZoomDialog(matchup = mu, repo = vm.repo, onDismiss = { zoomedMatchup = null })
+    val modalIdx = selectedMatchIdx
+    val modalDetail = detail
+    if (modalIdx != null && modalDetail != null && modalIdx in modalDetail.matchups.indices) {
+        val resolved = remember(modalDetail.matchups, modalDetail.title, modalDetail.dateLine, crossRef) {
+            modalDetail.matchups.map { m -> resolveMatchup(m, modalDetail.title, modalDetail.dateLine, crossRef) }
+        }
+        MatchDetailModal(
+            matches = resolved,
+            initialIndex = modalIdx,
+            repo = vm.repo,
+            spoilerSafeDefault = true,
+            onDismiss = { selectedMatchIdx = null }
+        )
     }
 }
 
@@ -562,6 +580,7 @@ private fun MatchupPosterCard(
     tier: MatchTier,
     isMainEvent: Boolean,
     repo: EvwRepository,
+    subtitle: String = "",
     onClick: () -> Unit
 ) {
     Column(
@@ -616,71 +635,17 @@ private fun MatchupPosterCard(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 2.dp)
         )
-    }
-}
-
-@Composable
-internal fun MatchupZoomDialog(
-    matchup: Matchup,
-    repo: EvwRepository,
-    onDismiss: () -> Unit
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Column(
-            modifier = Modifier
-                .padding(horizontal = 20.dp, vertical = 24.dp)
-                .widthIn(max = 520.dp)
-                .fillMaxWidth()
-                .clip(EvwHeroShape)
-                .background(EvwColors.SurfaceHi)
-                .border(1.dp, EvwColors.BorderStrong, EvwHeroShape)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.weight(1f).padding(end = 8.dp)
-                ) {
-                    EvwTierBadge(matchup.tier)
-                    Text(
-                        text = matchup.title.uppercase(),
-                        style = ZoomDialogTitleStyle,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Fermer", tint = EvwColors.Text)
-                }
-            }
-            EvwGradientBar(modifier = Modifier.fillMaxWidth(), height = 1.dp)
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .fillMaxWidth()
-                    .padding(12.dp)
-            ) {
-                EvwAsyncImage(
-                    url = matchup.imageUrl,
-                    contentDescription = matchup.title,
-                    repo = repo,
-                    showMonogram = true,
-                    modifier = Modifier
-                        .aspectRatio(0.8f)
-                        .clip(EvwMediaShape)
-                        .clickable(onClick = onDismiss),
-                    contentScale = ContentScale.Fit
-                )
-            }
+        if (subtitle.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                fontSize = 10.sp,
+                lineHeight = 13.sp,
+                color = EvwColors.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
         }
     }
 }

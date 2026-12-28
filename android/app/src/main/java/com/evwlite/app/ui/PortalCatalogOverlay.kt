@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.evwlite.app.data.EvwRepository
+import com.evwlite.app.data.resolveMatchup
 import com.evwlite.app.model.EventSummary
 import com.evwlite.app.model.Matchup
 import com.evwlite.app.model.PortalCatalog
@@ -407,16 +408,32 @@ private fun FightCardRowSlot(
 ) {
     val fightCard by vm.selectedEventDetail.collectAsState()
     val fightCardLoading by vm.eventDetailLoading.collectAsState()
-    var zoomedMatchup by remember { mutableStateOf<Matchup?>(null) }
+    val crossRef by vm.matchCrossRefContext.collectAsState()
+    LaunchedEffect(Unit) { vm.ensureCrossRefLoaded() }
+    var selectedMatchIdx by remember { mutableStateOf<Int?>(null) }
     FightCardRow(
         detail = fightCard,
         loading = fightCardLoading,
         repo = repo,
         onSeeAll = onSeeAll,
-        onPosterClick = { zoomedMatchup = it }
+        onPosterClick = { mu -> selectedMatchIdx = fightCard?.matchups?.indexOf(mu) ?: -1 },
+        crossRef = crossRef
     )
-    zoomedMatchup?.let { mu ->
-        MatchupZoomDialog(matchup = mu, repo = repo, onDismiss = { zoomedMatchup = null })
+    val modalIdx = selectedMatchIdx
+    val modalDetail = fightCard
+    if (modalIdx != null && modalDetail != null && modalIdx in modalDetail.matchups.indices) {
+        val resolved = remember(modalDetail.matchups, modalDetail.title, modalDetail.dateLine, crossRef) {
+            modalDetail.matchups.map { mu ->
+                resolveMatchup(mu, modalDetail.title, modalDetail.dateLine, crossRef)
+            }
+        }
+        MatchDetailModal(
+            matches = resolved,
+            initialIndex = modalIdx,
+            repo = repo,
+            spoilerSafeDefault = true,
+            onDismiss = { selectedMatchIdx = null }
+        )
     }
 }
 

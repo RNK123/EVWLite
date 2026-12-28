@@ -34,6 +34,11 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val WP_BASE_URL = "https://evwsports.com/wp-json/wp/v2"
+private const val HOME_URL = "https://evwsports.com/"
+private const val TRIBE_EVENTS_URL = "https://evwsports.com/wp-json/tribe/events/v1/events?per_page=20&status=publish"
+private const val EVENTS_CACHE_KEY = "events_list_v2"
+private const val TRIBE_EVENTS_CACHE_KEY = "tribe_events_v1"
+private const val MAX_WP_PAGES = 5
 private const val TRIM_INTERVAL_SAVES = 25
 private const val MAX_JSON_BYTES = 4 * 1024 * 1024
 private const val MAX_IMAGE_BYTES = 16 * 1024 * 1024
@@ -54,7 +59,12 @@ internal fun computeInSampleSize(height: Int, width: Int, maxDim: Int): Int {
     return inSampleSize
 }
 
-class EvwRepository(context: Context) {
+class EvwRepository(
+    context: Context,
+    private val wpBaseUrl: String = WP_BASE_URL,
+    private val homeUrl: String = HOME_URL,
+    private val tribeUrl: String = TRIBE_EVENTS_URL
+) {
     companion object {
         const val DEFAULT_MAX_DIM = 1080
     }
@@ -66,7 +76,12 @@ class EvwRepository(context: Context) {
     )
 
     private sealed class HttpFetchResult {
-        class Ok(val bytes: ByteArray, val etag: String?, val lastModified: String?) : HttpFetchResult()
+        class Ok(
+            val bytes: ByteArray,
+            val etag: String?,
+            val lastModified: String?,
+            val headers: Map<String, String> = emptyMap()
+        ) : HttpFetchResult()
         data object NotModified : HttpFetchResult()
     }
 
@@ -90,6 +105,7 @@ class EvwRepository(context: Context) {
     private val imageSaveCount = AtomicInteger(0)
 
     @Volatile private var eventsMem: Pair<Long, List<EventSummary>>? = null
+    @Volatile private var tribeEventsMem: Pair<Long, List<EventSummary>>? = null
     @Volatile private var homeHeroHtmlMem: Pair<Long, String>? = null
     @Volatile private var homeHeroCssMem: Pair<Long, String>? = null
     @Volatile private var homeHeroMem: Pair<Long, HomeHeroEvent>? = null
@@ -105,6 +121,7 @@ class EvwRepository(context: Context) {
     fun clearMemoryCache() {
         memImages.evictAll()
         eventsMem = null
+        tribeEventsMem = null
         homeHeroHtmlMem = null
         homeHeroCssMem = null
         homeHeroMem = null
@@ -183,9 +200,15 @@ class EvwRepository(context: Context) {
             }
             val respEtag = conn.getHeaderField("ETag")?.trim()?.takeIf { it.isNotEmpty() }
             val respMod = conn.getHeaderField("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() }
+            val respHeaders = mutableMapOf<String, String>()
+            conn.headerFields?.forEach { (k, vals) ->
+                if (!k.isNullOrBlank() && !vals.isNullOrEmpty()) {
+                    respHeaders[k.lowercase()] = vals.lastOrNull().orEmpty().trim()
+                }
+            }
             // Do not call disconnect() on success so Android's HTTP/2 & Keep-Alive pool reuses the socket.
             val bytes = conn.inputStream.use { it.readBytesCapped(maxBytes) }
-            HttpFetchResult.Ok(bytes, respEtag, respMod)
+            HttpFetchResult.Ok(bytes, respEtag, respMod, respHeaders)
         } catch (t: Throwable) {
             runCatching { conn.disconnect() }
             throw t
@@ -284,7 +307,7 @@ class EvwRepository(context: Context) {
     private fun fetchHomeHeroEvent(force: Boolean): HomeHeroEvent? = synchronized(heroFetchLock) {
         val html = fetchWithStaleCache(
             cacheKey = "home_hero_html",
-            url = "https://evwsports.com/",
+            url = homeUrl,
             maxAgeSeconds = 300,
             force = force,
             readMem = { homeHeroHtmlMem },
@@ -317,52 +340,171 @@ class EvwRepository(context: Context) {
         hero
     }
 
+    private fun heroToEventSummary(hero: HomeHeroEvent?): EventSummary? {
+        hero ?: return null
+        val now = System.currentTimeMillis()
+        return EventSummary(
+            id = 0,
+            slug = hero.slug.ifEmpty { "hero-event" },
+            title = hero.title,
+            sortOrder = (if (hero.promo == "evw") 1 else 0) + hero.number * 10,
+            location = hero.location,
+            bannerUrl = hero.bannerUrl,
+            ppvUrl = hero.ppvUrl,
+            ticketsUrl = hero.ticketsUrl,
+            link = hero.detailsUrl.ifEmpty { homeUrl },
+            startTimeUtcMs = hero.startTimeUtcMs,
+            isUpcoming = hero.startTimeUtcMs > now
+        )
+    }
+
+    private fun readCachedTribeEventsFromDisk(): List<EventSummary> {
+        val entry = cache.loadEntry(TRIBE_EVENTS_CACHE_KEY, 300)
+        return if (!entry.text.isNullOrBlank()) {
+            runCatching { EvwParsers.parseTribeEventsJson(entry.text) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+    }
+
+    private fun fetchTribeEvents(force: Boolean): List<EventSummary> {
+        if (tribeUrl.isBlank()) return emptyList()
+        return runCatching {
+            fetchWithStaleCache(
+                cacheKey = TRIBE_EVENTS_CACHE_KEY,
+                url = tribeUrl,
+                maxAgeSeconds = 300,
+                force = force,
+                readMem = { tribeEventsMem },
+                writeMem = { tribeEventsMem = it },
+                parse = EvwParsers::parseTribeEventsJson,
+                isValid = { it.isNotEmpty() },
+                onCached = null
+            )
+        }.getOrNull() ?: tribeEventsMem?.second ?: emptyList()
+    }
+
+    private fun fetchWpEventsList(
+        force: Boolean,
+        onCached: ((List<EventSummary>) -> Unit)?
+    ): List<EventSummary> {
+        val now = System.currentTimeMillis()
+        val maxAgeMs = 300_000L
+        eventsMem?.let { (ts, value) ->
+            if (!force && now - ts < maxAgeMs) return value
+        }
+        val entry = cache.loadEntry(EVENTS_CACHE_KEY, 300)
+        var reqEtag = entry.etag
+        var reqLastMod = entry.lastModified
+        val cachedParsed = if (!force && entry.text != null) {
+            val parsed = runCatching { EvwParsers.parseEventsList(entry.text) }.getOrNull()
+            if (parsed != null && parsed.isNotEmpty()) {
+                eventsMem = now to parsed
+                if (!entry.stale) return parsed
+                onCached?.invoke(parsed)
+                parsed
+            } else {
+                cache.delete(EVENTS_CACHE_KEY)
+                reqEtag = null
+                reqLastMod = null
+                null
+            }
+        } else null
+
+        val page1Url = "$wpBaseUrl/pages?per_page=100&orderby=date&order=desc&_fields=id,slug,title,modified,link"
+        val fetchResult = runCatching {
+            httpGetConditional(
+                urlStr = page1Url,
+                etag = if (cachedParsed != null) reqEtag else null,
+                lastModified = if (cachedParsed != null) reqLastMod else null,
+                bypassCache = force,
+                maxBytes = MAX_JSON_BYTES
+            )
+        }.getOrNull()
+
+        return when (fetchResult) {
+            HttpFetchResult.NotModified -> {
+                if (cachedParsed != null) {
+                    cache.touch(EVENTS_CACHE_KEY)
+                    eventsMem = now to cachedParsed
+                    cachedParsed
+                } else {
+                    emptyList()
+                }
+            }
+            is HttpFetchResult.Ok -> {
+                val page1Raw = String(fetchResult.bytes, Charsets.UTF_8)
+                val page1 = runCatching { EvwParsers.parseEventsList(page1Raw) }.getOrDefault(emptyList())
+                val totalPagesHeader = fetchResult.headers["x-wp-totalpages"]?.toIntOrNull()
+                val lastPageToFetch = when {
+                    totalPagesHeader != null && totalPagesHeader >= 2 -> minOf(totalPagesHeader, MAX_WP_PAGES)
+                    totalPagesHeader == null && EvwParsers.wpJsonArraySize(page1Raw) >= 100 -> 2
+                    else -> 1
+                }
+                val combined = if (lastPageToFetch <= 1) {
+                    page1
+                } else {
+                    val all = page1.toMutableList()
+                    for (page in 2..lastPageToFetch) {
+                        val pageRaw = runCatching {
+                            val res = httpGetConditional(
+                                urlStr = "$wpBaseUrl/pages?per_page=100&page=$page&orderby=date&order=desc&_fields=id,slug,title,modified,link",
+                                etag = null,
+                                lastModified = null,
+                                bypassCache = force,
+                                maxBytes = MAX_JSON_BYTES
+                            )
+                            (res as? HttpFetchResult.Ok)?.let { String(it.bytes, Charsets.UTF_8) }
+                        }.getOrNull()
+                        if (pageRaw.isNullOrBlank()) break
+                        all.addAll(EvwParsers.parseEventsList(pageRaw))
+                    }
+                    EvwParsers.sortEvents(
+                        all.distinctBy { if (it.id > 0) "id:${it.id}" else "slug:${it.slug}" }
+                    )
+                }
+                if (combined.isNotEmpty()) {
+                    // Persist page 1 JSON with ETag/Last-Modified if single-page; for multi-page
+                    // we store page 1 raw and re-check on staleness, or keep cachedCombined in memory.
+                    if (lastPageToFetch <= 1) {
+                        cache.saveText(EVENTS_CACHE_KEY, page1Raw, fetchResult.etag, fetchResult.lastModified)
+                    } else {
+                        cache.saveText(EVENTS_CACHE_KEY, page1Raw, null, null)
+                    }
+                    eventsMem = now to combined
+                    combined
+                } else {
+                    cachedParsed ?: emptyList()
+                }
+            }
+            null -> cachedParsed ?: emptyList()
+        }
+    }
+
     suspend fun getEventsList(
         force: Boolean = false,
         onCached: ((List<EventSummary>) -> Unit)? = null
     ): List<EventSummary> = withContext(Dispatchers.IO) {
-        val wpEvents = fetchWithStaleCache(
-            cacheKey = "events_list",
-            url = "$WP_BASE_URL/pages?per_page=100&orderby=date&order=desc&_fields=id,slug,title,modified,link",
-            maxAgeSeconds = 300,
-            force = force,
-            readMem = { eventsMem },
-            writeMem = { eventsMem = it },
-            parse = { raw ->
-                val page1 = EvwParsers.parseEventsList(raw)
-                val hasFullPage = EvwParsers.wpJsonArraySize(raw) >= 100
-                if (!hasFullPage) {
-                    page1
-                } else {
-                    val page2Raw = runCatching {
-                        val res = httpGetConditional(
-                            urlStr = "$WP_BASE_URL/pages?per_page=100&page=2&orderby=date&order=desc&_fields=id,slug,title,modified,link",
-                            etag = null,
-                            lastModified = null,
-                            bypassCache = force,
-                            maxBytes = MAX_JSON_BYTES
-                        )
-                        (res as? HttpFetchResult.Ok)?.let { String(it.bytes, Charsets.UTF_8) }
-                    }.getOrNull()
-                    if (page2Raw.isNullOrBlank()) {
-                        page1
-                    } else {
-                        val combined = (page1 + EvwParsers.parseEventsList(page2Raw))
-                            .distinctBy { if (it.id > 0) "id:${it.id}" else "slug:${it.slug}" }
-                        EvwParsers.sortEvents(combined)
-                    }
-                }
-            },
-            isValid = { it.isNotEmpty() },
-            onCached = { cached ->
-                val heroCached = homeHeroMem?.second ?: readCachedHeroFromDisk()
-                val merged = EvwParsers.mergeHeroEvent(cached, heroCached)
-                onCached?.invoke(merged)
-            }
-        ) ?: emptyList()
+        val wpEvents = fetchWpEventsList(force = force) { cachedWp ->
+            val heroCached = homeHeroMem?.second ?: readCachedHeroFromDisk()
+            val tribeCached = tribeEventsMem?.second ?: readCachedTribeEventsFromDisk()
+            val combinedCached = EvwParsers.combineDiscoveredEvents(
+                wpEvents = cachedWp,
+                hero = heroToEventSummary(heroCached),
+                tribeEvents = tribeCached
+            )
+            onCached?.invoke(combinedCached)
+        }
 
+        // Always run independent Home Hero and Tribe Events discovery, even when WP cache is fresh
+        // or returned HTTP 304 Not Modified (each respects its own 5-min TTL / ETag unless force=true).
         val hero = runCatching { fetchHomeHeroEvent(force) }.getOrNull() ?: homeHeroMem?.second
-        EvwParsers.mergeHeroEvent(wpEvents, hero)
+        val tribeEvents = runCatching { fetchTribeEvents(force) }.getOrDefault(emptyList())
+        EvwParsers.combineDiscoveredEvents(
+            wpEvents = wpEvents,
+            hero = heroToEventSummary(hero),
+            tribeEvents = tribeEvents
+        )
     }
 
     suspend fun getEventDetail(
@@ -372,7 +514,7 @@ class EvwRepository(context: Context) {
     ): EventDetail? = withContext(Dispatchers.IO) {
         fetchWithStaleCache(
             cacheKey = "event_detail_$eventId",
-            url = "$WP_BASE_URL/pages/$eventId?_fields=id,slug,title,link,modified,content",
+            url = "$wpBaseUrl/pages/$eventId?_fields=id,slug,title,link,modified,content",
             maxAgeSeconds = 300,
             force = force,
             readMem = { eventDetailMem[eventId] },
@@ -408,7 +550,7 @@ class EvwRepository(context: Context) {
         val slug = if (promotion == "KOTT") "kott-results" else "evw-results"
         fetchWithStaleCache(
             cacheKey = "results_$promotion",
-            url = "$WP_BASE_URL/pages?slug=$slug&_fields=id,modified,content",
+            url = "$wpBaseUrl/pages?slug=$slug&_fields=id,modified,content",
             maxAgeSeconds = 300,
             force = force,
             readMem = { resultsMem[promotion] },
@@ -425,9 +567,9 @@ class EvwRepository(context: Context) {
             if (!force && now - ts < 86_400_000L) return@withContext map
         }
         val reqs = buildList {
-            add("athlete_media_p1" to "$WP_BASE_URL/media?search=Athletes&per_page=100&page=1&_fields=title,source_url")
+            add("athlete_media_p1" to "$wpBaseUrl/media?search=Athletes&per_page=100&page=1&_fields=title,source_url")
             for (page in 1..4) {
-                add("athlete_media_all_p$page" to "$WP_BASE_URL/media?per_page=100&page=$page&_fields=title,source_url")
+                add("athlete_media_all_p$page" to "$wpBaseUrl/media?per_page=100&page=$page&_fields=title,source_url")
             }
         }
         val results = coroutineScope {
