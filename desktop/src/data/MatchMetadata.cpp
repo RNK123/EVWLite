@@ -511,9 +511,18 @@ QString ResolvedMatchMetadata::weightDisplayFr() const {
         !base.contains(QLatin1String("Femmes"), Qt::CaseInsensitive)) {
         base = QStringLiteral("Femmes \u00B7 ") + base;
     }
-    if (base.isEmpty()) return weightLimit;
-    if (!weightLimit.isEmpty() && !base.contains(QLatin1String("kg"), Qt::CaseInsensitive)) {
-        return QStringLiteral("%1 (%2)").arg(base, weightLimit);
+    QString cleanedLimit = weightLimit.trimmed();
+    static const QRegularExpression kParenPlusRe(QStringLiteral("^\\(([^()]+)\\)\\s*PLUS$"),
+                                                 QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression kParenOnlyRe(QStringLiteral("^\\(([^()]+)\\)$"));
+    if (const auto m = kParenPlusRe.match(cleanedLimit); m.hasMatch()) {
+        cleanedLimit = m.captured(1).trimmed() + QLatin1Char('+');
+    } else if (const auto m = kParenOnlyRe.match(cleanedLimit); m.hasMatch()) {
+        cleanedLimit = m.captured(1).trimmed();
+    }
+    if (base.isEmpty()) return cleanedLimit;
+    if (!cleanedLimit.isEmpty() && !base.contains(QLatin1String("kg"), Qt::CaseInsensitive)) {
+        return QStringLiteral("%1 (%2)").arg(base, cleanedLimit);
     }
     return base;
 }

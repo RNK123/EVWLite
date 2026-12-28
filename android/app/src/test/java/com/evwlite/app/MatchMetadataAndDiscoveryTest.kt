@@ -302,5 +302,18 @@ class MatchMetadataAndDiscoveryTest {
         assertEquals(1, resultMeta.winsA)
         assertEquals(1, resultMeta.winsB)
         assertFalse(resultMeta.athleteA.displayName.isEmpty())
+
+        assertEquals(
+            "Heavyweight (105kg / 232lb)",
+            meta.copy(weightClass = "Heavyweight", weightLimit = "(105kg / 232lb)", isWomens = false).weightDisplayFr()
+        )
+        assertEquals(
+            "Super Heavyweight (115kg / 254lb+)",
+            meta.copy(weightClass = "Super Heavyweight", weightLimit = "(115kg / 254lb) PLUS", isWomens = false).weightDisplayFr()
+        )
+        assertEquals(
+            "Heavyweight (105kg)",
+            meta.copy(weightClass = "Heavyweight", weightLimit = "105kg", isWomens = false).weightDisplayFr()
+        )
     }
 }

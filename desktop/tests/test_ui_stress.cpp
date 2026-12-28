@@ -1,5 +1,8 @@
 #include <QApplication>
 #include <QCoreApplication>
+#include <QFrame>
+#include <QLabel>
+#include <QPushButton>
 #include <QProcessEnvironment>
 #include <QTemporaryDir>
 #include <QVector>
@@ -92,25 +95,109 @@ int testMatchDetailModalLifecycleAndNavigation() {
     host.show();
 
     QVector<ResolvedMatchMetadata> matches;
-    for(int i = 0; i < 3; ++i) {
-        ResolvedMatchMetadata m;
-        m.title = "Match " + QString::number(i);
-        m.hasResult = (i == 0);
-        m.athleteA.displayName = "A";
-        m.athleteB.displayName = "B";
-        matches.append(m);
-    }
+    
+    auto makeH2h = [](const QString& ev, const QString& w, const QString& l, bool cur) {
+        HeadToHeadEntry h;
+        h.eventTitle = ev;
+        h.winner = w;
+        h.loser = l;
+        h.score = QStringLiteral("3-0");
+        h.division = QStringLiteral("Right Arm Super Heavyweight");
+        h.isCurrentEvent = cur;
+        return h;
+    };
+
+    // Match 0
+    ResolvedMatchMetadata m0;
+    m0.eventTitle = QStringLiteral("EVW28");
+    m0.title = QStringLiteral("Devon Larratt vs Kamil Jablonski");
+    m0.hasResult = true;
+    m0.winner = QStringLiteral("Devon Larratt");
+    m0.loser = QStringLiteral("Kamil Jablonski");
+    m0.score = QStringLiteral("4-0");
+    m0.notes = QStringLiteral("Long match note");
+    m0.athleteA.displayName = QStringLiteral("Devon Larratt");
+    m0.athleteA.careerWins = 18;
+    m0.athleteA.careerLosses = 5;
+    m0.athleteB.displayName = QStringLiteral("Kamil Jablonski");
+    m0.athleteB.careerWins = 6;
+    m0.athleteB.careerLosses = 7;
+    m0.headToHead = {makeH2h(QStringLiteral("EVW28"), m0.winner, m0.loser, true)};
+    matches.append(m0);
+
+    // Match 1
+    ResolvedMatchMetadata m1;
+    m1.eventTitle = QStringLiteral("EVW28");
+    m1.title = QStringLiteral("Artyom Morozov vs Georgi Tsvetkov");
+    m1.hasResult = false;
+    m1.athleteA.displayName = QStringLiteral("Artyom Morozov");
+    m1.athleteB.displayName = QStringLiteral("Georgi Tsvetkov");
+    m1.headToHead = {
+        makeH2h(QStringLiteral("East vs West 8"), QStringLiteral("Georgi Tsvetkov"), QStringLiteral("Artyom Morozov"), false),
+        makeH2h(QStringLiteral("EVW28"), QStringLiteral("Georgi Tsvetkov"), QStringLiteral("Artyom Morozov"), true)
+    };
+    matches.append(m1);
+
+    // Match 2
+    ResolvedMatchMetadata m2;
+    m2.eventTitle = QStringLiteral("EVW28");
+    m2.title = QStringLiteral("Match 2");
+    m2.hasResult = true;
+    m2.winner = QStringLiteral("Athlete A");
+    m2.loser = QStringLiteral("Athlete B");
+    m2.athleteA.displayName = QStringLiteral("Athlete A");
+    m2.athleteB.displayName = QStringLiteral("Athlete B");
+    matches.append(m2);
 
     MatchDetailModal* modal = MatchDetailModal::open(&host, &repo, matches, 0, true);
     ASSERT_TRUE(modal != nullptr);
     QCoreApplication::processEvents();
 
-    modal->showIndex(1);
-    QCoreApplication::processEvents();
-    host.resize(800, 600);
-    QCoreApplication::processEvents();
+    auto findNavBtn = [&](const char* role) -> QPushButton* {
+        for (auto* btn : modal->findChildren<QPushButton*>()) {
+            if (btn->property("navRole").toString() == QLatin1String(role)) return btn;
+        }
+        return nullptr;
+    };
+    auto hasForbiddenH2hLabel = [&]() -> bool {
+        for (auto* l : modal->findChildren<QLabel*>()) {
+            const QString text = l->text().toUpper();
+            if (text.contains(QStringLiteral("FACE-")) || text.contains(QStringLiteral("H2H"))) return true;
+        }
+        return false;
+    };
+    auto hasLabelContaining = [&](const QString& needle) -> bool {
+        for (auto* l : modal->findChildren<QLabel*>()) {
+            if (l->text().contains(needle)) return true;
+        }
+        return false;
+    };
 
-    modal->showIndex(2);
+    QFrame* card = modal->findChild<QFrame*>(QStringLiteral("MatchModalCard"));
+    QPushButton* prev0 = findNavBtn("prev");
+    QPushButton* next0 = findNavBtn("next");
+    ASSERT_TRUE(card != nullptr && prev0 != nullptr && next0 != nullptr);
+    ASSERT_TRUE(!hasForbiddenH2hLabel());
+    ASSERT_TRUE(hasLabelContaining(QStringLiteral("17V - 5D")));
+    ASSERT_TRUE(hasLabelContaining(QStringLiteral("6V - 6D")));
+
+    const QRect cardRect0 = card->geometry();
+    const QPoint prevPos0 = prev0->mapTo(modal, QPoint(0, 0));
+    const QPoint nextPos0 = next0->mapTo(modal, QPoint(0, 0));
+
+    for (int idx : {1, 2}) {
+        modal->showIndex(idx);
+        QCoreApplication::processEvents();
+        QPushButton* curPrev = findNavBtn("prev");
+        QPushButton* curNext = findNavBtn("next");
+        ASSERT_TRUE(curPrev != nullptr && curNext != nullptr);
+        ASSERT_TRUE(card->geometry() == cardRect0);
+        ASSERT_TRUE(curPrev->mapTo(modal, QPoint(0, 0)) == prevPos0);
+        ASSERT_TRUE(curNext->mapTo(modal, QPoint(0, 0)) == nextPos0);
+        ASSERT_TRUE(!hasForbiddenH2hLabel());
+    }
+
+    host.resize(800, 600);
     QCoreApplication::processEvents();
     host.resize(1200, 800);
     QCoreApplication::processEvents();

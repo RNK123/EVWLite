@@ -53,7 +53,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.evwlite.app.data.AthleteTapeInfo
 import com.evwlite.app.data.EvwRepository
-import com.evwlite.app.data.HeadToHeadEntry
+import com.evwlite.app.data.MatchMetadata
 import com.evwlite.app.data.ResolvedMatchMetadata
 import com.evwlite.app.model.MatchTier
 
@@ -235,39 +235,36 @@ internal fun MatchDetailModal(
                                 modifier = Modifier.fillMaxWidth()
                             )
                             // Tale of tape
+                            val hideCurrentRecord = meta.hasResult && spoilerSafeDefault && !isRevealed
+                            fun spoilerSafeInfo(info: AthleteTapeInfo): AthleteTapeInfo {
+                                if (!hideCurrentRecord) return info
+                                return when {
+                                    MatchMetadata.athletesMatchFuzzy(info.displayName, meta.winner) && info.careerWins > 0 ->
+                                        info.copy(careerWins = info.careerWins - 1)
+                                    MatchMetadata.athletesMatchFuzzy(info.displayName, meta.loser) && info.careerLosses > 0 ->
+                                        info.copy(careerLosses = info.careerLosses - 1)
+                                    else -> info
+                                }
+                            }
                             EvwSectionTitle(title = "TALE OF THE TAPE")
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 AthleteTapeCard(
-                                    info = meta.athleteA,
+                                    info = spoilerSafeInfo(meta.athleteA),
                                     accent = EvwColors.East,
                                     border = EvwColors.East,
                                     repo = repo,
                                     modifier = Modifier.weight(1f)
                                 )
                                 AthleteTapeCard(
-                                    info = meta.athleteB,
+                                    info = spoilerSafeInfo(meta.athleteB),
                                     accent = EvwColors.West,
                                     border = EvwColors.West,
                                     repo = repo,
                                     modifier = Modifier.weight(1f)
                                 )
-                            }
-                            // H2H
-                            val visibleH2h = if (meta.hasResult && spoilerSafeDefault && !isRevealed) {
-                                meta.headToHead.filter { !it.isCurrentEvent }
-                            } else {
-                                meta.headToHead
-                            }
-                            if (visibleH2h.isNotEmpty()) {
-                                EvwSectionTitle(title = "FACE-À-FACE (H2H)")
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    visibleH2h.forEach { e ->
-                                        H2hRow(e)
-                                    }
-                                }
                             }
                             // Result
                             if (meta.hasResult) {
@@ -409,19 +406,4 @@ private fun AthleteTapeCard(
     }
 }
 
-@Composable
-private fun H2hRow(e: HeadToHeadEntry) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(EvwColors.Surface)
-            .border(1.dp, EvwColors.Border, RoundedCornerShape(8.dp))
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(text = e.eventTitle, fontWeight = FontWeight.Bold, color = EvwColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(text = "${e.division} · ${e.score}", fontSize = 11.sp, color = EvwColors.Muted)
-        Text(text = "Vainqueur : ${e.winner}", fontSize = 11.sp, color = EvwColors.GoldSoft)
-    }
-}
+

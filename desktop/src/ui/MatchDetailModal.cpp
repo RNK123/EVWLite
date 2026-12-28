@@ -175,9 +175,9 @@ void MatchDetailModal::syncGeometryToParent() {
     setGeometry(pr);
     if (m_card) {
         const int maxW = std::clamp(pr.width() - 56, 360, 980);
-        const int maxH = std::clamp(pr.height() - 56, 340, 720);
-        m_card->setFixedWidth(maxW);
-        m_card->setMaximumHeight(maxH);
+        const bool wide = maxW >= 720;
+        const int fixedH = std::clamp(pr.height() - 56, 340, wide ? 560 : 680);
+        m_card->setFixedSize(maxW, fixedH);
     }
 }
 
@@ -349,6 +349,7 @@ void MatchDetailModal::rebuildCard() {
         kickerText += meta.eventDate;
     }
     auto* kicker = new QLabel(kickerText.isEmpty() ? QStringLiteral("FICHE COMBAT") : kickerText, m_card);
+    kicker->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     kicker->setStyleSheet(QStringLiteral("color: #8A94A6; font-size: 11px; font-weight: 800; letter-spacing: 0.5px; background: transparent;"));
     header->addWidget(kicker, 1);
 
@@ -365,6 +366,7 @@ void MatchDetailModal::rebuildCard() {
 
         auto* prevBtn = new QPushButton(m_card);
         prevBtn->setObjectName(QStringLiteral("PlayerIconBtn"));
+        prevBtn->setProperty("navRole", QStringLiteral("prev"));
         prevBtn->setFixedSize(30, 30);
         prevBtn->setCursor(Qt::PointingHandCursor);
         prevBtn->setEnabled(m_index > 0);
@@ -374,6 +376,7 @@ void MatchDetailModal::rebuildCard() {
 
         auto* nextBtn = new QPushButton(m_card);
         nextBtn->setObjectName(QStringLiteral("PlayerIconBtn"));
+        nextBtn->setProperty("navRole", QStringLiteral("next"));
         nextBtn->setFixedSize(30, 30);
         nextBtn->setCursor(Qt::PointingHandCursor);
         nextBtn->setEnabled(m_index + 1 < m_matches.size());
@@ -458,9 +461,20 @@ void MatchDetailModal::rebuildCard() {
     tapeHeader->setStyleSheet(QStringLiteral("color: #8A94A6; font-size: 10px; font-weight: 800; letter-spacing: 1px; background: transparent;"));
     rightCol->addWidget(tapeHeader);
 
+    auto spoilerSafeAthlete = [&](AthleteTapeInfo info) {
+        if (meta.hasResult && !isRevealed) {
+            if (athletesMatchFuzzy(info.displayName, meta.winner) && info.careerWins > 0) {
+                --info.careerWins;
+            } else if (athletesMatchFuzzy(info.displayName, meta.loser) && info.careerLosses > 0) {
+                --info.careerLosses;
+            }
+        }
+        return info;
+    };
+
     auto* tapeRow = new QHBoxLayout();
     tapeRow->setSpacing(10);
-    tapeRow->addWidget(buildAthleteCard(meta.athleteA, pal::eastBright(), scrollBody), 1);
+    tapeRow->addWidget(buildAthleteCard(spoilerSafeAthlete(meta.athleteA), pal::eastBright(), scrollBody), 1);
     auto* vsLbl = new QLabel(QStringLiteral("VS"), scrollBody);
     vsLbl->setAlignment(Qt::AlignCenter);
     vsLbl->setFixedSize(34, 24);
@@ -468,7 +482,7 @@ void MatchDetailModal::rebuildCard() {
         "QLabel { color: #FFFFFF; background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #1E6BFF, stop:1 #E8112D); "
         "border-radius: 6px; font-size: 11px; font-weight: 900; font-style: italic; }"));
     tapeRow->addWidget(vsLbl, 0, Qt::AlignVCenter);
-    tapeRow->addWidget(buildAthleteCard(meta.athleteB, pal::westBright(), scrollBody), 1);
+    tapeRow->addWidget(buildAthleteCard(spoilerSafeAthlete(meta.athleteB), pal::westBright(), scrollBody), 1);
     rightCol->addLayout(tapeRow);
 
     // Official Result section (with anti-spoiler guard!)
@@ -552,45 +566,6 @@ void MatchDetailModal::rebuildCard() {
         rightCol->addWidget(resCard);
     }
 
-    // Head-to-Head history (spoiler-safe: hides current-event entry while result is masked!)
-    QVector<HeadToHeadEntry> visibleH2h;
-    int visWinsA = 0;
-    int visWinsB = 0;
-    for (const auto& entry : meta.headToHead) {
-        if (entry.isCurrentEvent && meta.hasResult && !isRevealed) continue;
-        visibleH2h.append(entry);
-        if (athletesMatchFuzzy(meta.athleteA.displayName, entry.winner)) ++visWinsA;
-        else if (athletesMatchFuzzy(meta.athleteB.displayName, entry.winner)) ++visWinsB;
-    }
-    if (!visibleH2h.isEmpty()) {
-        auto* h2hHeadRow = new QHBoxLayout();
-        auto* h2hTitle = new QLabel(QStringLiteral("FACE-\u00C0-FACE (H2H)"), scrollBody);
-        h2hTitle->setStyleSheet(QStringLiteral("color: #8A94A6; font-size: 10px; font-weight: 800; letter-spacing: 1px; background: transparent;"));
-        h2hHeadRow->addWidget(h2hTitle);
-        h2hHeadRow->addStretch(1);
-        h2hHeadRow->addWidget(makeModalPill(
-            QStringLiteral("%1 - %2").arg(visWinsA).arg(visWinsB),
-            QStringLiteral("#F5F7FA"), QStringLiteral("#18202E"), QStringLiteral("#2E3B52"), scrollBody));
-        rightCol->addLayout(h2hHeadRow);
-
-        for (const auto& h : visibleH2h) {
-            auto* row = new QFrame(scrollBody);
-            row->setStyleSheet(QStringLiteral(
-                "QFrame { background-color: #111622; border: 1px solid #1E2636; border-radius: 8px; }"));
-            auto* hl = new QHBoxLayout(row);
-            hl->setContentsMargins(10, 7, 10, 7);
-            hl->setSpacing(8);
-            auto* evLbl = new QLabel(h.eventTitle, row);
-            evLbl->setStyleSheet(QStringLiteral("color: #8A94A6; font-size: 11px; font-weight: 700; background: transparent; border: none;"));
-            auto* descLbl = new QLabel(QStringLiteral("%1 (%2) %3").arg(h.winner, h.score, h.division), row);
-            descLbl->setWordWrap(true);
-            descLbl->setStyleSheet(QStringLiteral("color: #E2E8F0; font-size: 11px; font-weight: 600; background: transparent; border: none;"));
-            hl->addWidget(evLbl);
-            hl->addWidget(descLbl, 1);
-            rightCol->addWidget(row);
-        }
-    }
-
     rightCol->addStretch(1);
     scroll->setWidget(scrollBody);
 
@@ -598,7 +573,8 @@ void MatchDetailModal::rebuildCard() {
         auto* split = new QHBoxLayout();
         split->setSpacing(18);
 
-        m_posterTargetSize = QSize(276, 368);
+        const int availPosterH = m_card ? std::clamp(m_card->height() - 154, 220, 368) : 368;
+        m_posterTargetSize = QSize((availPosterH * 3) / 4, availPosterH);
         auto* poster = new QLabel(m_card);
         poster->setFixedSize(m_posterTargetSize);
         poster->setAlignment(Qt::AlignCenter);

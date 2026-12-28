@@ -71,9 +71,14 @@ data class ResolvedMatchMetadata(
         ) {
             base = "Femmes · $base"
         }
-        if (base.isBlank()) return weightLimit
-        if (weightLimit.isNotBlank() && !base.contains("kg", ignoreCase = true)) {
-            return "$base ($weightLimit)"
+        val rawLimit = weightLimit.trim()
+        val cleanedLimit = Regex("^\\(([^()]+)\\)\\s*PLUS$", RegexOption.IGNORE_CASE).matchEntire(rawLimit)
+            ?.let { "${it.groupValues[1].trim()}+" }
+            ?: Regex("^\\(([^()]+)\\)$").matchEntire(rawLimit)?.groupValues?.get(1)?.trim()
+            ?: rawLimit
+        if (base.isBlank()) return cleanedLimit
+        if (cleanedLimit.isNotBlank() && !base.contains("kg", ignoreCase = true)) {
+            return "$base ($cleanedLimit)"
         }
         return base
     }

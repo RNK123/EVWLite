@@ -154,6 +154,24 @@ void testMatchMetadataCrossRefAndFormatters() {
     ResolvedMatchMetadata res2 = resolveResultMatchMetadata(re2, re2.matches[0], ctx);
     if (!res2.hasResult || res2.athleteA.displayName != "Devon Larratt" || res2.athleteB.displayName != "Peter Čeleš" || res2.headToHead.size() != 2) std::exit(1);
     
+    // weightDisplayFr strips double parentheses
+    {
+        ResolvedMatchMetadata w1;
+        w1.weightClass = QStringLiteral("Heavyweight");
+        w1.weightLimit = QStringLiteral("(105kg / 232lb)");
+        if (w1.weightDisplayFr() != QStringLiteral("Heavyweight (105kg / 232lb)")) std::exit(1);
+
+        ResolvedMatchMetadata w2;
+        w2.weightClass = QStringLiteral("Super Heavyweight");
+        w2.weightLimit = QStringLiteral("(115kg / 254lb) PLUS");
+        if (w2.weightDisplayFr() != QStringLiteral("Super Heavyweight (115kg / 254lb+)")) std::exit(1);
+
+        ResolvedMatchMetadata w3;
+        w3.weightClass = QStringLiteral("Heavyweight");
+        w3.weightLimit = QStringLiteral("105kg");
+        if (w3.weightDisplayFr() != QStringLiteral("Heavyweight (105kg)")) std::exit(1);
+    }
+
     std::cout << "testMatchMetadataCrossRefAndFormatters passed!" << std::endl;
 }
 
